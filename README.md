@@ -61,6 +61,7 @@ Together they solve the four core problems of LLM tabletop RP: the AI forgetting
 - **Party-benching system**: Send your squad on quests; they will automatically eventually return, and their success/failure depends on their aptitude and RNG.
 - **Custom fields, AI theme wizard, reorderable sections**; track whatever you want beyond the stock fields and customize the visuals to your liking.
 - **Robust character creation options**: Specify detailed character information, a simple description, or just roll a completely random character.
+- **Effortlessly import SillyTavern data**, including World Info and Character Cards.
 - **Save your RPGs as Game Cartridges**: A complete snapshot of your RPG configuration. Importing and exporting is supported for easy backups or even sharing.
 - **Homebrew-friendliness** and flexibility in general, supporting any genre.
 - **Autonomous Lorebook Agent** handles your lorebooks completely hands-free, with no configuration necessary.
