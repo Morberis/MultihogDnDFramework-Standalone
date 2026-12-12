@@ -22,7 +22,6 @@ import { readWorldInfoFile } from './worldinfo.js';
 import { invalidateThumbnail } from './thumbnails.js';
 import { importRisuSprites } from './sprites.js';
 import { getUserDirectories } from '../users.js';
-import { getChatInfo } from './chats.js';
 import { getChatStateRepository } from '../chat-state/registry.js';
 import { ByafParser } from '../byaf.js';
 import { CharXParser, persistCharXAssets } from '../charx.js';
@@ -1037,13 +1036,15 @@ router.post('/create', getFileNameValidationFunction('file_name'), async functio
         if (!fs.existsSync(chatsPath)) fs.mkdirSync(chatsPath);
 
         if (!request.file) {
-            await writeCharacterData(DEFAULT_AVATAR_PATH, char, internalName, request);
+            const written = await writeCharacterData(DEFAULT_AVATAR_PATH, char, internalName, request);
+            if (!written) return response.sendStatus(500);
             return response.send(avatarName);
         } else {
             const crop = tryParse(request.query.crop);
             const uploadPath = path.join(request.file.destination, request.file.filename);
-            await writeCharacterData(uploadPath, char, internalName, request, crop);
+            const written = await writeCharacterData(uploadPath, char, internalName, request, crop);
             fs.unlinkSync(uploadPath);
+            if (!written) return response.sendStatus(500);
             return response.send(avatarName);
         }
     } catch (err) {
@@ -1076,7 +1077,8 @@ router.post('/rename', validateAvatarUrlMiddleware, async function (request, res
         const newData = JSON.stringify(oldData);
 
         // Write data to new location
-        await writeCharacterData(oldAvatarPath, newData, newInternalName, request);
+        const written = await writeCharacterData(oldAvatarPath, newData, newInternalName, request);
+        if (!written) return response.sendStatus(500);
 
         getChatStateRepository(request.user.directories).renameOwner({ kind: 'character',
             oldKey: oldInternalName, newKey: newInternalName, mutationId: crypto.randomUUID() });
@@ -1114,7 +1116,8 @@ router.post('/edit', validateAvatarUrlMiddleware, async function (request, respo
     try {
         if (!request.file) {
             const avatarPath = path.join(request.user.directories.characters, request.body.avatar_url);
-            await writeCharacterData(avatarPath, char, targetFile, request);
+            const written = await writeCharacterData(avatarPath, char, targetFile, request);
+            if (!written) return response.sendStatus(500);
         } else {
             const crop = tryParse(request.query.crop);
             const newAvatarPath = path.join(request.file.destination, request.file.filename);
@@ -1159,10 +1162,11 @@ router.post('/edit-avatar', validateAvatarUrlMiddleware, async function (request
 
         const crop = tryParse(request.query.crop);
         const fileName = request.body.avatar_url.replace('.png', '');
-        await writeCharacterData(uploadPath, data, fileName, request, crop);
+        const written = await writeCharacterData(uploadPath, data, fileName, request, crop);
 
         // Remove uploaded temp file
         fs.unlinkSync(uploadPath);
+        if (!written) return response.sendStatus(500);
 
         // Reset images caches
         cacheBuster.bust(request, response);
@@ -1218,7 +1222,8 @@ router.post('/edit-attribute', validateAvatarUrlMiddleware, async function (requ
         char.data[request.body.field] = request.body.value;
         let newCharJSON = JSON.stringify(char);
         const targetFile = (request.body.avatar_url).replace('.png', '');
-        await writeCharacterData(avatarPath, newCharJSON, targetFile, request);
+        const written = await writeCharacterData(avatarPath, newCharJSON, targetFile, request);
+        if (!written) return response.sendStatus(500);
         return response.sendStatus(200);
     } catch (err) {
         console.error('An error occurred, character edit invalidated.', err);
@@ -1294,7 +1299,8 @@ async function mergeCharacterUpdate(avatarPath, avatar, updateData, request, sho
     }
 
     const targetImg = avatar.replace('.png', '');
-    await writeCharacterData(avatarPath, JSON.stringify(character), targetImg, request);
+    const written = await writeCharacterData(avatarPath, JSON.stringify(character), targetImg, request);
+    if (!written) throw new Error(`Failed to write character file: ${avatar}`);
     return { ok: true };
 }
 

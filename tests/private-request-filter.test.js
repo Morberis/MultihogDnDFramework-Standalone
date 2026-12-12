@@ -98,6 +98,33 @@ describe('private request filter', () => {
         expect(mockNetConnect).not.toHaveBeenCalled();
     });
 
+    test('blocks translated, unspecified, and shared private destinations before connecting', async () => {
+        const agent = initAgent();
+        const addresses = ['::ffff:192.168.1.8', '64:ff9b::c0a8:108', '0.0.0.0', '::', '100.64.0.1'];
+
+        for (const address of addresses) {
+            await expect(agent.connect({}, { host: address, secureEndpoint: false }))
+                .rejects.toThrow('Blocked request to private IP address');
+
+            mockLookup.mockResolvedValue({ address });
+            await expect(agent.connect({}, { host: 'example.com', secureEndpoint: false }))
+                .rejects.toThrow('Blocked request to private IP address');
+        }
+        expect(mockNetConnect).not.toHaveBeenCalled();
+    });
+
+    test('allows translated destinations using either whitelist address form', async () => {
+        const mappedAddress = '::ffff:192.168.1.8';
+        const translatedAddress = '64:ff9b::a00:1';
+        const agent = initAgent({ privateAddressWhitelist: ['192.168.1.0/24', translatedAddress] });
+
+        await agent.connect({}, { host: mappedAddress, secureEndpoint: false });
+        await agent.connect({}, { host: translatedAddress, secureEndpoint: false });
+
+        expect(mockNetConnect).toHaveBeenNthCalledWith(1, expect.objectContaining({ host: mappedAddress }));
+        expect(mockNetConnect).toHaveBeenNthCalledWith(2, expect.objectContaining({ host: translatedAddress }));
+    });
+
     test('connects to resolved public IP to avoid hostname re-resolution', async () => {
         mockLookup.mockResolvedValue({ address: '93.184.216.34' });
         const agent = initAgent();
