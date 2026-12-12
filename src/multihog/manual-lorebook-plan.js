@@ -7,16 +7,26 @@ import { composeLorebookAgentPrompt } from './lorebook-agent-prompt.js';
 import { lorebookVisibleContent } from './lorebook-agent-context.js';
 import { selectLorebookCleanupCandidates } from './lorebook-cleanup.js';
 import { composeSceneArchivePlan } from './scene-archive.js';
+import { WORLD_IMPORT_DEFAULT_CHUNK_TOKENS } from '../../public/scripts/multihog/world-import-limits.js';
+import { composeWorldImportPlan, validateWorldImportSource } from './world-import-plan.js';
 
 export function validateManualLorebookOptions(value = {}) {
     if (!value || typeof value !== 'object' || Array.isArray(value)
-        || Object.keys(value).some(key => !['mode', 'instruction', 'lookback', 'entryIds'].includes(key))) {
+        || Object.keys(value).some(key => !['mode', 'instruction', 'lookback', 'entryIds', 'extraInstructions', 'worldBooks', 'chunkTokens'].includes(key))) {
         throw new ChatStateError('Invalid manual Lorebook Agent options.', 'INVALID_AGENT_OPTIONS', 400);
     }
-    const { mode = 'update', instruction = '', lookback = null, entryIds = null } = value;
-    if (!['update', 'direct', 'cleanup', 'audit', 'scene'].includes(mode) || typeof instruction !== 'string'
-        || Buffer.byteLength(instruction) > 64 * 1024 || (mode === 'direct' && !instruction.trim())
+    const { mode = 'update', instruction = '', lookback = null, entryIds = null, extraInstructions = '',
+        worldBooks = null, chunkTokens = WORLD_IMPORT_DEFAULT_CHUNK_TOKENS } = value;
+    if (Object.hasOwn(value, 'extraInstructions')
+        && (mode !== 'world-import' || typeof extraInstructions !== 'string' || extraInstructions.length > 8000)) {
+        throw new ChatStateError('Extra world import instructions must be text of up to 8,000 characters.', 'INVALID_AGENT_OPTIONS', 400);
+    }
+    if (!['update', 'direct', 'cleanup', 'audit', 'scene', 'world-import'].includes(mode) || typeof instruction !== 'string'
+        || (mode !== 'world-import' && (Buffer.byteLength(instruction) > 64 * 1024
+            || Object.hasOwn(value, 'worldBooks') || Object.hasOwn(value, 'chunkTokens')))
+        || (mode === 'direct' && !instruction.trim())
         || (lookback !== null && (!Number.isSafeInteger(lookback) || lookback < 0 || lookback > 10000))
+        || (mode === 'world-import' && lookback !== null)
         || (mode === 'audit' && lookback !== null)
         || (mode === 'scene' && (lookback !== null || instruction.length > 8_000))
         || (entryIds !== null && (mode !== 'cleanup' || !Array.isArray(entryIds) || !entryIds.length || entryIds.length > 256
@@ -24,7 +34,12 @@ export function validateManualLorebookOptions(value = {}) {
             || new Set(entryIds).size !== entryIds.length))) {
         throw new ChatStateError('Invalid manual Lorebook Agent instruction or lookback.', 'INVALID_AGENT_OPTIONS', 400);
     }
-    return { mode, instruction: instruction.trim(), lookback, ...(mode === 'cleanup' ? { entryIds } : {}) };
+    const guidance = extraInstructions.trim();
+    const source = instruction.trim();
+    if (mode === 'world-import') validateWorldImportSource(source, worldBooks, chunkTokens);
+    return { mode, instruction: source, lookback, ...(mode === 'cleanup' ? { entryIds } : {}),
+        ...(mode === 'world-import' ? { worldBooks, chunkTokens } : {}),
+        ...(guidance ? { extraInstructions: guidance } : {}) };
 }
 
 /** Freeze the requested committed story window, never a browser-supplied transcript. */
@@ -42,6 +57,7 @@ export function composeManualLorebookPlan(database, chatId, intent) {
             'LEGACY_LOREBOOK_MODE_UNSUPPORTED', 409);
     }
     const scopeId = String(settings.lorebookScopeId || chatId);
+    if (intent.mode === 'world-import') return composeWorldImportPlan(intent, scopeId);
     if (intent.mode === 'cleanup') {
         const rows = database.prepare(`SELECT e.public_id AS id, e.revision, e.content FROM entries e
             JOIN scope_books s ON s.lorebook_id = e.lorebook_id

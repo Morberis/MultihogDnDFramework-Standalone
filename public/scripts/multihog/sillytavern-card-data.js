@@ -81,10 +81,41 @@ function strings(values) {
 }
 
 export function buildSillyTavernLoreBlock(card) {
+    const { heading, sections } = collectCardLore(card);
+    if (!heading && !sections.length) throw new Error('This card has no usable narrative text.');
+    return `${SILLYTAVERN_LORE_PREFIX}${[heading, ...sections].filter(Boolean).join('\n\n')}${loreSuffix}`;
+}
+
+export function buildSillyTavernWorldSource(payload) {
+    const [{ payload: card }] = readSillyTavernCards(payload, 'character');
+    const { heading, sections } = collectCardLore(card, true);
+    if (!sections.length) throw new Error('This card has no usable world text.');
+    return [heading, ...sections].filter(Boolean).join('\n\n');
+}
+
+/** A native World Info export has a top-level UID-keyed entries object. */
+export function readSillyTavernWorldInfo(payload) {
+    if (!isRecord(payload?.entries)) return null;
+    const entries = [];
+    for (const [uid, entry] of Object.entries(payload.entries)) {
+        if (!isRecord(entry) || typeof entry.content !== 'string') throw new Error(`Invalid World Info entry ${uid}.`);
+        const content = text(entry.content);
+        if (!content) continue;
+        const keys = strings(entry.key).join(', ');
+        const secondaryKeys = strings(entry.keysecondary).join(', ');
+        const title = text(entry.comment) || keys || `Entry ${uid}`;
+        entries.push([`### ${title}`, entry.disable === true && 'Disabled in source book.',
+            keys && `Keywords: ${keys}`, secondaryKeys && `Secondary filters: ${secondaryKeys}`, content].filter(Boolean).join('\n'));
+    }
+    if (!entries.length) throw new Error('This World Info book has no lore text.');
+    return entries;
+}
+
+function collectCardLore(card, world = false) {
     const src = card.data ?? card;
     const sections = [];
-    const name = text(src.name);
-    if (name) sections.push(`Name: ${name}`);
+    const name = text(src.name) || (world ? text(src.char_name) : '');
+    const heading = name ? `Name: ${name}` : '';
     const addSection = (heading, value) => {
         if (value) sections.push(`## ${heading}\n${value}`);
     };
@@ -94,17 +125,25 @@ export function buildSillyTavernLoreBlock(card) {
     addSection('First Message', text(src.first_mes));
     addSection('Alternate Greetings', strings(src.alternate_greetings).join('\n\n'));
     addSection('Example Dialogue', text(src.mes_example));
+    if (world) {
+        addSection('Group Greetings', strings(src.group_only_greetings).join('\n\n'));
+        addSection('System Prompt', text(src.system_prompt));
+        addSection('Post-History Instructions', text(src.post_history_instructions));
+        addSection('Creator Notes', text(src.creator_notes));
+        addSection('Lorebook Description', text(src.character_book?.description));
+    }
 
     const entries = Array.isArray(src.character_book?.entries) ? src.character_book.entries : [];
     const lore = [];
     for (const entry of entries) {
         const content = text(entry?.content);
-        if (!content || entry.enabled === false) continue;
+        if (!content || (!world && entry.enabled === false)) continue;
         const keywords = strings(entry.keys).join(', ');
         const title = text(entry.comment) || text(entry.name) || keywords || 'Entry';
-        lore.push([`### ${title}`, keywords && `Keywords: ${keywords}`, content].filter(Boolean).join('\n'));
+        const secondary = world ? strings(entry.secondary_keys).join(', ') : '';
+        lore.push([`### ${title}`, world && entry.enabled === false && 'Disabled in source card.',
+            keywords && `Keywords: ${keywords}`, secondary && `Secondary keywords: ${secondary}`, content].filter(Boolean).join('\n'));
     }
     addSection('Embedded Lorebook', lore.join('\n\n'));
-    if (!sections.length) throw new Error('This card has no usable narrative text.');
-    return `${SILLYTAVERN_LORE_PREFIX}${sections.join('\n\n')}${loreSuffix}`;
+    return { heading, sections };
 }

@@ -10,6 +10,7 @@ vi.mock('../../../multihog/image-file.js', () => ({ fileToDataUrl: vi.fn() }));
 vi.mock('../../../chat-submission-service.js', () => ({ isLorebookTaskRunning: vi.fn() }));
 vi.mock('../../../multihog/player-card-editor.js', () => ({ createPlayerCardEditor: () => null }));
 vi.mock('../../../multihog/lorebook-actions.js', () => ({ captureLorebookTask: vi.fn() }));
+vi.mock('../../../multihog/world-import-dialog.js', () => ({ showWorldImport: vi.fn() }));
 vi.mock('../../../chat-state-client.js', () => ({ getChatIdentity: () => ({state:'loaded',chatId:f.chat}), getChatViewSignal: () => f.signal }));
 vi.mock('../../../multihog/visual-state.js', () => ({ readVisualState: vi.fn() }));
 vi.mock('../../../multihog/scene-state.js', () => ({ readSceneViewState: f.readScene }));
@@ -42,6 +43,7 @@ vi.mock('../src/ui/panel/manifest-pin-control.js', () => ({ createManifestPinAct
 vi.mock('../src/ui/panel/manifest-entry-actions.js', () => ({ createManifestEntryActions: vi.fn() }));
 vi.mock('../../../../script.js', () => ({ substituteParams: value => value }));
 import { mountCampaignRecordsView, refreshCampaignRecordsView } from '../src/ui/panel/campaign-records-controller.js';
+import { showWorldImport } from '../../../multihog/world-import-dialog.js';
 
 function node() { return { style: {}, children: [], innerHTML: 'original', appendChild(child) { this.children.push(child); }, querySelector() { return null; } }; }
 function panel() { const list=node();return { list, isConnected:true, style:{display:''}, querySelector: vi.fn(() => list) }; }
@@ -73,6 +75,9 @@ it('loads empty Campaign Records on first open while the scene refresh is pendin
         await Promise.resolve();
         expect(f.scene).toHaveBeenCalledOnce();
         expect(f.groups).toHaveBeenCalledWith([], expect.objectContaining({ ensureNpcs: true }));
+        const importButton = current.list.children.find(child => child.textContent === 'Import World');
+        importButton.onclick();
+        expect(showWorldImport).toHaveBeenCalledOnce();
     } finally {
         scene.resolve();
         await initialRefresh;

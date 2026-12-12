@@ -8,6 +8,7 @@ import { fileToDataUrl } from '../../../../../multihog/image-file.js';
 import { isLorebookTaskRunning as isRouterRunning } from '../../../../../chat-submission-service.js';
 import { createPlayerCardEditor } from '../../../../../multihog/player-card-editor.js';
 import { captureLorebookTask } from '../../../../../multihog/lorebook-actions.js';
+import { showWorldImport } from '../../../../../multihog/world-import-dialog.js';
 import { getChatIdentity, getChatViewSignal } from '../../../../../chat-state-client.js';
 import { readVisualState } from '../../../../../multihog/visual-state.js';
 import { readSceneViewState } from '../../../../../multihog/scene-state.js';
@@ -499,6 +500,16 @@ export function mountCampaignRecordsView({ agentPanel, openMapsGuide, openNpcCre
 
                     list.appendChild(pcDiv);
                 }
+
+            if (hasCampaign) {
+                const importWorld = document.createElement('button');
+                importWorld.type = 'button';
+                importWorld.className = 'rt-npc-manager-btn';
+                importWorld.style.alignSelf = 'flex-end';
+                importWorld.textContent = 'Import World';
+                importWorld.onclick = () => void showWorldImport();
+                list.appendChild(importWorld);
+            }
 
                 const forceFullRefresh = source === 'manual-button'
                     || source === 'layout-toggle'

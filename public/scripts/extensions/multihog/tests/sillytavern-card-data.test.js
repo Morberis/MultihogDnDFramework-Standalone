@@ -1,5 +1,6 @@
+import { Buffer } from 'node:buffer';
 import { describe, expect, it } from 'vitest';
-import { buildSillyTavernLoreBlock, readSillyTavernCards, readSillyTavernLoreBlock }
+import { buildSillyTavernLoreBlock, buildSillyTavernWorldSource, readSillyTavernCards, readSillyTavernLoreBlock, readSillyTavernPng, readSillyTavernWorldInfo }
     from '../../../multihog/sillytavern-card-data.js';
 import { extractLibraryIdentityContent } from '../npc-library-lib.js';
 import { splitEmbeddedCore } from '../../../../../src/lorebooks/entity-fields.js';
@@ -63,5 +64,40 @@ describe('SillyTavern verbatim import', () => {
         }, 'persona');
         expect(readSillyTavernLoreBlock(buildSillyTavernLoreBlock(persona.verbatimPayload)))
             .toBe('Name: Sera\n\n## Description\nQuiet.\n  Careful.');
+    });
+});
+
+describe('SillyTavern world source', () => {
+    it('reads standalone World Info once from its UID-keyed entries with source metadata', () => {
+        const entries = readSillyTavernWorldInfo({ entries: {
+            3: { uid: 3, content: 'The north gate closes at dusk.', key: ['North Gate'], keysecondary: ['Night'], disable: true, order: 10 },
+            9: { uid: 9, comment: 'Market', content: 'The market opens at dawn.', automationId: 'st-script' },
+        }, originalData: { entries: [{ content: 'Duplicate content' }] } });
+        expect(entries).toEqual([
+            '### North Gate\nDisabled in source book.\nKeywords: North Gate\nSecondary filters: Night\nThe north gate closes at dusk.',
+            '### Market\nThe market opens at dawn.',
+        ]);
+        expect(readSillyTavernWorldInfo({ data: { character_book: { entries: [] } } })).toBeNull();
+    });
+
+    it.each([['chara_card_v2', 'chara'], ['chara_card_v3', 'ccv3']])('extracts %s PNG world material', (spec, keyword) => {
+        const card = { spec, data: { name: 'Ashford', scenario: 'The charter is in force.',
+            group_only_greetings: ['The watch assembles.'], system_prompt: 'Fires are illegal.',
+            character_book: { entries: [{ enabled: false, name: 'Watch', keys: ['City Watch'], secondary_keys: ['Ashford'],
+                content: 'The watch patrols the walls.' }] } } };
+        const metadata = Buffer.from(`${keyword}\0${Buffer.from(JSON.stringify(card)).toString('base64')}`);
+        const chunk = Buffer.alloc(metadata.length + 12);
+        chunk.writeUInt32BE(metadata.length);
+        chunk.write('tEXt', 4);
+        metadata.copy(chunk, 8);
+        const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk,
+            Buffer.from([0, 0, 0, 0, 73, 69, 78, 68, 0, 0, 0, 0])]);
+        const source = buildSillyTavernWorldSource(readSillyTavernPng(png));
+        expect(source).toContain('Name: Ashford');
+        expect(source).toContain('The charter is in force.');
+        expect(source).toContain('The watch assembles.');
+        expect(source).toContain('Fires are illegal.');
+        expect(source).toContain('### Watch\nDisabled in source card.\nKeywords: City Watch\nSecondary keywords: Ashford');
+        expect(source).toContain('The watch patrols the walls.');
     });
 });

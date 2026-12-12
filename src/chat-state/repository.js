@@ -1448,7 +1448,8 @@ export class ChatStateRepository {
                 const planKey = kind === 'state-tracker' ? 'manualPlan'
                     : kind === 'map-evolution' ? 'manualEvolution' : kind === 'map-updater' ? 'manualUpdater'
                     : kind === 'world-progression' ? 'manualWorld' : kind === 'map-architect' ? 'manualArchitect' : 'manualLorebook';
-                const chunks = kind === 'state-tracker' || (kind === 'lorebook-agent' && intent.mode === 'audit') ? plan.chunks.length : 1;
+                const chunks = kind === 'state-tracker' || (kind === 'lorebook-agent' && ['audit', 'world-import'].includes(intent.mode))
+                    ? plan.chunks.length : 1;
                 const components = Object.fromEntries(this.database.prepare(`SELECT component_name, revision, payload FROM multihog_components
                     WHERE (scope_type = 'global' AND scope_id = 'current' AND component_name = 'global-config')
                     OR (scope_type = 'campaign' AND scope_id = ? AND component_name = 'campaign-config')`).all(id)
@@ -1470,10 +1471,14 @@ export class ChatStateRepository {
                 let predecessor = null;
                 for (let index = 0; index < chunks; index++) {
                     const jobId = crypto.randomUUID();
+                    const payload = { manualChunk: index };
+                    if (kind === 'lorebook-agent' && intent.mode === 'world-import') {
+                        payload.worldImportProgress = plan.chunks[index].progress;
+                    }
                     this.database.prepare(`INSERT INTO multihog_generation_jobs(id, run_id, chat_id, kind, required, status,
                         dependencies_json, input_revisions_json, payload_json, attempt_count, created_at, updated_at)
                         VALUES (?, ?, ?, ?, 1, 'queued', ?, ?, ?, 0, ?, ?)`).run(jobId, runId, id, kind,
-                        json(predecessor ? [predecessor] : []), json(inputRevisions), json({ manualChunk: index }), now, now);
+                        json(predecessor ? [predecessor] : []), json(inputRevisions), json(payload), now, now);
                     predecessor = jobId;
                 }
                 recordLifecycleEvent(this.database, { type: 'generation:queued', chatId: id, generationId: runId,

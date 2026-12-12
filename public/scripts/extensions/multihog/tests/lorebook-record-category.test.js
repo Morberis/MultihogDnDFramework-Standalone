@@ -153,7 +153,8 @@ describe('prompt + router wiring for required category', () => {
 
     it('rejects disabled or unknown categories before committing any server action', () => {
         const executor = readFileSync(new URL('../../../../../src/multihog/lorebook-agent-executor.js', import.meta.url), 'utf8');
-        expect(executor).toContain('if (!enabledCategories(settings).includes(category))');
+        expect(executor).toContain('const categories = enabledCategories(settings);');
+        expect(executor).toContain('if (!categories.includes(category))');
         expect(executor).toContain('LOREBOOK_AGENT_INVALID_ACTION');
         expect(routerSource).not.toContain('async function applyAction(');
     });

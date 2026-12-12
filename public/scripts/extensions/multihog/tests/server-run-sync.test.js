@@ -152,6 +152,27 @@ describe('server-owned run status', () => {
         expect(onAgentProgress).not.toHaveBeenCalled();
     });
 
+    it('shows book and per-book chunk progress for an import, including retries', () => {
+        const onAgentProgress = vi.fn();
+        const apply = createServerRunSync({
+            getActiveChatId: () => 'chat-1', setTrackerBusy: () => {}, setAgentBusy: () => {}, onAgentProgress,
+        });
+        const first = { id: 'chunk-a', kind: 'lorebook-agent', attempts: 1, status: 'running',
+            payload: { manualChunk: 0, worldImportProgress: { bookNumber: 1, bookCount: 2, chunkNumber: 1, chunkCount: 3 } } };
+        const nextBook = { id: 'chunk-b', kind: 'lorebook-agent', attempts: 1, status: 'running',
+            payload: { manualChunk: 3, worldImportProgress: { bookNumber: 2, bookCount: 2, chunkNumber: 1, chunkCount: 1 } } };
+        apply(run('streaming', [first], { updatedAt: 1 }));
+        apply(run('streaming', [first], { updatedAt: 2 }));
+        apply(run('streaming', [nextBook, { ...first, status: 'succeeded', output: { changed: true } }], { updatedAt: 3 }));
+        apply(run('streaming', [{ ...nextBook, status: 'waiting_retry', error: { message: 'Temporary provider error.' } }], { updatedAt: 4 }));
+        expect(onAgentProgress.mock.calls.map(([type, content, metadata]) => [type, content, metadata.source])).toEqual([
+            ['progress', 'World Import · Book 1/2 · Chunk 1/3 is running…', 'lorebook_agent'],
+            ['finish', 'World Import · Book 1/2 · Chunk 1/3 saved changes.', 'lorebook_agent'],
+            ['progress', 'World Import · Book 2/2 · Chunk 1/1 is running…', 'lorebook_agent'],
+            ['error', 'World Import · Book 2/2 · Chunk 1/1 will retry. Temporary provider error.', 'lorebook_agent'],
+        ]);
+    });
+
     it('reports real model no-ops, changed runs, staged skips, and manual skipped runs', () => {
         const onAgentProgress = vi.fn();
         const apply = createServerRunSync({

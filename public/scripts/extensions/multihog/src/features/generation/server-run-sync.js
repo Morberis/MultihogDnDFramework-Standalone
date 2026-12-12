@@ -41,6 +41,12 @@ function activeWorkingTabs(run, terminal, jobs) {
     return [...tabs].sort();
 }
 
+function worldImportPosition(progress) {
+    if (!progress?.chunkNumber || !progress.chunkCount) return '';
+    const book = progress.bookNumber ? `Book ${progress.bookNumber}/${progress.bookCount} · ` : '';
+    return `${book}Chunk ${progress.chunkNumber}/${progress.chunkCount}`;
+}
+
 /** Status is not evidence of a state commit. Only the committed feed adopts state. */
 export function createServerRunSync({ getActiveChatId, setTrackerBusy, setAgentBusy,
     setWorkingTabs = () => {}, onTrackerProgress = () => {}, onAgentProgress = () => {} }) {
@@ -80,27 +86,33 @@ export function createServerRunSync({ getActiveChatId, setTrackerBusy, setAgentB
                 jobId: item.jobId, timestamp: item.timestamp });
         }
         const agentJobs = new Map();
-        for (const job of jobs.filter(job => job.id && Object.hasOwn(AGENT_TERMINALS, job.kind))) {
+        const terminalJobs = jobs.filter(job => job.id && Object.hasOwn(AGENT_TERMINALS, job.kind));
+        if (terminalJobs.some(job => job.payload?.worldImportProgress)) {
+            terminalJobs.sort((a, b) => a.payload?.manualChunk - b.payload?.manualChunk);
+        }
+        for (const job of terminalJobs) {
             const signature = `${job.status}:${job.attempts || 0}`;
             agentJobs.set(job.id, signature);
             if (previous?.agentJobs?.get(job.id) === signature || job.status === 'queued') continue;
             const stages = activity.filter(item => item.jobId === job.id && item.attempt === job.attempts);
-            if (job.status === 'running' && stages.length) continue;
-            if (['waiting_retry', 'failed'].includes(job.status) && stages.at(-1)?.stage?.startsWith('revision-')) continue;
+            const position = worldImportPosition(job.payload?.worldImportProgress);
+            if (!position && job.status === 'running' && stages.length) continue;
+            if (!position && ['waiting_retry', 'failed'].includes(job.status) && stages.at(-1)?.stage?.startsWith('revision-')) continue;
             const [source, label] = AGENT_TERMINALS[job.kind];
+            const task = position ? `World Import · ${position}` : label;
             let type = 'progress';
-            let content = `${label} is ${job.attempts > 1 ? 'retrying' : 'running'}…`;
+            let content = `${task} is ${job.attempts > 1 ? 'retrying' : 'running'}…`;
             if (job.status === 'succeeded') {
                 if (job.output?.skipped && !job.output?.changed && !stages.length && run.mode !== 'manual') continue;
                 type = 'finish';
-                content = job.output?.changed ? `${label} saved changes.` : `${label} finished with no changes.`;
+                content = job.output?.changed ? `${task} saved changes.` : `${task} finished with no changes.`;
             } else if (['waiting_retry', 'failed'].includes(job.status)) {
                 type = 'error';
                 const detail = job.error?.message ? ` ${job.error.message}` : '';
-                content = job.status === 'waiting_retry' ? `${label} will retry.${detail}` : `${label} failed.${detail}`;
+                content = job.status === 'waiting_retry' ? `${task} will retry.${detail}` : `${task} failed.${detail}`;
             } else if (['cancelled', 'waived'].includes(job.status)) {
                 type = 'finish';
-                content = `${label} work was ${job.status === 'cancelled' ? 'stopped' : 'skipped'}.`;
+                content = `${task} work was ${job.status === 'cancelled' ? 'stopped' : 'skipped'}.`;
             }
             onAgentProgress(type, content, { ...metadata, source, jobId: job.id, timestamp: job.completedAt });
         }
