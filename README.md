@@ -89,7 +89,7 @@ Install Git and the Node.js version listed in [.node-version](.node-version). Cl
 
 ### API support
 
-Multihog supports only OpenAI-compatible endpoints. If you want support for a non-OpenAI-compatible endpoint, such as Anthropic's native API, please open a pull request with the necessary changes.
+Multihog supports only OpenAI-compatible endpoints. If you want support for a non-OpenAI-compatible endpoint, such as Anthropic's native API, please open a pull request with the necessary changes. Support for other APIs depends on me having the time and inclination to keep up with them, and even then isn't guaranteed.
 
 ### Updates
 
