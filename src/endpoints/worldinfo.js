@@ -183,20 +183,24 @@ router.post('/catalog', (request, response) => {
     try {
         const repository = getLorebookRepository(request.user.directories.root, request.user.directories.worlds);
         const scopeId = request.body?.scopeId;
-        if (request.body?.includeScopeState && (typeof scopeId !== 'string' || !scopeId.trim())) {
+        const { includeScopeState, includeBookTargets } = request.body || {};
+        if ((includeScopeState || includeBookTargets) && (typeof scopeId !== 'string' || !scopeId.trim())) {
             return response.status(400).json({ error: 'A campaign scope is required.', code: 'SCOPE_REQUIRED' });
         }
-        const scope = request.body?.includeScopeState ? repository.getScopeState(scopeId) : null;
+        const scope = includeScopeState || includeBookTargets ? repository.getScopeState(scopeId) : null;
+        if (includeBookTargets) response.set('Cache-Control', 'no-store');
         return response.json({
             books: repository.listScopeBooks(scopeId),
-            ...(scope ? { scopeState: { revision: scope.revision, value: Object.fromEntries(
+            ...(includeBookTargets ? { bookTargets: repository.listEntryCreationTargets(scopeId), scopeRevision: scope.revision } : {}),
+            ...(includeScopeState ? { scopeState: { revision: scope.revision, value: Object.fromEntries(
                 ['activeRouterKeys', 'activeWorldKeys', 'pinnedRouterKeys'].map(key => [key, scope.value[key] || []]),
             ) } } : {}),
             entries: repository.catalog({
-            scopeId,
-            bookNames: request.body?.bookNames,
-            excludeIds: request.body?.excludeIds,
-        }) });
+                scopeId,
+                bookNames: request.body?.bookNames,
+                excludeIds: request.body?.excludeIds,
+            }),
+        });
     } catch (error) {
         return sendLorebookError(response, error);
     }

@@ -97,6 +97,16 @@ describe('captured lore entry intents', () => {
         expect(lore.getMap(id)?.document?.site).toBe('Ward');
     });
 
+    test('deletion preserves child locations when their parent is selected', () => {
+        const { created: [parent, child] } = lore.commitEntries({ scopeId: chat.chatId, mutationId: 'locations', operations: [
+            { op: 'create', book: 'Locations', category: 'LOC', label: 'Ward' },
+            { op: 'create', book: 'Locations', category: 'LOC', label: 'Market', parentId: '$created:0' },
+        ] });
+        id = parent.id;
+        expect(() => state.commitLoreEntryIntent(request('delete'), lore)).toThrow(expect.objectContaining({ code: 'ENTRY_HAS_CHILDREN' }));
+        expect(lore.catalog({ scopeId: chat.chatId }).find(row => row.id === child.id)).toMatchObject({ parentId: parent.id });
+    });
+
     test('pre-commit failure rolls back scope, entry, undo and receipts; acknowledgement survives primary corruption', async () => {
         const input = request('delete', undefined, 'recover-entry-delete'), before = lore.getBook('Human-readable name'), scope = lore.getScopeState(chat.chatId);
         state.testHooks.beforeCommit = () => { throw new Error('injected entry failure'); };

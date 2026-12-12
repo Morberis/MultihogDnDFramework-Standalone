@@ -6,14 +6,27 @@ function fixture() {
     let context = { chatId: 'chat-a', scopeId: 'scope-a', signal: new AbortController().signal };
     const item = { id: 'NPC:1', owner: { ...context, id: 'NPC:1', revision: 3, entryRevision: 5, bookId: 7, bookRevision: 8 } };
     const request = vi.fn(async (_url, init) => { const body = JSON.parse(init.body); return { ok: true, json: async () => ({
-        ok: true, chatId: body.chatId, scopeId: body.scopeId, entryId: body.entryId, bookId: body.bookId,
-        bookRevision: 9, scopeRevision: body.action === 'delete' ? 4 : 3, mutationId: body.mutationId, action: body.action, affectedIds: [body.entryId],
+        ok: true, chatId: body.chatId, scopeId: body.scopeId, entryId: body.entryId || 'NPC:2', bookId: body.bookId,
+        bookRevision: 9, scopeRevision: body.action === 'delete' ? 4 : 3, mutationId: body.mutationId, action: body.action, affectedIds: [body.entryId || 'NPC:2'],
     }) }; });
     const flush = vi.fn(async () => {}), refresh = vi.fn(async () => {}), notify = vi.fn();
     const controller = createManifestEntryController({ context: () => context, targetFor: value => value?.owner, request, flush, refresh, notify, mutationId: () => 'entry-1' });
     return { controller, item, request, flush, refresh, notify, navigate() { context = { chatId: 'chat-b', scopeId: 'scope-b' }; } };
 }
 describe('manifest entry intent controller', () => {
+    it('retries creation with the same book target and mutation ID until the server assigns an entry ID', async () => {
+        const f = fixture();
+        const book = f.item.owner;
+        const draft = {}, fields = { label: 'New captain' };
+        f.request.mockRejectedValueOnce(new Error('Lost acknowledgement'));
+        await expect(f.controller.create(draft, book, 'NPC', fields)).rejects.toThrow('Lost acknowledgement');
+        await expect(f.controller.create(draft, { ...book, bookId: 64 }, 'NPC', fields)).rejects.toThrow('pending entry');
+        await expect(f.controller.create(draft, book, 'NPC', fields)).resolves.toMatchObject({ entryId: 'NPC:2' });
+        expect(JSON.parse(f.request.mock.calls[0][1].body)).toEqual({ chatId: 'chat-a', scopeId: 'scope-a', bookId: 7,
+            expectedBookRevision: 8, expectedScopeRevision: 3, mutationId: 'entry-1', action: 'create', category: 'NPC', fields });
+        expect(f.request.mock.calls[0][1].body).toBe(f.request.mock.calls[1][1].body);
+        expect(f.notify).toHaveBeenCalledWith(expect.objectContaining({ entryId: 'NPC:2', action: 'create' }));
+    });
     it('uses the inspected immutable target and never sends an entry body for deletion or any scope snapshot', async () => {
         const f = fixture(); await f.controller.commit(f.item, 'delete');
         expect(JSON.parse(f.request.mock.calls[0][1].body)).toEqual({ chatId: 'chat-a', scopeId: 'scope-a', entryId: 'NPC:1', bookId: 7,

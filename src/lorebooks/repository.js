@@ -837,6 +837,16 @@ export class LorebookRepository {
         return this.#scopeBookNames(scope);
     }
 
+    listEntryCreationTargets(scopeId) {
+        return this.database.prepare(`SELECT b.id AS bookId, b.name, b.revision AS bookRevision
+            FROM scope_books s JOIN lorebooks b ON b.id = s.lorebook_id
+            WHERE s.scope_id = ? AND NOT EXISTS (
+                SELECT 1 FROM scope_books other WHERE other.lorebook_id = b.id AND other.scope_id != s.scope_id
+            ) ORDER BY b.name COLLATE NOCASE`).all(scopeId).map(row => ({
+            ...row, category: categoryForBookName(row.name),
+        }));
+    }
+
     #writeScopeStateWithinTransaction(scopeId, state, now) {
         writeScopeStateWithinTransaction(this.database, scopeId, state, now);
     }

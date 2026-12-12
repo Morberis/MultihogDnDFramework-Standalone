@@ -74,6 +74,17 @@
     font-size: 1.15em;
 }
 
+.mh-lore-header,
+.mh-lore-footer {
+    flex-wrap: wrap;
+}
+
+.mh-lore-header > .mh-lore-views,
+.mh-lore-footer > .mh-lore-views {
+    max-width: 100%;
+    margin-inline-start: auto;
+}
+
 .mh-lore-header p,
 .mh-lore-record-heading p,
 .mh-lore-count,

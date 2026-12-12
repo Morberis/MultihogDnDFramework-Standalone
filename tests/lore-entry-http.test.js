@@ -12,7 +12,7 @@ const { initializeLorebookRoot, closeLorebookRepository } = await import('../src
 const { router } = await import('../src/endpoints/multihog.js');
 const { router: worldInfo } = await import('../src/endpoints/worldinfo.js');
 
-test('HTTP manifest revisions bind edits/deletion without accepting replacement scope snapshots', async () => {
+test('HTTP manifest revisions bind creation, edits and deletion without accepting replacement scope snapshots', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lore-entry-http-'));
     const directories = { root, chats: path.join(root, 'chats'), groupChats: path.join(root, 'group chats'),
         groups: path.join(root, 'groups'), worlds: path.join(root, 'worlds') };
@@ -73,6 +73,40 @@ test('HTTP manifest revisions bind edits/deletion without accepting replacement 
         expect(await post('multihog/lore/entries/commit', deletion)).toMatchObject({ status: 200, body: { action: 'delete', scopeRevision: 2 } });
         expect(lore.getScopeState(chat.chatId).value).toMatchObject({ activeRouterKeys: [], routerLog: [{ reason: 'Keep' }] });
         expect(lore.readEntries([id])).toEqual([]);
+
+        const sharedBookId = lore.getBookId('Looks_Scoped_NPCs');
+        lore.attachBookToScope('another-campaign', 'Looks_Scoped_NPCs');
+        const catalog = await post('worldinfo/catalog', { scopeId: chat.chatId, includeBookTargets: true });
+        expect(catalog).toMatchObject({ status: 200, cache: 'no-store', body: { scopeRevision: 2,
+            bookTargets: [{ bookId: target.bookId, name: rename.name, bookRevision: 4, category: 'WI' }],
+        } });
+        const creation = { chatId: chat.chatId, scopeId: chat.chatId, bookId: target.bookId, expectedBookRevision: 4,
+            expectedScopeRevision: catalog.body.scopeRevision, action: 'create', category: 'NPC',
+            fields: { label: 'New captain', keys: ['Captain', 'Captain'], content: 'Arrived at the harbor.' }, mutationId: 'http-entry-create' };
+        expect(await post('multihog/lore/entries/commit', { ...creation, bookId: sharedBookId,
+            expectedBookRevision: lore.getBookRevision('Looks_Scoped_NPCs') })).toMatchObject({ status: 409, body: { code: 'ENTRY_BOOK_SHARED' } });
+        expect(await post('multihog/lore/entries/commit', { ...creation, bookId: 9999 })).toMatchObject({ status: 409 });
+        expect(await post('multihog/lore/entries/commit', { ...creation, expectedBookRevision: 3 })).toMatchObject({ status: 409 });
+        expect(await post('multihog/lore/entries/commit', { ...creation, expectedScopeRevision: 1 })).toMatchObject({ status: 409 });
+        expect(await post('multihog/lore/entries/commit', { ...creation, entryId: id })).toMatchObject({ status: 400 });
+        const added = await post('multihog/lore/entries/commit', creation);
+        const newId = added.body.entryId;
+        expect(added).toMatchObject({ status: 200, body: { action: 'create', entryId: expect.stringMatching(/^NPC:[1-9]\d*$/),
+            affectedIds: [newId], bookRevision: 5, scopeRevision: 2, undoAvailable: true } });
+        expect(newId).not.toBe(id);
+        expect(await post('multihog/lore/entries/commit', creation)).toMatchObject({ status: 200, body: { entryId: newId, bookRevision: 5 } });
+        expect(await post('multihog/lore/entries/commit', { ...creation, expectedBookRevision: 5, mutationId: 'duplicate-label' }))
+            .toMatchObject({ status: 400, body: { error: expect.stringContaining('already exists') } });
+        const newEntry = lore.catalog({ scopeId: chat.chatId }).find(row => row.id === newId);
+        expect(newEntry).toMatchObject({ book: rename.name, role: 'lore', label: 'New captain', keys: ['Captain'] });
+        expect(lore.getScopeState(chat.chatId).value.activeRouterKeys).toEqual([]);
+        const serializedBook = await post('worldinfo/get', { name: rename.name });
+        expect(Object.values(serializedBook.body.entries)).toEqual([expect.objectContaining({ comment: 'New captain', content: 'Arrived at the harbor.' })]);
+        expect(fs.existsSync(path.join(directories.worlds, `${rename.name}.json`))).toBe(false);
+        lore.commitHistory({ scopeId: chat.chatId, action: 'undo', expectedRevision: lore.inspectHistory(chat.chatId).revision, mutationId: 'undo-create' });
+        expect(lore.readEntries([newId])).toEqual([]);
+        lore.commitHistory({ scopeId: chat.chatId, action: 'redo', expectedRevision: lore.inspectHistory(chat.chatId).revision, mutationId: 'redo-create' });
+        expect(lore.readEntries([newId])).toHaveLength(1);
     } finally {
         if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
         closeMultihogRepository(root); closeChatStateRepository(root); closeLorebookRepository(root); closeAppStateRepository(root);

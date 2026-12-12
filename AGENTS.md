@@ -96,6 +96,7 @@ Native settings and Multihog state finish bootstrapping at different times. Defe
 - Prefer focused commits with clear messages.
 - Do not push unless explicitly requested.
 - Server-side changes require a server restart for live testing. Client-only changes normally require a hard browser refresh.
+- Keep button labels on one horizontal line at every supported width. Size each button to fit its label, and let button groups wrap or stack on narrow screens.
 
 ## Validation
 

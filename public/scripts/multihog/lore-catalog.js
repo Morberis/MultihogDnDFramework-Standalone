@@ -47,8 +47,19 @@ function campaignLoreReader({ getContext = readCampaignLoreContext,
 export async function readCampaignLoreCatalog(options = {}) {
     const reader = campaignLoreReader(options);
     if (!reader) return { books: [], entries: [] };
-    const catalog = await reader.post('/api/worldinfo/catalog', { scopeId: reader.scopeId });
+    const catalog = await reader.post('/api/worldinfo/catalog', { scopeId: reader.scopeId,
+        ...(options.includeBookTargets ? { includeBookTargets: true } : {}) });
     if (!Array.isArray(catalog.entries) || !Array.isArray(catalog.books)) throw new Error('Incomplete lore catalog.');
+    if (options.includeBookTargets) {
+        const { bookTargets, scopeRevision } = catalog;
+        if (!Array.isArray(bookTargets) || !Number.isSafeInteger(scopeRevision) || scopeRevision < 0
+            || bookTargets.some(book => typeof book?.name !== 'string' || !catalog.books.includes(book.name)
+                || !/^[A-Z][A-Z0-9_]{0,31}$/.test(book.category)
+                || !['bookId', 'bookRevision'].every(key => Number.isSafeInteger(book[key]) && book[key] > 0))) {
+            throw new Error('Incomplete lorebook creation targets.');
+        }
+        catalog.bookTargets = bookTargets.map(book => Object.freeze({ ...book, ...reader.context, revision: scopeRevision }));
+    }
     return catalog;
 }
 
