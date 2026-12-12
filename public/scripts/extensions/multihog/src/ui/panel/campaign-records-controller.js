@@ -506,7 +506,7 @@ export function mountCampaignRecordsView({ agentPanel, openMapsGuide, openNpcCre
                 importWorld.type = 'button';
                 importWorld.className = 'rt-npc-manager-btn';
                 importWorld.style.alignSelf = 'flex-end';
-                importWorld.textContent = 'Import World';
+                importWorld.textContent = 'Create or Import World';
                 importWorld.onclick = () => void showWorldImport();
                 list.appendChild(importWorld);
             }

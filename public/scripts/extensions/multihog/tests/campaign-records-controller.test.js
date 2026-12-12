@@ -75,7 +75,7 @@ it('loads empty Campaign Records on first open while the scene refresh is pendin
         await Promise.resolve();
         expect(f.scene).toHaveBeenCalledOnce();
         expect(f.groups).toHaveBeenCalledWith([], expect.objectContaining({ ensureNpcs: true }));
-        const importButton = current.list.children.find(child => child.textContent === 'Import World');
+        const importButton = current.list.children.find(child => child.textContent === 'Create or Import World');
         importButton.onclick();
         expect(showWorldImport).toHaveBeenCalledOnce();
     } finally {

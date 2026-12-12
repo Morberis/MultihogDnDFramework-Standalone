@@ -41,15 +41,15 @@ async function readWorldFiles(files) {
 async function chooseWorldSource() {
     const root = document.createElement('div');
     root.innerHTML = `
-        <h3>Import World</h3>
-        <p>Choose a SillyTavern character card, one or more World Info books, or paste setting text.</p>
+        <h3>Create or Import World</h3>
+        <p>Choose a SillyTavern character card, one or more World Info books, or type or paste setting text.</p>
         <div style="display:flex;flex-wrap:wrap;gap:8px">
             <button type="button" class="menu_button" data-browse style="width:max-content;white-space:nowrap">Choose files</button>
             <button type="button" class="menu_button" data-clear style="width:max-content;white-space:nowrap;display:none">Clear books</button>
         </div>
         <input type="file" accept=".png,.json" multiple hidden>
         <label class="rt-npc-form-label" data-source-label>World source
-            <textarea class="text_pole" rows="10" data-source placeholder="Paste world text here"></textarea>
+            <textarea class="text_pole" rows="10" data-source placeholder="Type or paste world text, setting details, or ideas here"></textarea>
         </label>
         <label class="rt-npc-form-label">Extra instructions (optional)
             <textarea class="text_pole" rows="3" maxlength="8000" data-instructions placeholder="For example, focus on locations and factions."></textarea>
