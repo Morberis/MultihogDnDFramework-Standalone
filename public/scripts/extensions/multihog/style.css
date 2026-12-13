@@ -6178,6 +6178,11 @@ textarea.rt-cr-input {
     align-items: center;
 }
 
+.rt-map-evo-debug-row .menu_button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
 .rt-map-evo-debug .menu_button:disabled {
     opacity: 0.45;
     cursor: not-allowed;
@@ -6244,6 +6249,26 @@ textarea.rt-cr-input {
     overflow: visible;
 }
 
+.rt-map-evo-debug-thread-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.rt-map-evo-debug-pane[data-debug="threads"] {
+    overflow-wrap: anywhere;
+}
+
+.rt-map-evo-debug-follow.menu_button {
+    display: inline-flex;
+    width: max-content;
+    margin: 2px 0;
+    padding: 1px 6px;
+    font-size: inherit;
+    white-space: nowrap;
+}
+
 .rt-map-evo-debug-subtitle {
     font-size: 0.78em;
     font-weight: 700;
@@ -6278,7 +6303,8 @@ textarea.rt-cr-input {
 .rt-map-evo-debug-open,
 .rt-map-evo-debug-resolved,
 .rt-map-evo-debug-transformed,
-.rt-map-evo-debug-compressed {
+.rt-map-evo-debug-compressed,
+.rt-map-evo-debug-earlier {
     font-size: 0.72em;
     font-weight: 700;
     letter-spacing: 0.04em;

@@ -32,6 +32,24 @@ beforeEach(() => {
 });
 
 describe('PARTY compact mode', () => {
+    it('renders SPELLS when the first level follows an inline Spells: label', () => {
+        const memo = `[SPELLS]
+Cantrips: Chill Touch, Eldritch Blast
+Spells: Level 1 (1/1): Hunter's Mark
+Level 2 (1/1): Hunter's Mark
+[/SPELLS]`;
+
+        const html = renderMemoAsCards(memo, null, {});
+
+        expect(html.match(/class="rt-spell-row"/g)).toHaveLength(3);
+        expect(html).toContain('Chill Touch');
+        expect(html).toContain('Eldritch Blast');
+        expect(html).toContain('Level 1');
+        expect(html).toContain('Level 2');
+        expect(html).toContain('spell:hunters-mark');
+        expect(html).not.toContain('rt-card-item">Spells:');
+    });
+
     it('puts a Compact Mode toggle on the PARTY module header', () => {
         const html = renderMemoAsCards(PARTY_MEMO, null, {});
         expect(html).toContain('class="rt-party-compact-btn"');

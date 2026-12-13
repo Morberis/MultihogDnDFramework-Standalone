@@ -6,6 +6,7 @@ import { AppStateRepository } from '../src/app-state/repository.js';
 import { ChatStateRepository } from '../src/chat-state/repository.js';
 import { MultihogRepository } from '../src/multihog/repository.js';
 import { LorebookRepository } from '../src/lorebooks/repository.js';
+import { buildRelationshipEffects } from '../src/multihog/relationship-effects.js';
 import { maintainRecoveryBases } from '../src/app-state/backup.js';
 import { recoverUserStateDatabase } from '../src/user-state/recovery.js';
 
@@ -69,6 +70,41 @@ describe('scoped manual NPC relationship intents', () => {
         const body = request({ type: 'clear-log' }), result = commit(body);
         expect(result.value.npcRelationshipLog[entryId]).toBeUndefined();
         expect(result.value.npcRelationshipValues).toEqual(before); expect(commit(body)).toEqual(result);
+    });
+    test.each(['logged edits', 'unlogged change'])('deleting two turns checks later relationship %s', outcome => {
+        for (const [index, mes] of ['Greeting', 'First reply', 'Second reply'].entries()) {
+            chat = chats.commitChat({ chatId: chat.chatId, expectedRevision: chat.revision, loadToken: chat.loadToken,
+                mutationId: `append-${index}`, operations: [{ type: 'message.append', payload: { mes } }] });
+            const messageId = chats.getChat(chat.chatId).messages.at(-1).message_id;
+            const variantId = chats.listMessageVariants({ chatId: chat.chatId, messageId }).selectedVariantId;
+            const current = tracker();
+            const { operations } = buildRelationshipEffects(current.value, [
+                { npc: entryId, field: 'affection', delta: 3 }, { npc: entryId, field: 'friendship', delta: 1 },
+            ], [{ id: entryId, label: 'Sera' }], {}, 'state_tracker', index + 1);
+            state.commitComponent({ scope: 'campaign', scopeId: chat.chatId, component: 'tracker', expectedRevision: current.revision,
+                mutationId: `turn-${index}`, variantId, operations });
+        }
+        commit(request({ type: 'set', field: 'affection', value: 30 }));
+        commit(request({ type: 'set', field: 'affection', value: 29 }));
+        if (outcome === 'unlogged change') state.commitComponent({ scope: 'campaign', scopeId: chat.chatId, component: 'tracker',
+            expectedRevision: tracker().revision, mutationId: 'unlogged-affection',
+            operations: [{ type: 'set', path: `npcRelationshipValues.${entryId}.affection`, value: 31 }] });
+        const messages = chats.getChat(chat.chatId).messages;
+        const current = tracker();
+        const deletion = { chatId: chat.chatId, expectedRevision: chat.revision, loadToken: chat.loadToken, mutationId: 'delete-tail',
+            operations: [{ type: 'snapshot.replace', messages: messages.slice(0, 1) }] };
+
+        if (outcome === 'unlogged change') {
+            expect(() => chats.commitChat(deletion)).toThrow(expect.objectContaining({ code: 'CHAT_REWIND_CONFLICT' }));
+            expect(chats.getChat(chat.chatId).messages).toEqual(messages);
+            expect(tracker()).toEqual(current);
+        } else {
+            chats.commitChat(deletion);
+            expect(chats.getChat(chat.chatId).messages).toEqual(messages.slice(0, 1));
+            expect(tracker().value.npcRelationshipValues[entryId]).toEqual({ affection: 29, friendship: 1 });
+            expect(tracker().value.npcRelationshipLog[entryId]).toEqual(current.value.npcRelationshipLog[entryId]
+                .filter(row => row.source === 'manual' || row.timestamp === 1));
+        }
     });
     test('fault rollback, lost acknowledgement, restart and corrupt-primary replay retain one acknowledged result', async () => {
         await maintainRecoveryBases(chats); const body = request();

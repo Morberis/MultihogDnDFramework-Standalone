@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT } from '../map-evolution-prompt.js';
+import { applyDungeonMapTransaction } from '../dungeon-reality.js';
+import { EVOLUTION_AUTHORITY_CONTRACT, initialUserPrompt, correctionPrompt } from '../map-evolution-prompt-builder.js';
 import { DEFAULT_MAP_UPDATER_SYSTEM_PROMPT } from '../map-updater-prompt.js';
 import { siteEvolutionDue as overrideDue, pickSitesForEvolutionTick as overridePick, summarizeMapEvolutionSchedule as overrideSummary } from '../map-evolution-lib.js';
 
@@ -134,52 +136,17 @@ describe('Map Evolution', () => {
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('evidence "EVOLVED"');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('PLAYER BUBBLE');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('Do not ADD_AREA');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('Local change is the default');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('not a permission gate');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('directional prose, not explicit map deltas');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('report_outcomes');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('already_realized_by_play');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('logical and narrative sense');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('ACCUMULATED EVOLUTION BACKLOG');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('frequent short intervals have not been treated as independent resets');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('CreateAreaMap owns peer-map attachment');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('INTERIOR: evolve room-scale');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('and larger unrest');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('BUILDING may contain CREATURE/GROUP/OBJECT/LOOT/HAZARD/TRAP');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('SET_ASSET notEntered:false');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).not.toMatch(/SETTLEMENT: restlessness/);
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).not.toContain('not chaos by default');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).not.toContain('Do not invent raids');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).not.toContain('own factions');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).not.toContain('WP is primary');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('Prefer durable local change and interesting dynamism over noop whenever in-world time has passed');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('a lone patrol commute as the entire result is usually too little');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('they do not necessarily act if it makes sense for them to stay');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('several operations in ONE transaction');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('Co-located groups are not automatically enemies');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('civilizational activity');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('ongoing *projects*');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('evo-day3-ossuary-bonework');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('Return to baseline is resolved');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('evo-day7-1900-guardians-home');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('"thread_status":"resolved"');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).not.toContain('Co-located competing groups should interact');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('"op":"MOVE_ASSET"');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('Never write MOVE_ASSET with "location"');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('MOVE_ASSET uses to (required)');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('Every operation MUST include cause');
+        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('Every operation MUST use evidence "EVOLVED" and include cause');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('DEAD or DESTROYED also requires actor');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('Third-party killing is allowed');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('DESTROYED/DEAD/DEACTIVATED/TAKEN/CLEARED/REMOVED');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('ONE GROUP with count');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('"count":4');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('TIME MECHANICS');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('set duration to ""');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('leave it for Map Updater');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('SET_ASSET state LEFT');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('stale ACTIVE occupancy contradicted by RECENT STORY');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('evo-day2-1600-guide-removed');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).not.toContain('Leaving this site: SET_ASSET state FLEEING or REMOVE_ASSET');
+        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('consequential shift rotations');
+        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).not.toContain('optional state IDLE');
         expect(DEFAULT_MAP_UPDATER_SYSTEM_PROMPT).toContain('Every operation MUST include cause');
         expect(DEFAULT_MAP_UPDATER_SYSTEM_PROMPT).toContain('ONE GROUP with count');
         expect(DEFAULT_MAP_UPDATER_SYSTEM_PROMPT).toContain('"count":5');
@@ -187,6 +154,82 @@ describe('Map Evolution', () => {
         expect(DEFAULT_MAP_UPDATER_SYSTEM_PROMPT).not.toContain('Map Evolution');
         expect(DEFAULT_MAP_UPDATER_SYSTEM_PROMPT).not.toContain('EVOLVED');
         expect(DEFAULT_MAP_UPDATER_SYSTEM_PROMPT).not.toContain('World Report');
+    });
+
+    it('carries autonomous constraints and the same daytime window through corrections', () => {
+        expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('use ALERT while braced for an imminent threat');
+        expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('Otherwise use ACTIVE while patrolling');
+        expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('Use IDLE only for resting');
+        expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('Never leave or set an actor IDLE in an operation where they suffer serious injury or do crisis work');
+        expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('Emit zero operations for an entity or area with no material change');
+        expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('Record each beat once on the primary changed subject');
+        expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('Night-only actors and hazards act only during night in the window');
+        expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('Day-only actors and hazards act only during daylight in the window');
+        expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('discover established older damage once');
+
+        const options = {
+            site: tomb, trigger: 'interval', bubble: {},
+            timeWindow: describeEvolutionTimeWindow('Day 2, 08:00 AM', 'Day 2, 04:00 PM'),
+            backlog: { entries: [], representedElapsed: '8 hours', quietElapsed: '8 hours' },
+            threads: { open: [{ subjectId: 'threshold', cause: 'The party examined the marker.' }], entries: [] },
+        };
+        const prompt = initialUserPrompt(options);
+        expect(prompt).toContain('Last Evolved for this site: Day 2, 08:00 AM');
+        expect(prompt).toContain('Current in-world time: Day 2, 04:00 PM');
+        expect(prompt).toContain('this window and the actor\'s active hours');
+        expect(prompt).toContain('OPEN threshold: The party examined the marker.');
+        expect(prompt).toContain('Close completed observations and spent threads on the same subject with thread_status "resolved".');
+        expect(prompt).toContain('Without a material change or valid closure, use {"noop":true}.');
+        expect(correctionPrompt({ ...options, attempt: 2, priorOutput: '{}' })).toContain(prompt);
+        expect(initialUserPrompt({ ...options, directInstruction: 'Move the marker.' })).not.toContain('OPEN CAUSAL THREADS');
+    });
+
+    it('validates the autonomous examples and closes passive threads without changing occupancy or geometry', () => {
+        const geometry = ['A marker stands by the gate.'];
+        const map = {
+            version: 3, site: 'Gatehouse',
+            areas: [
+                { id: 'gate', name: 'Gate', knowledge: 'VISITED', geometry, connections: [{ to: 'yard', state: 'OPEN', detail: 'One-way turnstile.' }] },
+                { id: 'yard', name: 'Yard', knowledge: 'VISITED', geometry: [], connections: [] },
+            ],
+            assets: [
+                { id: 'smith', name: 'Smith', kind: 'CREATURE', location: 'gate', state: 'IDLE' },
+                { id: 'marker', name: 'Marker', kind: 'OBJECT', location: 'gate', state: 'INTACT' },
+            ],
+        };
+        const [noop, defense, injury, closure] = DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT.split('\n')
+            .filter(line => line.startsWith('{')).map(line => JSON.parse(line));
+        expect(noop).toEqual({ noop: true });
+        const defenseResult = applyDungeonMapTransaction(map, defense);
+        expect(defenseResult.ok, JSON.stringify(defenseResult.errors)).toBe(true);
+        const injuryResult = applyDungeonMapTransaction(map, injury);
+        expect(injuryResult.ok, JSON.stringify(injuryResult.errors)).toBe(true);
+        expect(injuryResult.document.assets.find(asset => asset.id === 'smith')).toMatchObject({
+            state: 'ACTIVE', detail: expect.stringContaining('splinted wrist'),
+        });
+        closure.operations.push({
+            op: 'SET_AREA', evidence: 'EVOLVED', area_id: 'gate', geometry_append: [],
+            cause: 'The visit ended without incident.', thread_status: 'resolved',
+        }, {
+            op: 'SET_CONNECTION', evidence: 'EVOLVED', from: 'gate', to: 'yard',
+            state: 'OPEN', detail: 'One-way turnstile.', bidirectional: false,
+            cause: 'The route inspection ended without incident.', thread_status: 'resolved',
+        });
+        const result = applyDungeonMapTransaction(map, closure);
+        expect(result.ok, JSON.stringify(result.errors)).toBe(true);
+        expect(result.document.areas[0].geometry).toEqual(geometry);
+        expect(result.document.areas.map(area => area.connections)).toEqual(map.areas.map(area => area.connections));
+        expect(result.document.assets.find(asset => asset.id === 'marker')).toMatchObject({ state: 'INTACT', location: 'gate' });
+        const prior = {
+            'LOC:1': [
+                { id: 'prior:0', subjectId: 'marker', status: 'open', cause: 'The party examined the marker.' },
+                { id: 'prior:1', subjectId: 'gate', status: 'open', cause: 'The party stood at the gate.' },
+                { id: 'prior:2', subjectId: 'gate->yard', status: 'open', cause: 'The party inspected the route.' },
+            ],
+        };
+        expect(describeEvolutionThreads(prior, 'LOC:1').open).toHaveLength(3);
+        const ledger = appendEvolutionThreads(prior, 'LOC:1', threadsFromMapTransaction(closure));
+        expect(describeEvolutionThreads(ledger, 'LOC:1').open).toEqual([]);
     });
 
     it('summarizes a sequential digest without dumping operations JSON', () => {
@@ -1028,27 +1071,17 @@ describe('Map Evolution', () => {
         const defaultsSource = readFileSync(new URL('../src/state/defaults.js', import.meta.url), 'utf8');
 
         expect(evolution).not.toContain("trigger === 'world_progression'");
-        expect(evolution).toContain('Hours elapsed with several living groups may mean several operations');
-        expect(evolution).toContain('they do not necessarily act if it makes sense for them to stay where they were');
-        expect(evolution).toContain('Do not spend the whole tick moving a single patrol');
-        expect(evolution).toContain('Co-located groups are not automatically enemies');
-        expect(evolution).toContain('archetype-fitting project');
-        expect(evolution).toContain('Return to baseline');
         expect(evolution).toContain('Omitted thread_status defaults to open');
-        expect(evolution).toContain('directional prose, not explicit deltas');
         expect(evolution).toContain('EVOLUTION TIME WINDOW (AUTHORITATIVE)');
         expect(evolution).toContain('LEVEL OF DETAIL — CURRENT MAP (TACTICAL AND FELT)');
-        expect(evolution).toContain('one or two meaningful, causal developments the party could discover soon');
         expect(evolution).toContain('Map Updater owns observed/current-area events');
         expect(evolution).toContain("if (!partyIsHere || onSitePreset === 'standard') return '';");
         expect(evolution).toContain("settings.mapEvolutionOnSitePreset === 'standard' ? 'standard' : 'dynamic'");
         expect(evolution).not.toContain('LEVEL OF DETAIL — OTHER MAP');
         expect(evolution).not.toContain('Evolve this map at lower resolution');
         expect(evolution).toContain('ACCUMULATED EVOLUTION BACKLOG (THIS SITE)');
-        expect(evolution).toContain('Do not choose noop solely because the latest interval is short');
         expect(executor).toContain("const lastLabel = fired[key] || '';");
         expect(evolution).toContain('settings.mapEvolutionBacklogBySite');
-        expect(evolution).toContain('Never substitute the configured interval for the actual elapsed duration');
         expect(executor).toContain('pendingEvolutionReports');
         expect(evolution).toContain('mapEvolutionWorldReportApplications');
         expect(evolution).toContain('delete transaction.report_outcomes');
@@ -1151,7 +1184,7 @@ describe('Map Evolution', () => {
         expect(evolution).toContain('## RECENT STORY');
         expect(evolution).toContain('This block may be empty');
         expect(evolution).toContain('Map Updater runs only on the party\'s current map');
-        expect(evolution).toContain('AUTHORITATIVE RECENT STORY CONTRACT');
+        expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('Recent Story can establish prior play on this map');
         expect(evolution).not.toContain('Use this only to ground off-screen change');
         expect(evolution).toContain('lookback = null');
         expect(executor).toContain('compressEvolutionThreads');

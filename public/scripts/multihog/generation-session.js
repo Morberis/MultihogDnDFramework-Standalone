@@ -145,6 +145,7 @@ export function createGenerationSession({
         if (session.busy) view.onBusy?.(false, session.run);
         active = null;
         session.signal.removeEventListener('abort', detach);
+        session.stopWhenQueued?.resolve(false);
         session.stream?.close();
         session.settle?.({ detached: true, chatId: session.chatId, runId: session.run?.id });
         view.onStatus?.({ kind: 'idle', actions: [] }, null);
@@ -324,6 +325,7 @@ export function createGenerationSession({
                     if (queued.mode !== 'manual') view.onQueued?.(queued, options);
                     status(session);
                     observe(session, queued);
+                    if (session.stopWhenQueued && owns(session)) session.stopWhenQueued.resolve(await act('stop'));
                 } catch (error) {
                     if (!owns(session)) return;
                     session.preparing = false;
@@ -344,6 +346,9 @@ export function createGenerationSession({
                             status(session);
                         }
                     } else failed(session, error);
+                } finally {
+                    session.stopWhenQueued?.resolve(false);
+                    session.stopWhenQueued = null;
                 }
             })().catch(error => failed(session, error));
         });
@@ -366,7 +371,15 @@ export function createGenerationSession({
             }
         }
         const run = session.run;
-        if (!run?.id) return false;
+        if (!run?.id) {
+            if (action !== 'stop' || run?.mode !== 'manual' || !session.preparing) return false;
+            if (!session.stopWhenQueued) {
+                let resolve;
+                const promise = new Promise(resolveStop => { resolve = resolveStop; });
+                session.stopWhenQueued = { promise, resolve };
+            }
+            return session.stopWhenQueued.promise;
+        }
         session.acting = true; status(session);
         try {
             const options = { ...transportOptions(), expectedRevision: run.chatRevision, mutationId: generateUuid() };

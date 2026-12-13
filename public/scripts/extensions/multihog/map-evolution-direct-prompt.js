@@ -22,7 +22,7 @@ OPERATIONS
 
 EXAMPLES
 {"operation_id":"direct-evo-patrol-move","operations":[{"op":"MOVE_ASSET","asset_id":"night-watch-patrol","to":"courtyard","cause":"The user explicitly moved the night watch into the courtyard."}]}
-{"operation_id":"direct-evo-add-group","operations":[{"op":"ADD_ASSET","name":"Salt-Road Delvers","kind":"GROUP","location":"the-ashen-ossuary","state":"ACTIVE","knowledge":"UNREVEALED","origin":"MAP_EVOLUTION","count":4,"detail":"A small rival party picking through the ossuary.","cause":"The user asked Map Evolution to add scavengers to the ossuary."}]}
+{"operation_id":"direct-evo-add-group","operations":[{"op":"ADD_ASSET","name":"Scavenger Band","kind":"GROUP","location":"crypt","state":"ACTIVE","knowledge":"UNREVEALED","origin":"MAP_EVOLUTION","count":4,"detail":"Four scavengers searching the crypt.","cause":"The user asked Map Evolution to add scavengers to the crypt."}]}
 {"noop":true}
 
 Before answering, verify: exact JSON only; the direct instruction—not autonomous restlessness—determines scope; existing references use exact IDs; every operation has cause; new or revised assets include detail; no unrelated operations.`;

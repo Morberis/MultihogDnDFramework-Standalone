@@ -15,7 +15,9 @@ import { renameBookList, renameEntryBookReferences } from '../lorebooks/book-ref
 import { readEntrySnapshot, restoreEntrySnapshot } from '../lorebooks/entry-snapshot.js';
 import { splitEmbeddedCore } from '../lorebooks/entity-fields.js';
 import { orderSnapshotsForRestore } from '../lorebooks/location-tree.js';
-import { splitEmbeddedMap } from '../lorebooks/map-store.js';
+import { splitEmbeddedMap, writeStoredMap } from '../lorebooks/map-store.js';
+import { normalizeDungeonMapDocument } from '../../public/scripts/extensions/multihog/dungeon-reality.js';
+import { MANUAL_RELATIONSHIP_LOG_LIMIT } from './npc-relationships.js';
 
 import { LORE_SCOPE_STATE_KEYS } from '../../public/scripts/multihog/schema-registry.js';
 import { ChatStateError } from '../chat-state/errors.js';
@@ -405,6 +407,52 @@ function targetFor(outgoingField, incomingField) {
     return outgoingField.before;
 }
 
+/** Restore turn effects while retaining later, explicitly logged absolute relationship edits. */
+function rewindManualRelationships(current, fields) {
+    const valuesPath = 'npcRelationshipValues';
+    const logsPath = 'npcRelationshipLog';
+    const values = fields[valuesPath];
+    const logs = fields[logsPath];
+    if (!values || !logs || Object.keys(fields).some(path => path.startsWith(`${valuesPath}.`) || path.startsWith(`${logsPath}.`))) return null;
+
+    const actualValues = leaf(current, valuesPath);
+    const actualLogs = leaf(current, logsPath);
+    if (sameLeaf(actualValues, values.after) && sameLeaf(actualLogs, logs.after)) return null;
+    const records = [actualValues, actualLogs, values.before, values.after, logs.before, logs.after];
+    if (!records.every(item => !item.present || (item.value && typeof item.value === 'object' && !Array.isArray(item.value)))) return null;
+
+    const actual = actualValues.value || {};
+    const liveLogs = actualLogs.value || {};
+    const recorded = values.after.value || {};
+    const recordedLogs = logs.after.value || {};
+    const next = new Map(Object.entries(values.before.value || {}));
+    const nextLogs = new Map(Object.entries(logs.before.value || {}));
+    const ids = new Set([actual, liveLogs, recorded, recordedLogs].flatMap(Object.keys));
+    for (const id of ids) {
+        const sameRecord = (record, present, value) => Object.hasOwn(record, id) === present && same(record[id], value);
+        if (sameRecord(actual, Object.hasOwn(recorded, id), recorded[id])
+            && sameRecord(liveLogs, Object.hasOwn(recordedLogs, id), recordedLogs[id])) continue;
+        if (sameRecord(actual, next.has(id), next.get(id)) && sameRecord(liveLogs, nextLogs.has(id), nextLogs.get(id))) continue;
+        const live = liveLogs[id];
+        const after = recordedLogs[id] ?? [];
+        const before = nextLogs.get(id) ?? [];
+        if (!Array.isArray(live) || !Array.isArray(after) || !Array.isArray(before)) return null;
+        const count = after.length ? live.findIndex(item => same(item, after[0])) : live.length;
+        if (count <= 0 || !same(live, [...live.slice(0, count), ...after].slice(0, MANUAL_RELATIONSHIP_LOG_LIMIT))) return null;
+        const manual = live.slice(0, count);
+        if (manual.some(item => item?.source !== 'manual' || !['friendship', 'affection'].includes(item.field)
+            || !Number.isSafeInteger(item.newValue))) return null;
+        const overrides = Object.fromEntries([...manual].reverse().map(item => [item.field, item.newValue]));
+        if (!same(actual[id], { ...recorded[id], ...overrides })) return null;
+        next.set(id, { ...next.get(id), ...overrides });
+        nextLogs.set(id, [...manual, ...before].slice(0, MANUAL_RELATIONSHIP_LOG_LIMIT));
+    }
+    return {
+        [valuesPath]: values.before.present || next.size ? { present: true, value: Object.fromEntries(next) } : { present: false },
+        [logsPath]: logs.before.present || nextLogs.size ? { present: true, value: Object.fromEntries(nextLogs) } : { present: false },
+    };
+}
+
 const ACTIVATION_FIELDS = new Set(['activeRouterKeys', 'activeWorldKeys', 'keywordActivatedKeys']);
 
 /** Undo membership changes while retaining later activations and deactivations of other entries. */
@@ -431,12 +479,57 @@ function ensureBook(database, name, now) {
     return book;
 }
 
+/** Preserve independent asset edits while restoring the turn's prior asset roster. */
+function rewindMapAssetEdits(actual, expected, target) {
+    if (!actual?.map || !expected?.map || !target?.map) return null;
+    const withoutAssets = snapshot => ({ ...entryIdentity(snapshot), map: {
+        ...snapshot.map, document: { ...snapshot.map.document, assets: [] },
+    } });
+    if (!same(withoutAssets(actual), withoutAssets(expected))) return null;
+
+    const [live, after, before] = [actual, expected, target].map(snapshot => snapshot.map.document.assets);
+    if (![live, after, before].every(Array.isArray)) return null;
+    const ids = assets => assets.map(asset => asset.id);
+    if (!same(ids(live), ids(after))) return null;
+
+    const restored = new Map(before.map(asset => [asset.id, asset]));
+    for (const [index, asset] of live.entries()) {
+        const recorded = after[index];
+        if (same(asset, recorded)) continue;
+        // A later edit to an asset created by the turn conflicts with removing it.
+        const previous = restored.get(asset.id);
+        if (!previous) return null;
+        const merged = new Map(Object.entries(previous));
+        for (const key of new Set([...Object.keys(asset), ...Object.keys(recorded)])) {
+            const currentLeaf = { present: Object.hasOwn(asset, key), value: asset[key] };
+            const afterLeaf = { present: Object.hasOwn(recorded, key), value: recorded[key] };
+            if (sameLeaf(currentLeaf, afterLeaf)) continue;
+            const beforeLeaf = { present: Object.hasOwn(previous, key), value: previous[key] };
+            if (sameLeaf(currentLeaf, beforeLeaf)) continue;
+            if (!sameLeaf(beforeLeaf, afterLeaf)) return null;
+            if (currentLeaf.present) merged.set(key, currentLeaf.value);
+            else merged.delete(key);
+        }
+        restored.set(asset.id, Object.fromEntries(merged));
+    }
+    const document = { ...target.map.document, assets: [...restored.values()] };
+    // Normalization must preserve the merged data, including its locations and custom fields.
+    if (!same(normalizeDungeonMapDocument(document, document.site), document)) return null;
+    return { ...target, map: { ...target.map, document } };
+}
+
 function applyEntry(database, scopeId, publicId, snapshot, now) {
     const current = readEntrySnapshot(database, publicId);
     if (same(entryIdentity(current), entryIdentity(snapshot))) return false;
     if (current) {
         database.prepare('UPDATE lorebooks SET projection_dirty = 1, revision = revision + 1, updated_at = ? WHERE name = ? COLLATE NOCASE')
             .run(now, current.book);
+        if (current.map && snapshot?.map && same(entryIdentity({ ...current, map: null }), entryIdentity({ ...snapshot, map: null }))
+            && current.map.hostEntryPublicId === snapshot.map.hostEntryPublicId && current.map.hostAreaId === snapshot.map.hostAreaId) {
+            writeStoredMap(database, current.id, snapshot.map.document, snapshot.map.operationIds, current.map);
+            database.prepare('UPDATE entries SET revision = revision + 1, updated_at = ? WHERE id = ?').run(now, current.id);
+            return true;
+        }
         database.prepare('DELETE FROM entries WHERE public_id = ? COLLATE NOCASE').run(publicId);
     }
     if (!snapshot) return true;
@@ -493,20 +586,26 @@ export function applyVariantDerivedState(database, { chatId, outgoingVariantId, 
         const incomingFields = incoming.components?.[component]?.fields || {};
         const paths = new Set([...Object.keys(outgoingFields), ...Object.keys(incomingFields)]);
         const next = clone(current.value);
+        const relationshipTargets = allowAlreadyReverted && !incomingVariantId && component === 'tracker'
+            ? rewindManualRelationships(current.value, outgoingFields) : null;
         const memoChange = outgoingFields.currentMemo;
-        const memoAlreadyRestored = allowAlreadyReverted && component === 'tracker' && memoChange
-            && sameLeaf(leaf(current.value, 'currentMemo'), memoChange.before);
+        const memoMatchesTurn = allowAlreadyReverted && !incomingVariantId && component === 'tracker' && memoChange
+            && [memoChange.before, memoChange.after].some(recorded => sameLeaf(leaf(current.value, 'currentMemo'), recorded));
         let changed = false;
         for (const path of paths) {
             const outgoingField = outgoingFields[path];
             const incomingField = incomingFields[path];
             const expected = outgoingField ? outgoingField.after : incomingField.before;
             const actual = leaf(current.value, path);
-            const target = targetFor(outgoingField, incomingField);
-            const matchesTarget = sameLeaf(actual, target);
-            // Tracker history restores the prior memo and clears the displayed delta.
-            const clearedDelta = memoAlreadyRestored && path === 'lastDelta' && actual.value === '';
-            if (!clearedDelta && (!allowAlreadyReverted || !matchesTarget)) assertLeaf(actual, expected, { component, path });
+            const relationshipTarget = relationshipTargets && Object.hasOwn(relationshipTargets, path) ? relationshipTargets[path] : null;
+            const target = relationshipTarget || targetFor(outgoingField, incomingField);
+            // Older effects distinguish an absent quest list from the empty list Tracker history restores.
+            const emptyQuests = component === 'tracker' && path === 'quests'
+                && [actual, target].every(item => !item.present || (Array.isArray(item.value) && item.value.length === 0));
+            const matchesTarget = sameLeaf(actual, target) || (allowAlreadyReverted && !incomingVariantId && emptyQuests);
+            // Both Undo and Redo restore a recorded memo while clearing the displayed delta.
+            const clearedDelta = memoMatchesTurn && path === 'lastDelta' && actual.value === '';
+            if (!relationshipTarget && !clearedDelta && (!allowAlreadyReverted || !matchesTarget)) assertLeaf(actual, expected, { component, path });
             if (!matchesTarget) {
                 assignPath(next, path, target);
                 changed = true;
@@ -566,13 +665,19 @@ export function applyVariantDerivedState(database, { chatId, outgoingVariantId, 
                 target: upgradeEffectEntry(incomingField ? incomingField.after : outgoingField.before),
             };
         });
-        for (const { id, expected, target } of entryChanges) {
+        for (const change of entryChanges) {
+            const { id, expected, target } = change;
             const actual = readEntrySnapshot(database, id);
             if (allowAlreadyReverted && same(entryIdentity(actual), entryIdentity(target))) continue;
             if (allowAlreadyReverted && !target && retainedPins.has(id)) {
                 throw new ChatStateError('This lore entry is pinned.', 'VARIANT_EFFECT_CONFLICT', 409, { entryId: id, pinned: true });
             }
             if (!same(entryIdentity(actual), entryIdentity(expected))) {
+                const merged = allowAlreadyReverted && !incomingVariantId && rewindMapAssetEdits(actual, expected, target);
+                if (merged) {
+                    change.target = merged;
+                    continue;
+                }
                 throw new ChatStateError('Derived lore no longer matches the selected swipe. Reload before switching.',
                     'VARIANT_EFFECT_CONFLICT', 409, { entryId: id });
             }

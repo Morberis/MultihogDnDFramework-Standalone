@@ -1,6 +1,7 @@
 import { afterEach, expect, jest, test } from '@jest/globals';
 import { readFileSync } from 'node:fs';
-import { clearChatIdentity, createSqliteChat, deleteSqliteChat, getChatIdentity, getChatViewSignal, saveSqliteChatSnapshot, setLoadedChatIdentity } from '../public/scripts/chat-state-client.js';
+import { beginChatLoad, clearChatIdentity, createSqliteChat, deleteSqliteChat, failChatLoad, getChatIdentity,
+    getChatViewSignal, invalidateChatView, saveSqliteChatSnapshot, setLoadedChatIdentity } from '../public/scripts/chat-state-client.js';
 
 const originalFetch = globalThis.fetch;
 const chatId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -55,6 +56,26 @@ function newCharacterChatAction(saveChatConditional) {
     `)(...Object.values(dependencies));
 }
 
+test('New Chat from an open chat sends its loaded identity and creates a separate chat', async () => {
+    setLoadedChatIdentity(receipt);
+    const fetchMock = jest.fn(async (_url, { body }) => {
+        const { chatId, name } = JSON.parse(body);
+        return response({ ...receipt, chatId, name });
+    });
+    global.fetch = fetchMock;
+    const save = jest.fn();
+    await newCharacterChatAction(save)();
+
+    expect(save).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, { body }] = fetchMock.mock.calls[0];
+    expect(url).toBe('/api/chats/create');
+    expect(JSON.parse(body)).toMatchObject({ messages: [], preferenceSource: {
+        chatId, expectedRevision: receipt.revision, loadToken: receipt.loadToken,
+    } });
+    expect(getChatIdentity().chatId).not.toBe(chatId);
+});
+
 test('new chat deletes the original UUID using the revision and token acknowledged by its save', async () => {
     setLoadedChatIdentity(receipt);
     const saved = { ...receipt, revision: 2, loadToken: 'saved-token' };
@@ -73,6 +94,9 @@ test('new chat deletes the original UUID using the revision and token acknowledg
     await doNewChat({ deleteCurrentChat: true });
 
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/chats/save', '/api/chats/create', '/api/chats/delete']);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).preferenceSource).toEqual({
+        chatId, expectedRevision: saved.revision, loadToken: saved.loadToken,
+    });
     expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toMatchObject({
         chatId, expectedRevision: saved.revision, loadToken: saved.loadToken,
     });
@@ -92,4 +116,40 @@ test('new chat stops the replacement when the source save fails', async () => {
     await expect(doNewChat({ deleteCurrentChat: true })).rejects.toThrow('The chat changed after it was loaded.');
     expect(fetchMock).not.toHaveBeenCalled();
     expect(getChatIdentity()).toMatchObject(receipt);
+});
+
+test('group creation evaluates greetings in a fresh view and forwards the previous group preference source', async () => {
+    setLoadedChatIdentity(receipt);
+    const preferenceSource = { chatId, expectedRevision: receipt.revision, loadToken: receipt.loadToken };
+    const source = readFileSync(new URL('../public/scripts/group-chats.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const start = source.indexOf('export async function createNewGroupChat(');
+    const action = source.slice(start, source.indexOf('\n}', start) + 2).replace('export ', '');
+    const chat = [{ mes: 'Old group message' }];
+    const greeting = jest.fn(async () => {
+        expect(getChatIdentity().state).toBe('loading');
+        expect(chat).toEqual([]);
+        return { mes: 'Welcome to the new group chat.' };
+    });
+    const dependencies = { beginChatLoad, createSqliteChat, failChatLoad, getChatIdentity, getChatViewSignal, setLoadedChatIdentity,
+        chat, clearChat: async () => { invalidateChatView(); chat.length = 0; }, updateChatMetadata: jest.fn(),
+        groups: [{ id: 'group', members: ['member.png'] }], characters: [{ avatar: 'member.png' }],
+        humanizedDateTime: () => 'new group chat', getFirstCharacterMessage: greeting, getRequestHeaders: () => ({}),
+        editGroup: jest.fn(), printMessages: jest.fn(), openChatView: jest.fn(),
+        chatElement: { find: () => ({ remove: jest.fn() }) }, eventSource: { emit: jest.fn() },
+        event_types: { GROUP_CHAT_CREATED: 'group-created', CHAT_CHANGED: 'chat-changed' },
+        appStateClient: { completeChatChange: jest.fn() },
+    };
+    const createGroup = new Function(...Object.keys(dependencies), `${action}\nreturn createNewGroupChat;`)(...Object.values(dependencies));
+    const fetchMock = jest.fn(async (_url, { body }) => {
+        const { chatId, name } = JSON.parse(body);
+        return response({ ...receipt, chatId, name });
+    });
+    global.fetch = fetchMock;
+    await createGroup('group', { preferenceSource, signal: getChatViewSignal() });
+
+    expect(greeting).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ kind: 'group', preferenceSource,
+        messages: [{ mes: 'Welcome to the new group chat.' }] });
+    expect(getChatIdentity()).toMatchObject({ state: 'loaded', name: 'new group chat' });
+    expect(getChatIdentity().chatId).not.toBe(chatId);
 });

@@ -91,9 +91,9 @@ export function registerEvolutionTaskController(controller) {
     return () => { if (evolutionController === controller) evolutionController = null; };
 }
 
-export function submitEvolutionTask(options = {}) {
+export function submitEvolutionTask(options = {}, { stopSignal } = {}) {
     if (!evolutionController) return Promise.reject(new Error('The Evolution task controller is not ready.'));
-    return evolutionController.submit({ options: structuredClone(options) });
+    return evolutionController.submit({ options: structuredClone(options), ...(stopSignal ? { stopSignal } : {}) });
 }
 
 export function stopEvolutionTask() {

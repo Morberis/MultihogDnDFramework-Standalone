@@ -53,7 +53,7 @@ describe('Evolution picker startup', () => {
             { entryId: 'LOC:2', siteRoot: 'Old Ward', document: {} },
         ] });
         expect((await runMapEvolutionPass({ isManual: true, siteIds: ['LOC:2'] })).ok).toBe(true);
-        expect(mocks.submit).toHaveBeenCalledWith(expect.objectContaining({ siteIds: ['LOC:2'] }));
+        expect(mocks.submit).toHaveBeenCalledWith(expect.objectContaining({ siteIds: ['LOC:2'] }), { stopSignal: undefined });
         expect((await loadMappedEvolutionSite('LOC:2')).entryId).toBe('LOC:2');
         mocks.load.mockClear();
         for (const intent of [{ siteRoots: ['Old Ward'] }, { siteIds: 'LOC:2' },
@@ -62,5 +62,18 @@ describe('Evolution picker startup', () => {
         }
         expect(await loadMappedEvolutionSite('Old Ward')).toBeNull();
         expect(mocks.load).not.toHaveBeenCalled();
+    });
+
+    it('does not queue a pass stopped during the scoped map read', async () => {
+        mocks.identity = { state: 'loaded', chatId: 'A' };
+        mocks.submit.mockClear();
+        const load = Promise.withResolvers();
+        mocks.load.mockReturnValue(load.promise);
+        const stop = new AbortController();
+        const pass = runMapEvolutionPass({ siteIds: ['LOC:1'], stopSignal: stop.signal });
+        stop.abort();
+        load.resolve({ sites: [{ siteRoot: 'Old Ward', entryId: 'LOC:1', document: {} }] });
+        expect(await pass).toMatchObject({ ok: false, skipped: 'stopped' });
+        expect(mocks.submit).not.toHaveBeenCalled();
     });
 });

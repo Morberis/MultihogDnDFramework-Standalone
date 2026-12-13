@@ -9863,11 +9863,13 @@ export async function doNewChat({ deleteCurrentChat = false } = {}) {
     sourceView.throwIfAborted();
     // The save can advance the revision and load token required to delete this chat.
     const previousIdentity = getChatIdentity();
+    const preferenceSource = previousIdentity.state === 'loaded' ? {
+        chatId: previousIdentity.chatId, expectedRevision: previousIdentity.revision, loadToken: previousIdentity.loadToken,
+    } : undefined;
 
     if (selected_group) {
         const groupId = selected_group;
-        await clearChat({ clearData: true });
-        await createNewGroupChat(groupId);
+        await createNewGroupChat(groupId, { preferenceSource, signal: sourceView });
         if (deleteCurrentChat && previousIdentity.chatId) {
             await deleteGroupChat(groupId, previousIdentity.chatId, { jumpToNewChat: false });
         }
@@ -9878,7 +9880,7 @@ export async function doNewChat({ deleteCurrentChat = false } = {}) {
         try {
             created = await createSqliteChat({
                 kind: 'character', ownerKey: narrator.avatar.replace(/\.png$/i, ''), name, metadata: {}, messages: [],
-                headers: getRequestHeaders(), activate: false, signal: sourceView,
+                headers: getRequestHeaders(), activate: false, signal: sourceView, preferenceSource,
             });
         } catch (error) {
             if (!sourceView.aborted) await appStateClient.completeChatChange(previousIdentity.chatId);

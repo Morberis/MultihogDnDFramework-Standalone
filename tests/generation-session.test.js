@@ -317,6 +317,22 @@ describe('foreground generation session', () => {
         f.session.detach();
     });
 
+    test('a manual Evolution stop during queueing targets the run once its ID is acknowledged', async () => {
+        const queued = deferred(), updates = stream();
+        const run = { ...running(), mode: 'manual', agentKind: 'map-evolution' };
+        const f = fixture({ startEvolution: jest.fn(() => queued.promise),
+            read: jest.fn(async () => ({ ...run, status: 'aborted' })) });
+        const evolution = f.session.submitEvolution({});
+        const stopped = f.session.act('stop');
+        expect(f.transport.abort).not.toHaveBeenCalled();
+        queued.resolve({ ...run, ...updates, runId: run.id });
+        await expect(stopped).resolves.toBe(true);
+        await expect(evolution).resolves.toMatchObject({ runId: run.id, status: 'aborted' });
+        expect(f.transport.abort).toHaveBeenCalledTimes(1);
+        expect(f.transport.abort).toHaveBeenCalledWith(run.id, expect.objectContaining({ expectedRevision: 3 }));
+        f.session.detach();
+    });
+
     test('a manual task that finishes before Stop is acknowledged is reported as completed', async () => {
         const run = { ...running(), mode: 'manual', agentKind: 'lorebook-agent' };
         const finalized = { ...run, status: 'finalized' };

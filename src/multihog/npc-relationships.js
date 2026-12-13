@@ -2,6 +2,7 @@ import { MultihogStateError } from './errors.js';
 import { getNpcRelationshipMax } from '../../public/scripts/extensions/multihog/src/state/relationship-math.js';
 
 const invalid = message => { throw new MultihogStateError(message, 'INVALID_NPC_RELATIONSHIP', 400); };
+export const MANUAL_RELATIONSHIP_LOG_LIMIT = 100;
 export const RELATIONSHIP_INSPECTION_FIELDS = Object.freeze(['chatId', 'chatRevision', 'entryId', 'entryRevision',
     'scopeId', 'scopeRevision', 'campaignRevision', 'trackerRevision', 'max']);
 
@@ -43,8 +44,8 @@ export function npcRelationshipOperations(current, operation, now) {
     if (operation.type === 'clear-log') return [{ type: 'delete', path: `npcRelationshipLog.${id}` }];
     const previous = current.relationship[operation.field], value = operation.value;
     // A bounded manual audit record is committed with the value, never as a second save.
-    const log = value === previous ? current.log.slice(0, 100) : [{ timestamp: now, field: operation.field,
-        delta: value - previous, newValue: value, source: 'manual' }, ...current.log].slice(0, 100);
+    const log = value === previous ? current.log.slice(0, MANUAL_RELATIONSHIP_LOG_LIMIT) : [{ timestamp: now, field: operation.field,
+        delta: value - previous, newValue: value, source: 'manual' }, ...current.log].slice(0, MANUAL_RELATIONSHIP_LOG_LIMIT);
     return [{ type: 'set', path: `npcRelationshipValues.${id}.${operation.field}`, value },
         { type: 'set', path: `npcRelationshipLog.${id}`, value: log }];
 }

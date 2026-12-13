@@ -10,6 +10,7 @@ import { LorebookRepository } from '../src/lorebooks/repository.js';
 import { MultihogRepository } from '../src/multihog/repository.js';
 import { GenerationCoordinator } from '../src/multihog/generation-coordinator.js';
 import { executeWorldProgressionJob } from '../src/multihog/world-progression-executor.js';
+import { pendingEvolutionReports, scopedEvolutionReports } from '../src/multihog/evolution-memory.js';
 import { maintainRecoveryBases } from '../src/app-state/backup.js';
 import { recoverUserStateDatabase } from '../src/user-state/recovery.js';
 
@@ -89,6 +90,41 @@ describe('World Progression inspected completion', () => {
         expect(state.getGenerationRun(queued.runId).jobs.find(row => row.id === job.id).status).toBe('succeeded');
         expect(lore.listHistory(chat.chatId)).toHaveLength(1);
         expect(chats.getChat(chat.chatId)).toEqual(chatBefore);
+    });
+    test('uses scoped map roots for prompt headings, report coverage and location watermarks', async () => {
+        const [ward] = lore.listMaps({ scopeId: chat.chatId });
+        const map = (site, kind, hostSite = '') => ({
+            version: 3, site, kind, threat: 'LOW',
+            areas: [{ id: 'landing', name: 'Landing', knowledge: 'VISITED', geometry: ['Stone floor.'], connections: [] }],
+            assets: [],
+            ...(hostSite ? { hostSite, hostBrief: 'Private host detail.' } : {}),
+        });
+        const entries = [
+            [map('Canal Town', 'SETTLEMENT'), 'The market depends on canal traffic.'],
+            [map('Canal Inn', 'INTERIOR', 'Canal Town'), 'The inn has few spare beds.'],
+        ].map(([document, content]) => ({
+            op: 'create', book: 'Mapped Locations', category: 'LOC', label: document.site,
+            keys: [document.site], content,
+            map: { document, ...(document.hostSite ? { hosting: { hostEntryId: '$created:1', hostAreaId: 'landing' } } : {}) },
+        }));
+        lore.commitEntries({ scopeId: chat.chatId, mutationId: 'maps', operations: [
+            { op: 'removeMap', id: ward.entryId }, ...entries,
+        ] });
+        const report = '## Canal Town\nCanal freight grows scarce.\n\n## Wider Currents\nA wet season slows travel.';
+        let prompt;
+        await execute(provider(request => { prompt = request.messages[1].content; }, report));
+        expect(prompt.split('## LOCATION DOSSIERS')[0]).toBe('## DESIGNATED TOP-LEVEL LOCATIONS\n- Canal Town\n\n');
+        expect(prompt).toContain('- Canal Inn: The inn has few spare beds.');
+        expect(prompt).not.toContain('Private host detail.');
+        const [stored] = lore.readEntries([reports().at(-1).id]);
+        expect(stored.entry.extensions.rpgWorldProgression.selectedLocations).toEqual(['Canal Town']);
+        expect(Object.keys(state.getComponent('campaign', chat.chatId, 'scheduler').value.worldProgressionLocationLastAdvanced))
+            .toEqual(['canal town']);
+        const maps = lore.listMaps({ scopeId: chat.chatId });
+        const inn = maps.find(site => site.label === 'Canal Inn');
+        expect(inn.hostEntryId).toBe(maps.find(site => site.label === 'Canal Town').entryId);
+        const pressures = pendingEvolutionReports(scopedEvolutionReports(lore, chat.chatId), {}, inn, maps);
+        expect(pressures.at(-1).excerpt).toBe(report);
     });
     test('a future explicit due time suppresses an otherwise due automatic report without rewriting Last Generated', async () => {
         field('worldProgressionNextDueAtMinutes', 10000);
@@ -178,7 +214,7 @@ describe('World Progression inspected completion', () => {
             const prompt = request.messages[1].content;
             expect(system).toContain('Queued world policy');
             expect(system).toContain('RUNTIME CONTRACT (AUTHORITATIVE)');
-            expect(system).toContain('READ-ONLY CONSTRAINTS');
+            expect(system).toContain('read-only constraints');
             expect(prompt).toContain('Old Ward :: Docks');
             expect(prompt).toContain('Captain Venn lives in Old Ward');
             expect(prompt).toContain('regional tariffs');

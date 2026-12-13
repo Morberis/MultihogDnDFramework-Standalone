@@ -72,6 +72,8 @@ function mappedSites(lore, scopeId) {
             uid: String(site.uid),
             entryId: site.entryId,
             siteRoot,
+            hostEntryId: site.hostEntryId,
+            parentId: site.parentId,
             kind: normalizeMapSiteKind(site.document.kind),
             document: site.document,
             bookName: site.book,
@@ -228,7 +230,7 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
         for (const site of selection.due) {
             const key = site.entryId;
             const lastLabel = fired[key] || '';
-            const pressures = manual?.instruction ? [] : pendingEvolutionReports(reports, settings, site);
+            const pressures = manual?.instruction ? [] : pendingEvolutionReports(reports, settings, site, sites);
             const trigger = site.entryId === exitSite?.entryId ? 'site_exit' : 'interval';
             const prompt = promptFor(site, settings, messages, currentLocation, currentTime, lastLabel, manual, pressures, digest.join('\n'), trigger);
             const request = { purpose: MAP_EVOLUTION_JOB_KIND, runId: run.id, jobId: job.id, profile, secrets };

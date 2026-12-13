@@ -150,10 +150,10 @@ export function omitStreamingPlaceholders(messages) {
 }
 
 export async function createSqliteChat({ kind, ownerKey, name, metadata, messages, headers, activate = true,
-    chatId = generateUuid(), mutationId = generateUuid(), signal }) {
+    chatId = generateUuid(), mutationId = generateUuid(), signal, preferenceSource }) {
     await flushStateSaves();
     signal?.throwIfAborted();
-    const body = { chatId, kind, ownerKey, name, metadata, messages: ensureStableMessageIds(messages), mutationId };
+    const body = { chatId, kind, ownerKey, name, metadata, messages: ensureStableMessageIds(messages), mutationId, preferenceSource };
     await outboxWrite({ mutationId, url: '/api/chats/create', body, chatId, createdAt: Date.now() });
     const result = await post('/api/chats/create', body, headers);
     if (result.chatId !== chatId || typeof result.name !== 'string' || !Number.isSafeInteger(result.revision) || result.revision < 1

@@ -721,7 +721,7 @@ describe('variant-owned derived state', () => {
             .toBeUndefined();
     });
 
-    test.each([false, true])('tail deletion after Tracker Undo checks for independent edits (%s)', handEdited => {
+    test.each(['undo', 'redo', 'manual edit'])('tail deletion after Tracker history handles %s', outcome => {
         let identity = chat;
         const append = (text, isUser = false) => {
             identity = chats.commitChat({
@@ -737,6 +737,7 @@ describe('variant-owned derived state', () => {
                 mutationId: `tracker-${memo}`, variantId, operations: [
                     { type: 'set', path: 'currentMemo', value: memo },
                     { type: 'set', path: 'lastDelta', value: delta },
+                    ...(memo === 'First memo' ? [{ type: 'set', path: 'quests', value: [{ id: 'first-quest' }] }] : []),
                 ],
             });
         };
@@ -748,9 +749,14 @@ describe('variant-owned derived state', () => {
             chatId: chat.chatId, action: 'undo', mutationId: 'undo-first-reply',
             expectedRevision: history.revision, token: history.token,
         });
-        expect(undo.value).toMatchObject({ currentMemo: 'Initial memo', lastDelta: '' });
+        expect(undo.value).toMatchObject({ currentMemo: 'Initial memo', lastDelta: '', quests: [] });
         let revision = undo.revision;
-        if (handEdited) revision = commitField('tracker', 'currentMemo', 'Independent memo edit', {
+        if (outcome === 'redo') {
+            const redone = multihog.listTrackerHistory(chat.chatId);
+            revision = multihog.changeTrackerHistory({ chatId: chat.chatId, action: 'redo', mutationId: 'redo-first-reply',
+                expectedRevision: redone.revision, token: redone.token }).revision;
+        }
+        if (outcome === 'manual edit') revision = commitField('tracker', 'currentMemo', 'Independent memo edit', {
             mutationId: 'manual-memo', revision,
         }).revision;
         append('Follow-up', true);
@@ -760,7 +766,7 @@ describe('variant-owned derived state', () => {
             mutationId: 'delete-after-tracker-undo', operations: [{ type: 'snapshot.replace', messages: [greeting] }],
         };
 
-        if (handEdited) {
+        if (outcome === 'manual edit') {
             expect(() => chats.commitChat(request)).toThrow(expect.objectContaining({
                 code: 'CHAT_REWIND_CONFLICT', details: expect.objectContaining({ component: 'tracker', path: 'currentMemo' }),
             }));
@@ -771,6 +777,53 @@ describe('variant-owned derived state', () => {
             expect(chats.getChat(chat.chatId).messages).toEqual([greeting]);
             expect(multihog.getComponent('campaign', chat.chatId, 'tracker').value)
                 .toMatchObject({ currentMemo: 'Initial memo', lastDelta: 'Initial delta' });
+        }
+    });
+
+    test.each(['independent move', 'overlapping edit', 'edit to turn-created asset'])('tail deletion after a map roster change checks a later %s', outcome => {
+        const saved = chats.commitChat({
+            chatId: chat.chatId, expectedRevision: chat.revision, loadToken: chat.loadToken, mutationId: 'asset-turn',
+            operations: ['Greeting', 'Later reply'].map(mes => ({ type: 'message.append', payload: { mes } })),
+        });
+        const [greeting, reply] = chats.getChat(chat.chatId).messages;
+        const map = { version: 3, site: 'Village', kind: 'SETTLEMENT',
+            areas: ['square', 'market'].map(id => ({ id, name: id, knowledge: 'VISITED' })),
+            assets: [
+                { id: 'elder', kind: 'CREATURE', name: 'Elder', location: 'square', detail: 'Waiting' },
+                { id: 'old-cart', kind: 'OBJECT', name: 'Old cart', location: 'square' },
+            ] };
+        const scopeId = chat.chatId;
+        const id = lorebooks.commitEntries({ scopeId, mutationId: 'seed-asset-map', operations: [
+            { op: 'create', book: 'Locations', category: 'LOC', label: 'Village', content: 'Village', map: { document: map } },
+        ] }).created[0].id;
+        const writeMap = (mutationId, document, operationIds, variantId) => lorebooks.commitEntries({
+            scopeId, mutationId, chatId: chat.chatId, variantId, operations: [{ op: 'setMap', id, document, operationIds }],
+        });
+        const variantId = chats.listMessageVariants({ chatId: chat.chatId, messageId: reply.message_id }).selectedVariantId;
+        const { document } = readEntrySnapshot(chats.database, id).map;
+        const newAsset = { id: 'new-cart', kind: 'OBJECT', name: 'New cart', location: 'square' };
+        document.assets = [newAsset, { ...document.assets[0], detail: 'Reading the notice' }];
+        writeMap('turn-asset-edit', document, [{ id: 'replace-cart', signature: 'abc12345' }], variantId);
+        const liveMap = readEntrySnapshot(chats.database, id).map;
+        const elder = liveMap.document.assets.find(asset => asset.id === 'elder');
+        elder.location = 'market';
+        if (outcome === 'overlapping edit') elder.detail = 'Selling apples';
+        if (outcome === 'edit to turn-created asset') liveMap.document.assets.find(asset => asset.id === 'new-cart').location = 'market';
+        writeMap('manual-asset-edit', liveMap.document, liveMap.operationIds);
+        const request = { chatId: chat.chatId, expectedRevision: saved.revision, loadToken: saved.loadToken,
+            mutationId: 'rewind-asset-turn', operations: [{ type: 'snapshot.replace', messages: [greeting] }] };
+
+        if (outcome === 'independent move') {
+            chats.commitChat(request);
+            expect(chats.getChat(chat.chatId).messages).toEqual([greeting]);
+            const rewound = readEntrySnapshot(chats.database, id).map;
+            expect(rewound.operationIds).toEqual([]);
+            expect(rewound.document.assets.map(asset => asset.id)).toEqual(['elder', 'old-cart']);
+            expect(rewound.document.assets[0]).toMatchObject({ location: 'market', detail: 'Waiting' });
+        } else {
+            expect(() => chats.commitChat(request)).toThrow(expect.objectContaining({ code: 'CHAT_REWIND_CONFLICT' }));
+            expect(chats.getChat(chat.chatId).messages).toEqual([greeting, reply]);
+            expect(readEntrySnapshot(chats.database, id).map).toEqual(liveMap);
         }
     });
 

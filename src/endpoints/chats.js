@@ -553,6 +553,7 @@ router.post('/create', (request, response) => {
             mutationId: request.body?.mutationId,
             parentChatId: request.body?.parentChatId,
             branchMessageId: request.body?.branchMessageId,
+            preferenceSource: request.body?.preferenceSource,
         }));
     } catch (error) { return sendChatStateError(response, error); }
 });

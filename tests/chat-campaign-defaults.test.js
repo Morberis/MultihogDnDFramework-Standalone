@@ -33,6 +33,12 @@ function request(overrides = {}) {
         mutationId: crypto.randomUUID(), messages: [{ is_user: false, mes: 'A first scene.' }], ...overrides };
 }
 function scale(chatId) { return state.inspectNpcCardPreferences({ chatId }).preferences.npcRelationshipMax; }
+function setCampaignFields(chatId, component, fields) {
+    state.commitComponent({ scope: 'campaign', scopeId: chatId, component,
+        expectedRevision: state.getStoredComponent('campaign', chatId, component).revision,
+        mutationId: crypto.randomUUID(), operations: Object.entries(fields).map(([path, value]) => ({ type: 'set', path, value })) });
+}
+function preferenceSource({ chatId, revision, loadToken }) { return { chatId, expectedRevision: revision, loadToken }; }
 beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-campaign-defaults-'));
     directories = { root, chats: path.join(root, 'chats'), groupChats: path.join(root, 'group chats'),
@@ -65,6 +71,60 @@ test('factory scales remain sparse and existing campaigns never inherit later de
     const factory = chats.createChat(request());
     expect(factory).not.toHaveProperty('componentRevisions');
     expect(state.getComponent('campaign', factory.chatId, 'tracker').revision).toBe(0);
+});
+
+test.each(['character', 'group'])('%s New Chat inherits saved preferences into a fresh campaign', kind => {
+    const source = chats.createChat(request({ kind }));
+    const lorebookScopeId = crypto.randomUUID();
+    setCampaignFields(source.chatId, 'campaign-config', { narrativePacing: 'high_agency', rngEnabled: false,
+        routerDirectPrompt: 'Use the campaign rules.', lorebookScopeId, routerCampaignPrefix: 'Previous campaign' });
+    setCampaignFields(source.chatId, 'tracker', { npcRelationshipMax: 300, currentMemo: 'The previous adventure.' });
+    setCampaignFields(source.chatId, 'scheduler', { use24hTime: true, initialTime: '15:20', worldProgressionLastFiredAtMinutes: 400 });
+    setCampaignFields(source.chatId, 'map', { dungeonMapRevealAll: true, mapEvolutionSelectedSiteIds: ['LOC:1'] });
+    setDefault(400);
+    setNarratorDefaults({ narrativePacing: 'downtime' });
+
+    const input = request({ kind, messages: [], preferenceSource: preferenceSource(source) });
+    const target = chats.createChat(input);
+    const read = (id, component) => state.getStoredComponent('campaign', id, component).value;
+    expect(target.chatId).not.toBe(source.chatId);
+    expect(chats.getChat(target.chatId).messages).toEqual([]);
+    expect(target.componentRevisions).toEqual({ 'campaign-config': 1, tracker: 1, scheduler: 1, map: 1 });
+    expect(read(target.chatId, 'campaign-config')).toEqual({ narrativePacing: 'high_agency', rngEnabled: false,
+        routerDirectPrompt: 'Use the campaign rules.' });
+    expect(read(target.chatId, 'tracker')).toEqual({ npcRelationshipMax: 300 });
+    expect(read(target.chatId, 'scheduler')).toEqual({ use24hTime: true, initialTime: '15:20' });
+    expect(read(target.chatId, 'map')).toEqual({ dungeonMapRevealAll: true });
+    expect(read(source.chatId, 'campaign-config').lorebookScopeId).toBe(lorebookScopeId);
+
+    setCampaignFields(source.chatId, 'campaign-config', { narrativePacing: 'normal' });
+    expect(chats.createChat(input)).toEqual(target);
+    expect(read(target.chatId, 'campaign-config').narrativePacing).toBe('high_agency');
+    const blank = chats.createChat(request({ kind }));
+    expect(scale(blank.chatId)).toBe(400);
+    expect(read(blank.chatId, 'campaign-config').narrativePacing).toBe('downtime');
+});
+
+test('a source with sparse preferences keeps its factory settings when the global defaults change', () => {
+    const source = chats.createChat(request());
+    setDefault(400);
+    setNarratorDefaults({ narrativePacing: 'downtime' });
+    const target = chats.createChat(request({ preferenceSource: preferenceSource(source) }));
+    expect(target).not.toHaveProperty('componentRevisions');
+    expect(scale(target.chatId)).toBe(150);
+    expect(state.getStoredComponent('campaign', target.chatId, 'campaign-config').value).toEqual({});
+});
+
+test('creation rejects an unrelated or stale preference source without creating a chat', () => {
+    const source = chats.createChat(request());
+    expect(() => chats.createChat(request({ ownerKey: 'other', preferenceSource: preferenceSource(source) })))
+        .toThrow(expect.objectContaining({ code: 'CHAT_PREFERENCE_SOURCE_MISMATCH', status: 409 }));
+    chats.renameChat({ chatId: source.chatId, name: 'Renamed', expectedRevision: source.revision,
+        loadToken: source.loadToken, mutationId: crypto.randomUUID() });
+    expect(() => chats.createChat(request({ preferenceSource: preferenceSource(source) })))
+        .toThrow(expect.objectContaining({ code: 'REVISION_CONFLICT', status: 409 }));
+    expect(chats.database.prepare('SELECT count(*) AS n FROM chats').get().n).toBe(1);
+    expect(chats.database.prepare('SELECT count(*) AS n FROM chat_owners').get().n).toBe(1);
 });
 
 test('new character and group chats capture narrator defaults while existing chats and branches keep their own choices', () => {

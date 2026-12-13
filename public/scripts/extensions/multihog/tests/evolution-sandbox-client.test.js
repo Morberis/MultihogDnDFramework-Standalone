@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ commit: vi.fn(), evolve: vi.fn(),
+const mocks = vi.hoisted(() => ({ commit: vi.fn(), evolve: vi.fn(), stop: vi.fn(), view: new AbortController(),
     settings: { currentMemo: '[TIME]\n06:00 AM, Day 2\n[/TIME]', mapEvolutionIntervalHours: 8 } }));
 vi.mock('../state-manager.js', () => ({ getSettings: () => mocks.settings, persistMapEvolutionState: vi.fn() }));
 vi.mock('../src/app/runtime-state.js', () => ({ runtimeState: {} }));
@@ -8,17 +8,18 @@ vi.mock('../src/state/sqlite-state-store.js', () => ({ commitEvolutionSandboxCom
     loadEvolutionHistory: async () => [], changeEvolutionHistory: vi.fn(),
     readStateComponent: (_component, { fields }) => ({ value: Object.fromEntries(fields.map(field => [field, mocks.settings[field]])) }) }));
 vi.mock('../../../chat-state-client.js', () => ({ getChatIdentity: () => ({ chatId: 'A' }),
-    getChatViewSignal: () => new AbortController().signal }));
+    getChatViewSignal: () => mocks.view.signal }));
+vi.mock('../../../chat-submission-service.js', () => ({ isUpdaterTaskRunning: () => false, stopEvolutionTask: mocks.stop }));
 vi.mock('../router.js', () => ({ isRouterRunning: () => false,
     }));
 vi.mock('../../../multihog/campaign-lore-views.js', () => ({ readCampaignMaps: vi.fn() }));
 vi.mock('../map-evolution.js', () => ({ isMapEvolutionRunning: () => false, listMappedEvolutionSites: vi.fn(),
     runMapEvolutionPass: mocks.evolve }));
 
-import { debugSimulateTicks } from '../map-evolution-debug.js';
+import { debugSimulateTicks, debugStopEvolution } from '../map-evolution-debug.js';
 
 describe('Testing Ground simulation acknowledgement', () => {
-    beforeEach(() => { mocks.commit.mockReset(); mocks.evolve.mockReset(); });
+    beforeEach(() => { mocks.commit.mockReset(); mocks.evolve.mockReset(); mocks.stop.mockReset(); });
 
     it('queues time advancement with Evolution and stops on the first failed pass', async () => {
         mocks.evolve.mockResolvedValue({ ok: false, error: 'Required pass failed.' });
@@ -35,5 +36,21 @@ describe('Testing Ground simulation acknowledgement', () => {
             .toMatchObject({ ok: true, results: [{ timeLabel: '02:00 PM, Day 2' }, { timeLabel: '02:00 PM, Day 2' }] });
         expect(mocks.commit).not.toHaveBeenCalled();
         expect(mocks.evolve).toHaveBeenCalledTimes(2);
+    });
+
+    it('stops the current pass and never starts another simulation tick after Stop', async () => {
+        const second = Promise.withResolvers();
+        mocks.evolve.mockResolvedValueOnce({ ok: true, timeLabel: '02:00 PM, Day 2' })
+            .mockReturnValueOnce(second.promise);
+        mocks.stop.mockResolvedValue(true);
+        const pending = debugSimulateTicks({ siteId: 'LOC:1', ticks: 3 });
+        await vi.waitFor(() => expect(mocks.evolve).toHaveBeenCalledTimes(2));
+        expect(await debugStopEvolution()).toEqual({ requested: true, stopped: true });
+        expect(mocks.stop).toHaveBeenCalledOnce();
+        expect(mocks.evolve.mock.calls[1][0].stopSignal.aborted).toBe(true);
+        second.resolve({ ok: false, skipped: 'stopped' });
+        expect(await pending).toMatchObject({ ok: false, skipped: 'stopped', ticks: 1 });
+        expect(mocks.evolve).toHaveBeenCalledTimes(2);
+        expect(mocks.commit).not.toHaveBeenCalled();
     });
 });

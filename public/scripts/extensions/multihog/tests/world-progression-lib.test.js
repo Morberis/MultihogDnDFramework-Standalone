@@ -9,7 +9,11 @@ import {
     stampLocationAdvancement,
     WORLD_REPORT_METADATA_KEY,
 } from '../world-progression-lib.js';
-import { DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT } from '../world-progression-prompt.js';
+import { composeWorldProgressionSystemPrompt, DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT } from '../world-progression-prompt.js';
+
+const sites = ['Morrowfen', 'Glassmere'].map(siteRoot => ({
+    siteRoot, document: { kind: 'SETTLEMENT' },
+}));
 
 const books = {
     Campaign_LOC: {
@@ -68,15 +72,15 @@ describe('location-centric World Progression', () => {
     it('keeps roles and categories after books are renamed or mixed', () => {
         const entries = Object.values(books).flatMap(book => Object.values(book.entries));
         const renamed = { Misleading_World: { entries: Object.fromEntries(entries.map((entry, index) => [index, entry])) } };
-        const result = buildWorldProgressionLocationDossiers(renamed);
-        expect(result.dossiers.map(row => row.name)).toEqual(['Glassmere', 'Morrowfen', 'Old Barrow']);
+        const result = buildWorldProgressionLocationDossiers(renamed, { sites });
+        expect(result.dossiers.map(row => row.name)).toEqual(['Glassmere', 'Morrowfen']);
         expect(result.dossiers.find(row => row.name === 'Morrowfen').text).toContain('Captain Ilyra');
         expect(result.globalContext).toContain('Sun Court');
         expect(JSON.stringify(result)).not.toContain('Historical report.');
         expect(JSON.stringify(result)).not.toContain('obsolete Day 0 seed');
     });
     it('builds complete location dossiers while stripping maps and treating entities as constraints', () => {
-        const result = buildWorldProgressionLocationDossiers(books, { prefix: 'Campaign' });
+        const result = buildWorldProgressionLocationDossiers(books, { sites });
         const morrowfen = result.dossiers.find(dossier => dossier.name === 'Morrowfen');
 
         expect(morrowfen.text).toContain('Morrowfen :: Docks');
@@ -88,27 +92,64 @@ describe('location-centric World Progression', () => {
         expect(morrowfen.text).not.toContain('obsolete NPC seed');
         expect(morrowfen.text).not.toContain('Unrealized Envoy');
         expect(morrowfen.hasNarrativeLore).toBe(true);
-        expect(result.dossiers.some(dossier => dossier.name === 'Old Barrow')).toBe(true);
+        expect(result.dossiers.map(dossier => dossier.name)).not.toContain('Old Barrow');
         expect(result.globalContext).toContain('Sun Court');
         expect(result.globalContext).not.toContain('Remote Hermit');
     });
 
     it('rotates oldest-unadvanced locations first and only randomizes equal cohorts', () => {
-        const dossiers = buildWorldProgressionLocationDossiers(books, { prefix: 'Campaign' }).dossiers;
+        const dossiers = buildWorldProgressionLocationDossiers(books, { sites }).dossiers;
         const selected = selectWorldProgressionLocations(dossiers, {
             count: 2,
             lastAdvanced: { morrowfen: 'Day 3, 08:00', glassmere: 'Day 2, 08:00' },
             randomize: false,
         });
-        expect(selected.map(dossier => dossier.name)).toEqual(['Old Barrow', 'Glassmere']);
+        expect(selected.map(dossier => dossier.name)).toEqual(['Glassmere', 'Morrowfen']);
 
         const stamped = stampLocationAdvancement({}, ['Morrowfen', 'Old Barrow'], 'Day 4, 08:00');
         expect(stamped).toEqual({ morrowfen: 'Day 4, 08:00', 'old barrow': 'Day 4, 08:00' });
     });
 
+    it('uses mapped roots only and folds hosted maps and building lore into bounded read-only context', () => {
+        const mapped = (siteRoot, kind, hostSite = '') => ({ siteRoot, document: { kind, hostSite } });
+        const town = mapped('Morrowfen', 'SETTLEMENT');
+        town.document.assets = [{ kind: 'BUILDING', name: 'Chapel' }];
+        const maps = [
+            town, mapped('Inn', 'INTERIOR', 'Morrowfen'), mapped('Inn Cellar', 'DUNGEON', 'Inn'),
+            mapped('Forge', 'INTERIOR', 'Morrowfen'), mapped('Detached Interior', 'INTERIOR'),
+            mapped('Orphan', 'DUNGEON', 'Missing'), mapped('Loop A', 'DUNGEON', 'Loop B'), mapped('Loop B', 'DUNGEON', 'Loop A'),
+        ];
+        const entries = Object.fromEntries([...maps.map(site => site.siteRoot), 'Chapel', 'Unmapped Village'].map(label =>
+            [label, { comment: label, content: `Visible lore about ${label}. ${'Long chronicle. '.repeat(30)}End marker.`,
+                extensions: { rpgCategory: 'LOC' } }]));
+        const { dossiers } = buildWorldProgressionLocationDossiers({ Locations: { entries } }, { sites: maps });
+        const selected = selectWorldProgressionLocations(dossiers, { sites: maps });
+        expect(selected.map(row => row.name)).toEqual(['Morrowfen']);
+        const local = selected[0].text.split('## SUB-LOCATIONS / LOCAL CONTEXT (READ-ONLY — DO NOT CREATE SEPARATE HEADINGS)')[1];
+        for (const label of ['Inn', 'Inn Cellar', 'Forge', 'Chapel']) {
+            expect(local).toContain(`- ${label}: Visible lore about ${label}.`);
+        }
+        expect(local).not.toContain('End marker.');
+        expect(local).not.toContain('##');
+    });
+
+    it('prioritizes the active child’s top-level host and uses only one slot for that host', () => {
+        const maps = [...sites,
+            { siteRoot: 'Inn', document: { kind: 'INTERIOR', hostSite: 'Morrowfen' } },
+            { siteRoot: 'Cellar', document: { kind: 'DUNGEON', hostSite: 'Inn' } },
+        ];
+        const { dossiers } = buildWorldProgressionLocationDossiers(books, { sites: maps });
+        const options = { sites: maps, currentLocation: 'Cellar', lastAdvanced: { morrowfen: 'Day 3, 08:00' }, randomize: false };
+        expect(selectWorldProgressionLocations(dossiers, { ...options, count: 1 }).map(row => row.name)).toEqual(['Morrowfen']);
+        expect(selectWorldProgressionLocations(dossiers, { ...options, count: 2 }).map(row => row.name)).toEqual(['Morrowfen', 'Glassmere']);
+    });
+
     it('routes prose by location section plus wider currents, never by entity mentions', () => {
         const report = `## Morrowfen
 Dock labor slows as food prices rise and ward councils lose legitimacy.
+
+## Unlisted Inn
+An unrelated child recap.
 
 ## Glassmere
 Reed harvests recover after the floodwater recedes.
@@ -119,6 +160,7 @@ A colder trade wind reverses the prior season's migration pattern.`;
         expect(excerpt).toContain('Dock labor slows');
         expect(excerpt).toContain('colder trade wind');
         expect(excerpt).not.toContain('Reed harvests recover');
+        expect(excerpt).not.toContain('child recap');
 
         expect(extractWorldReportForLocation('Captain Ilyra travels north.', 'Morrowfen', [])).toBe('');
     });
@@ -161,9 +203,18 @@ A colder trade wind reverses the prior season's migration pattern.`;
             periodLabel: 'Day 4, 08:00',
             selectedLocations: ['Morrowfen'],
         });
-        expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('directional macro pressures');
-        expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('reverse abruptly');
-        expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('not JSON');
+    });
+
+    it('sets budgets and restricts headings in both the default and custom-prompt runtime contract', () => {
+        expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('1–2 short paragraphs, ~80–120 words max.');
+        expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('1–2 short paragraphs, ~80–130 words max.');
+        expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('Never create headings for sub-locations, buildings, or map assets.');
+        expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('## Wider Currents');
+        const runtime = composeWorldProgressionSystemPrompt({ worldProgressionSystemPrompt: 'Custom {periodLabel}' }, 'Day 2');
+        expect(runtime).toContain('Custom Day 2');
+        expect(runtime).toContain('120-word maximum');
+        expect(runtime).toContain('130-word maximum');
+        expect(runtime).toContain('No other headings, including for buildings, sub-locations, or assets.');
     });
 
     it('removes eager fan-out and entity pools from runtime wiring', () => {

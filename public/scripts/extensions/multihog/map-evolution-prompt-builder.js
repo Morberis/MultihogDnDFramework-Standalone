@@ -1,7 +1,31 @@
 /** Pure Map Evolution prompt composition shared by server-owned jobs. */
-export const EVOLUTION_AUTHORITY_CONTRACT = "AUTHORITATIVE TIME-SCALE CONTRACT\n- The supplied Last Evolved timestamp is the scheduler watermark for this exact site.\n- Use both the latest elapsed duration and the accumulated per-site Evolution backlog to calibrate amount and breadth: accumulation, decay, arrivals, movement, and how many living groups act. A short latest gap permits only correspondingly small developments within that gap, but repeated short gaps and quiet checkpoints accumulate rather than resetting the site's trajectory.\n- Minutes: one local reaction can be enough. Hours with several living CREATURE/GROUP assets: several occupants may act in this same transaction if that is plausible. Independent occupants may all act, but they do not necessarily act if it makes sense for them to stay where they were. Do not spend the whole tick moving a single patrol.\n- Co-located groups are not automatically enemies. same-room occupancy may be talk, shared work, a joint project, downtime, or a fight. Hostile kinds may hang around or cooperate on an archetype-fitting project. Continue open threads.\n- Do not return noop solely because the latest interval is short. Consider cumulative quiet time and prior commits; a trajectory may continue, complicate, culminate, resolve, or reverse when plausible.\n- Manual and site-exit triggers do not imply a standard interval. Never substitute the configured interval for the actual elapsed duration.\n- If elapsed time is unknown, remain conservative and do not invent a long unattended period.\n\nAUTHORITATIVE WORLD REPORT CONTRACT\n- World Report excerpts are directional macro pressure, never pre-decided map deltas.\n- Choose the concrete local realization yourself from the current map state.\n- Do not duplicate pressure already realized through play or Map Updater; preserve it and mark already_realized_by_play.\n- Newer pressure may reverse, resolve, transform, or supersede an older direction while plausible aftermath remains.\n- Return report_outcomes for every supplied report ID. This bookkeeping field is removed before transaction validation.\n\nAUTHORITATIVE CAUSAL THREAD CONTRACT\n- Every material operation needs cause. DEAD/DESTROYED also needs actor.\n- Open threads are unfinished plots you may continue. Return to baseline (customary patrol, settled vigil, going back to forage after the disturbance ends) is thread_status resolved, not a new open thread.\n- Omitted thread_status defaults to open — set resolved or transformed explicitly when the plot ends or changes shape.\n- Do not invent a killer when actor is unknown.\n- Third-party killing is allowed when it makes logical and narrative sense.\n\nAUTHORITATIVE RECENT STORY CONTRACT\n- RECENT STORY may be present or empty. The contract is the same either way.\n- When present, read it as global recent play and apply only facts that affect THIS site.\n- Map Updater does not run on background maps. Reconcile contradictions here: if a CREATURE/GROUP is still ACTIVE on this map but recent play establishes they left, went elsewhere, or joined the party elsewhere, use SET_ASSET LEFT when the identity should stay traceable, or REMOVE_ASSET when play clearly treats them as gone without needing a local record.\n- Do not import unrelated player-centric events from other maps. When empty, do not invent party actions.";
 import { formatDungeonMapForEvolution, normalizeMapSiteKind } from './dungeon-reality.js';
 import { formatEvolutionThreadLine, formatEvolutionElapsedMinutes, stripEvolutionDigestSitePrefix } from './map-evolution-lib.js';
+
+export const EVOLUTION_AUTHORITY_CONTRACT = `AUTONOMOUS EVOLUTION RULES
+Apply these rules if earlier wording or examples conflict.
+
+ASSET STATE
+- For living actors, use ALERT while braced for an imminent threat, keeping watch, guarding, or tracking an intruder or predator.
+- Otherwise use ACTIVE while patrolling, traveling, crafting, investigating, doing non-routine work, or responding to an event.
+- Use IDLE only for resting, unengaged, or off-duty actors with no task or crisis. Use DORMANT for actual dormancy. Being alive alone never justifies IDLE.
+- Match state to detail when an actor's activity or posture changes. Record lasting injury and impairment in detail until recovery is established. Never leave or set an actor IDLE in an operation where they suffer serious injury or do crisis work. Use ACTIVE or ALERT for an injured actor still working or guarding. Do not invent an injury state.
+
+MATERIAL CHANGES
+- Emit zero operations for an entity or area with no material change. Check physical condition, location, activity, threat posture, and possessions. Ignore routine continuation.
+- Record each beat once on the primary changed subject, including a new object or changed area. Add a second operation only when that subject's own state, location, count, physical condition, or possessions independently changed. Describe its own change. Do not echo an event on unchanged actors, hazards, or geometry.
+- Use noop when there is no material change or valid thread closure, even after a long gap. Keep report_outcomes for every supplied report ID.
+
+ELAPSED WINDOW
+- Use Last Evolved through current time. Manual and site-exit triggers do not imply a full interval. If the window is unclear, do not assume that it includes an actor's active hours.
+- Night-only actors and hazards act only during night in the window. Day-only actors and hazards act only during daylight in the window. No theft, attack, movement, or other escalation while dormant. Skip their unfinished threads until they can act.
+- An active observer may discover established older damage once if it adds a missing map fact. Do not invent or advance the older event. Backlog can explain a change now. It cannot grant an earlier action window.
+
+CAUSAL THREADS
+- thread_status values are open (unfinished), resolved (ended), and transformed (continues in a new form). Omitted thread_status defaults to open. Set resolved or transformed explicitly.
+- Review the latest open thread per subject. Resolve finished observations, restored baseline, and plots with no remaining causal momentum. Age alone does not close live tension. Passive sightseeing creates no new open thread.
+- Close on the same subject. Use a material operation if one fits. For closure alone outside the frozen area, use SET_ASSET with no state or detail changes, SET_AREA with geometry_append:[], or SET_CONNECTION with the existing direction, state, and detail plus bidirectional:false. Include cause, evidence "EVOLVED", and thread_status "resolved". Preserve established injury and kill facts. Do not invent a physical change to close a thread.
+- Recent Story can establish prior play on this map. Reconcile stale occupancy and leave unrelated sites and the frozen area untouched.`;
 
 function formatWorldReportPressures(reports) {
     if (!Array.isArray(reports) || reports.length === 0) {
@@ -58,12 +82,12 @@ function formatFailure(errors) {
 
 function kindPolicy(kind) {
     if (kind === 'SETTLEMENT') {
-        return 'SETTLEMENT: district, BUILDING, OBJECT, and occupant change is expected when logical. BUILDING is an ordinary structure; OBJECT is a prop. Never create/promote SUBDUNGEON or SUBINTERIOR—CreateAreaMap owns peer-map promotion. Several districts or groups may change in one tick. Preserve play-established reality.';
+        return 'SETTLEMENT: evolve districts, BUILDING assets, props, and occupants through civic life or unrest. CreateAreaMap owns peer-map promotion.';
     }
     if (kind === 'INTERIOR') {
         return 'INTERIOR: evolve ordinary room-scale occupancy, schedules, projects, access, and wear conservatively. Do not manufacture dungeon danger; respect NONE/LOW threat and established purpose.';
     }
-    return 'DUNGEON: restock and new occupants are expected when they make logical and narrative sense. Living CREATURE/GROUP assets may act independently each tick — patrol, forage, rest, fortify, clash, talk, hang around, or pursue an archetype-fitting project — or stay put when that makes sense. Hostile kinds may cooperate or share downtime; same-room is not automatically a fight. Hours elapsed with several living groups may mean several operations, not one patrol MOVE, but idle occupants are allowed. Original factions, rival adventurers, scavengers, wildlife, or anyone the site could attract. Do not revive DESTROYED/DEAD assets.';
+    return 'DUNGEON: allow plausible restock, local projects, and arrivals with access. Co-located groups may cooperate. Keep play-established deaths and destruction.';
 }
 
 function triggerHeadline(trigger) {
@@ -81,9 +105,7 @@ function formatDirectInstructionBlock(directInstruction) {
 function evolutionDetailPolicy(partyIsHere, onSitePreset) {
     if (!partyIsHere || onSitePreset === 'standard') return '';
     return `## LEVEL OF DETAIL — CURRENT MAP (TACTICAL AND FELT)
-The party is inside this map. Outside the frozen player area, make this site feel actively alive at close range. Prefer one or two meaningful, causal developments the party could discover soon: patrol or creature movement, a spreading alarm, pursuit, reinforcement, faction reaction, a newly guarded or breached route, a worsening or subsiding hazard, relocation, or another short-term project. Be bolder and more encounter-rich than an off-site pass while scaling everything to the actual elapsed time.
-
-Do not manufacture arbitrary catastrophe, mutate the frozen area, narrate events the party directly witnessed, or contradict the immediate scene. Map Updater owns observed/current-area events. Your job is durable state just beyond the player bubble whose consequences can become noticeable during continued exploration. Noop remains valid when nothing has a plausible cause, but do not default to quiet merely because the party is nearby.`;
+Outside the frozen area, prioritize material developments the party could discover soon. Reactions, reinforcements, and projects must fit the elapsed window. Map Updater owns observed/current-area events. Do not invent a development just because the party is nearby.`;
 }
 
 function formatRecentStoryBlock(recentStory) {
@@ -129,16 +151,16 @@ ${kindPolicy(kind)}
 Last Evolved for this site: ${timeWindow.lastEvolved}
 Current in-world time: ${timeWindow.currentTime}
 Elapsed since Last Evolved: ${timeWindow.elapsed}
-Scale both the amount and the breadth of change to this elapsed duration. Minutes: one local reaction can be enough. Hours with several living CREATURE/GROUP assets: several operations in this one transaction when several occupants would plausibly stir; staying put is valid. Do not use a single asset's patrol commute as the entire result. A manual or site-exit trigger does not imply that a full interval has passed. If elapsed time is unknown, do not invent a long unattended period.
+New actions must fit this window and the actor's active hours. Skip actors and hazards outside their active hours.
 ${detailPolicy ? `\n${detailPolicy}\n` : '\n'}## ACCUMULATED EVOLUTION BACKLOG (THIS SITE)
 ${formatEvolutionBacklog(backlog, site.siteRoot)}
 
-Judge the latest interval together with this trajectory. A short latest interval limits what happened during that interval, but it does not erase accumulated quiet time or prior developments. Do not choose noop solely because the latest interval is short. Let repeated quiet checkpoints build enough opportunity for a meaningful change, and let prior commits continue, complicate, culminate, resolve, or reverse rather than mechanically repeating them.
+Use earlier commits and quiet time to explain current developments. Do not repeat earlier commits or backdate new activity.
 
 ## OPEN CAUSAL THREADS (THIS SITE)
 ${formatEvolutionThreads(threads || { open: [], entries: [] })}
 
-Continue, complicate, culminate, resolve, or transform these threads when plausible. A DESTROYED/DEAD asset with actor is a killed-by fact you may build on. Do not invent a killer for unknown actors. Mark thread_status resolved when this change ends the plot for that subject — including return to baseline (customary patrol, settled vigil, going home to forage after the disturbance is over). Mark transformed when the plot continues in a new shape. Omitted thread_status defaults to open, so set resolved/transformed explicitly. Do not leave restored routine as a new OPEN thread. Do not leave an open thread hanging while the whole tick is an unrelated singleton MOVE.
+Skip live threads whose actors are dormant. Close completed observations and spent threads on the same subject with thread_status "resolved".
 
 ## PLAYER BUBBLE (FROZEN)
 ${partyIsHere ? bubbleLine : '(Party is not inside this site. No freeze.)'}
@@ -160,7 +182,7 @@ These reports are directional prose, not explicit deltas. Decide the best concre
 ## PRIOR EVOLUTION THIS PERIOD
 ${digestBlock}
 
-Output only the required JSON object. Include report_outcomes when World Report pressures are supplied: [{"report_id":"exact supplied id","status":"materialized|already_realized_by_play|considered"}]. Prefer durable change when in-world time has passed, but only if it makes logical and narrative sense for this site. Hours plus several living occupants may yield several operations when several would stir; idle occupants may stay. Use {"noop":true} only when this site would not plausibly stir.`;
+Output only the required JSON object. Include report_outcomes when World Report pressures are supplied: [{"report_id":"exact supplied id","status":"materialized|already_realized_by_play|considered"}]. Without a material change or valid closure, use {"noop":true}.`;
 }
 
 export function correctionPrompt({ site, trigger, worldReports, digest, bubble, currentLocation, partyIsHere, onSitePreset = 'dynamic', timeWindow, backlog, threads, priorOutput, errors, attempt, directInstruction = '', recentStory = '' }) {
@@ -172,7 +194,7 @@ Requested site: ${site.siteRoot}
 VALIDATION ERRORS
 ${formatFailure(errors)}
 
-Field reminder: Every operation needs cause. DEAD/DESTROYED also needs actor ("party", an asset id, or a short off-map name). Packs are one GROUP with count (2-99), not many singleton CREATUREs. SET_ASSET count for attrition. Hours plus several living groups: several operations when several would stir, not one patrol MOVE as the whole result; occupants may stay put. same-room is not automatically a fight; in-place detail and archetype-fitting projects are valid activity. Return to baseline is thread_status resolved, not a new open thread. MOVE_ASSET uses "to" and optional "from", never "location". SET_AREA geometry_append is an array of strings. ADD_ASSET uses "location" for the destination area.
+Field reminder: Every operation needs cause. DEAD/DESTROYED also needs actor ("party", an asset id, or a short off-map name). Packs are one GROUP with count (2-99), not many singleton CREATUREs. SET_ASSET count for attrition. MOVE_ASSET uses "to" and optional "from", never "location". SET_AREA geometry_append is an array of strings. ADD_ASSET uses "location" for the destination area.
 
 PREVIOUS OUTPUT
 ${priorOutput}

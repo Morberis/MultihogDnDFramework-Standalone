@@ -5,6 +5,7 @@ import { composeWorldProgressionSystemPrompt } from '../../public/scripts/extens
 import { extractCurrentTimeStr, parseInWorldTime } from '../../public/scripts/extensions/multihog/memo-processor.js';
 import { formatInWorldTime } from '../../public/scripts/multihog/time-format.js';
 import { buildWorldProgressionLocationDossiers, selectWorldProgressionLocations, stampLocationAdvancement } from '../../public/scripts/extensions/multihog/world-progression-lib.js';
+import { findLatestDungeonLocation } from '../../public/scripts/extensions/multihog/dungeon-reality.js';
 import { MultihogStateError } from './errors.js';
 import { resolveGenerationSecrets, resolveProviderEndpoint } from './provider-dispatch.js';
 import { generationProfileFor } from './generation-profile-selection.js';
@@ -51,7 +52,7 @@ function watermarkWrite(scheduler, periodLabel, selectedLocations) {
     };
 }
 
-function locationContext(lore, catalog, settings) {
+function locationContext(lore, catalog, settings, sites) {
     const rows = catalog.filter(row => !isWorldReportEntry(row));
     const entriesById = new Map(lore.readEntries(rows.map(row => row.id)).map(row => [row.id, row]));
     const books = Object.create(null);
@@ -61,16 +62,16 @@ function locationContext(lore, catalog, settings) {
         if (!entry) continue;
         // Book titles are display labels; row metadata determines the role.
         books[row.book] ??= { entries: {} };
-        books[row.book].entries[row.id] = { ...entry, comment: row.path || entry.comment, content: lorebookVisibleContent(entry.content, read.fields),
+        const fields = read.fields?.filter(field => !['Host Site', 'Host Brief'].includes(field.key));
+        books[row.book].entries[row.id] = { ...entry, comment: row.path || entry.comment, content: lorebookVisibleContent(entry.content, fields),
             extensions: { ...entry.extensions, rpgCategory: row.category } };
     }
-    return buildWorldProgressionLocationDossiers(books, { exclusionList: settings.worldProgressionExclusionList });
+    return buildWorldProgressionLocationDossiers(books, { exclusionList: settings.worldProgressionExclusionList, sites });
 }
 
-function recentNarrative(chats, run, lookback) {
+function recentNarrative(messages, lookback) {
     const count = Math.max(0, Number(lookback) || 0);
     if (!count) return '';
-    const messages = chats.getChat(run.chatId).messages || [];
     return messages.filter(message => !message.is_user && !message.is_system && String(message.mes || '').trim())
         .slice(-count)
         .map(message => lorebookVisibleContent(String(message.mes)
@@ -150,11 +151,15 @@ export async function executeWorldProgressionJob({ repository, chats, lore, job,
             output: { ok: true, mode: 'consolidate', periodLabel: prepared.periodLabel, count: prepared.count,
                 affectedIds: prepared.affectedIds, survivorId: prepared.survivorId } });
     }
-    const context = locationContext(lore, catalog, settings);
+    const sites = lore.listMaps({ scopeId });
+    const messages = chats.getChat(run.chatId).messages || [];
+    const context = locationContext(lore, catalog, settings, sites);
     const selected = selectWorldProgressionLocations(context.dossiers, {
         count: settings.worldProgressionLocationsPerReport,
         lastAdvanced: settings.worldProgressionLocationLastAdvanced,
         randomize: settings.worldProgressionLocationRandomize !== false,
+        sites,
+        currentLocation: findLatestDungeonLocation(messages),
     });
     const locations = selected.map(row => row.name);
     const worldRows = catalog.filter(isWorldReportEntry)
@@ -181,7 +186,7 @@ export async function executeWorldProgressionJob({ repository, chats, lore, job,
     const historical = historyRows.slice(-(Number(settings.worldProgressionHistoryLookback) || historyRows.length || 1))
         .map(row => `### ${row.entry.comment || row.id}\n${lorebookVisibleContent(row.entry.content)}`).join('\n\n');
     const system = composeWorldProgressionSystemPrompt(settings, periodLabel, manual?.instruction || '');
-    const user = `## DESIGNATED LOCATIONS\n${locations.map(name => `- ${name}`).join('\n') || '(none; write Wider Currents only)'}\n\n## LOCATION DOSSIERS\nNamed entities are read-only constraints, not simulation subjects.\n${selected.map(row => `# ${row.name}\n${row.text}`).join('\n\n') || '(none)'}\n\n## WIDER-WORLD CONTEXT\nUse only for regional or global pressures; do not advance named individuals.\n${context.globalContext}\n\n## HISTORICAL WORLD REPORTS\n${historical || 'None.'}\n\n## RECENT NARRATIVE\n${recentNarrative(chats, run, settings.worldProgressionLookback) || 'None.'}\n\nWrite the report for ${periodLabel}.`;
+    const user = `## DESIGNATED TOP-LEVEL LOCATIONS\n${locations.map(name => `- ${name}`).join('\n') || '(none; write Wider Currents only)'}\n\n## LOCATION DOSSIERS\nNamed entities and sub-locations are read-only context. Use report headings only for the designated list and Wider Currents.\n${selected.map(row => `# ${row.name}\n${row.text}`).join('\n\n') || '(none)'}\n\n## WIDER-WORLD CONTEXT\nUse only for regional or global pressures; do not advance named individuals.\n${context.globalContext}\n\n## HISTORICAL WORLD REPORTS\n${historical || 'None.'}\n\n## RECENT NARRATIVE\n${recentNarrative(messages, settings.worldProgressionLookback) || 'None.'}\n\nWrite the report for ${periodLabel}.`;
     const report = await requestWorldText({ provider, job, run, profile: generationProfile, secrets,
         messages: [{ role: 'system', content: system }, { role: 'user', content: user }] });
     const keep = Math.max(1, Number(settings.worldProgressionKeepActive) || 1);

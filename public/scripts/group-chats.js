@@ -1936,34 +1936,49 @@ function filterGroupMemberList() {
 /**
  * Creates a new group chat within the specified group.
  * @param {string} groupId Group ID
+ * @param {object} [options] Chat creation options
+ * @param {object} [options.preferenceSource] Loaded chat identity used to inherit campaign preferences
+ * @param {AbortSignal} [options.signal] View signal for the creation request
  * @returns {Promise<void>} Promise that resolves when the new group chat is created
  */
-export async function createNewGroupChat(groupId) {
+export async function createNewGroupChat(groupId, { preferenceSource, signal = getChatViewSignal() } = {}) {
     const group = groups.find(x => x.id === groupId);
 
     if (!group) {
         return;
     }
 
-    await clearChat({ clearData: true });
+    signal.throwIfAborted();
     const newChatName = humanizedDateTime();
+    beginChatLoad(newChatName);
+    const clearing = clearChat({ clearData: true });
+    const loadingView = getChatViewSignal();
+    await clearing;
+    loadingView.throwIfAborted();
     updateChatMetadata({}, true);
-    chat.splice(0, chat.length);
-    for (const member of group.members || []) {
-        const character = characters.find(x => x.avatar === member || x.name === member);
-        if (!character) continue;
-        const message = await getFirstCharacterMessage(character);
-        if (message?.mes) chat.push(message);
+    let created;
+    try {
+        for (const member of group.members || []) {
+            const character = characters.find(x => x.avatar === member || x.name === member);
+            if (!character) continue;
+            const message = await getFirstCharacterMessage(character);
+            loadingView.throwIfAborted();
+            if (message?.mes) chat.push(message);
+        }
+        created = await createSqliteChat({
+            kind: 'group', ownerKey: group.id, name: newChatName, metadata: {}, messages: chat,
+            headers: getRequestHeaders(), activate: false, preferenceSource, signal: loadingView,
+        });
+    } catch (error) {
+        if (!loadingView.aborted) {
+            chat.length = 0;
+            failChatLoad(error);
+            await appStateClient.completeChatChange('');
+        }
+        throw error;
     }
-    ensureStableMessageIds(chat);
-    const created = await createSqliteChat({
-        kind: 'group',
-        ownerKey: group.id,
-        name: newChatName,
-        metadata: {},
-        messages: chat,
-        headers: getRequestHeaders(),
-    });
+    loadingView.throwIfAborted();
+    setLoadedChatIdentity(created);
     group.chat_id = created.chatId;
     group.chat_name = newChatName;
     group.chats = Array.from(new Set([...(group.chats || []).filter(value => value !== newChatName), created.chatId]));
@@ -1973,6 +1988,7 @@ export async function createNewGroupChat(groupId) {
     await eventSource.emit(event_types.GROUP_CHAT_CREATED, { chatId: created.chatId, name: newChatName });
     await openChatView(getChatIdentity());
     await eventSource.emit(event_types.CHAT_CHANGED, { chatId: created.chatId, name: newChatName, revision: created.revision });
+    await appStateClient.completeChatChange(created.chatId);
 }
 
 /**

@@ -8,7 +8,7 @@ export function createManualTaskController({ session, submitTask, label, kind = 
         && (session.run.agentKind === kind || session.run.jobs?.some(job => job.kind === kind));
     return {
         isRunning,
-        async submit({ options = {}, connectionSettings, targetChatId } = {}) {
+        async submit({ options = {}, connectionSettings, targetChatId, stopSignal } = {}) {
             const loaded = getIdentity(), identity = { state: loaded.state, chatId: loaded.chatId, revision: loaded.revision, loadToken: loaded.loadToken };
             const signal = getViewSignal();
             const intent = structuredClone(options);
@@ -20,12 +20,16 @@ export function createManualTaskController({ session, submitTask, label, kind = 
                 return signal.aborted || current.state !== 'loaded' || current.chatId !== identity.chatId || current.revision !== identity.revision;
             };
             const detachedResult = () => ({ detached: true, chatId: identity.chatId });
+            if (stopSignal?.aborted) return { status: 'aborted' };
             await flush();
             if (detached()) return detachedResult();
+            if (stopSignal?.aborted) return { status: 'aborted' };
             const settings = connectionSettings || await readConnection();
             if (detached()) return detachedResult();
+            if (stopSignal?.aborted) return { status: 'aborted' };
             const profile = await resolveProfile(settings);
             if (detached()) return detachedResult();
+            if (stopSignal?.aborted) return { status: 'aborted' };
             const result = await submitTask({ options: intent, profileId: profile.id, expectedProfileRevision: profile.revision });
             if (!detached() && result.status === 'finalized') await refresh(identity.chatId);
             return result;

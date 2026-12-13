@@ -32,7 +32,7 @@ import {
     listMappedEvolutionSites,
     runMapEvolutionPass,
 } from './map-evolution.js';
-import { isUpdaterTaskRunning as isMapUpdaterRunning } from '../../chat-submission-service.js';
+import { isUpdaterTaskRunning as isMapUpdaterRunning, stopEvolutionTask } from '../../chat-submission-service.js';
 
 export { MAP_ASSET_KINDS, replaceMemoCurrentTime };
 
@@ -222,37 +222,59 @@ export function evolutionAgentsBusy() {
     return isRouterRunning() || isMapUpdaterRunning() || isMapEvolutionRunning();
 }
 
+let activeSandboxEvolution = null;
+
+async function runSandboxEvolution(run) {
+    if (activeSandboxEvolution || evolutionAgentsBusy()) {
+        return { ok: false, skipped: 'busy', error: 'An agent is already running.' };
+    }
+    const stop = new AbortController();
+    activeSandboxEvolution = { stop, viewSignal: getChatViewSignal() };
+    try {
+        return await run(stop.signal);
+    } finally {
+        activeSandboxEvolution = null;
+    }
+}
+
+export async function debugStopEvolution() {
+    const active = activeSandboxEvolution;
+    const ownsRun = active?.viewSignal === getChatViewSignal();
+    if (ownsRun) active.stop.abort();
+    const stopped = await stopEvolutionTask();
+    return { requested: ownsRun || stopped, stopped };
+}
+
 export async function debugRunEvolution(siteId) {
-    if (evolutionAgentsBusy()) return { ok: false, skipped: 'busy', error: 'An agent is already running.' };
     const root = String(siteId || '').trim();
     if (!root) return { ok: false, error: 'Pick a mapped site.' };
-    return runMapEvolutionPass({ trigger: 'manual', isManual: true, siteIds: [root] });
+    return runSandboxEvolution(stopSignal => runMapEvolutionPass({ trigger: 'manual', isManual: true,
+        siteIds: [root], stopSignal }));
 }
 
 async function runSimulateTicks({
     siteId,
-    ticks = 1,
-    hoursPerTick = 0,
-    onTick = null,
+    count,
+    hours,
+    onTick,
+    stopSignal,
 } = {}) {
-    const root = String(siteId || '').trim();
-    if (!root) return { ok: false, error: 'Pick a mapped site.' };
-    const count = Math.max(1, Math.min(20, Math.floor(Number(ticks) || 1)));
-    const hours = Math.max(1, Math.floor(Number(hoursPerTick) || Number(readStateComponent('global-config',
-        { fields: ['mapEvolutionIntervalHours'] }).value.mapEvolutionIntervalHours) || 8));
     const results = [];
+    const stopped = () => ({ ok: false, skipped: 'stopped', ticks: results.filter(result => result.evolved?.ok).length, results });
     const historyGroupId = generateUuid();
     const identity = getChatIdentity(), signal = getChatViewSignal();
     for (let index = 0; index < count; index++) {
         if (signal.aborted || getChatIdentity().chatId !== identity.chatId) {
             return { ok: false, skipped: 'detached', error: 'The simulation campaign is no longer open.', results };
         }
+        if (stopSignal.aborted) return stopped();
         if (evolutionAgentsBusy()) {
             return { ok: false, skipped: 'busy', error: 'An agent is already running.', results };
         }
         const evolved = await runMapEvolutionPass({ trigger: 'manual', isManual: true,
-            siteIds: [root], advanceMinutes: hours * 60, historyGroupId });
+            siteIds: [siteId], advanceMinutes: hours * 60, historyGroupId, stopSignal });
         results.push({ timeLabel: evolved?.timeLabel, evolved });
+        if (stopSignal.aborted || evolved?.skipped === 'stopped') return stopped();
         if (typeof onTick === 'function') {
             onTick({ index, count, timeLabel: evolved?.timeLabel, phase: 'evolved', evolved });
         }
@@ -276,11 +298,10 @@ export async function debugSimulateTicks({
 } = {}) {
     const root = String(siteId || '').trim();
     if (!root) return { ok: false, error: 'Pick a mapped site.' };
-    if (evolutionAgentsBusy()) return { ok: false, skipped: 'busy', error: 'An agent is already running.' };
     const count = Math.max(1, Math.min(20, Math.floor(Number(ticks) || 1)));
     const hours = Math.max(1, Math.floor(Number(hoursPerTick) || Number(readStateComponent('global-config',
         { fields: ['mapEvolutionIntervalHours'] }).value.mapEvolutionIntervalHours) || 8));
-    return runSimulateTicks({ siteId: root, ticks: count, hoursPerTick: hours, onTick });
+    return runSandboxEvolution(stopSignal => runSimulateTicks({ siteId: root, count, hours, onTick, stopSignal }));
 }
 
 async function restoreEvolutionPass(action) {

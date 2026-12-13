@@ -1663,7 +1663,11 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                     const asMarker = tryRenderMarker(line, tag, '', idx);
                     if (asMarker !== null) return asMarker;
 
-                    const m = line.match(/^(Level\s*\d+|Cantrips?)\s*(?:\((\d+)\/(\d+)[^)]*\))?\s*:\s*(.+)$/i);
+                    // Some model outputs put the first spell level on the same
+                    // line as the section label: "Spells: Level 1 (1/1): ...".
+                    // Accept that prefix as well as a standalone "Spells:" line.
+                    if (/^Spells?\s*:\s*$/i.test(line)) return '';
+                    const m = line.match(/^(?:Spells?\s*:\s*)?(Level\s*\d+|Cantrips?)\s*(?:\((\d+)\/(\d+)[^)]*\))?\s*:\s*(.+)$/i);
                     if (!m) return `<div class="rt-card-item">${escapeHtmlWithColor(line)}</div>`;
                     const [, label, availStr, maxStr, spellList] = m;
                     const isCantrip = /cantrip/i.test(label);

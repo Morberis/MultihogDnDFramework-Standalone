@@ -39,7 +39,7 @@ export function stopMapEvolutionPass() {
 
 /** Capture immutable targets before handing this manual task to the core controller. */
 export async function runMapEvolutionPass({ trigger = 'manual', isManual = false, siteRoots = null,
-    directInstruction = '', lookback = null, periodLabel = '', advanceMinutes = 0, historyGroupId = null, siteIds = null } = {}) {
+    directInstruction = '', lookback = null, periodLabel = '', advanceMinutes = 0, historyGroupId = null, siteIds = null, stopSignal } = {}) {
     if (trigger !== 'manual' && !isManual) return { ok: false, code: 'SERVER_PIPELINE_REQUIRED',
         error: 'Scheduled Evolution belongs to the server turn pipeline.' };
     if (periodLabel) return { ok: false, code: 'MAP_TIME_OVERRIDE_UNSUPPORTED',
@@ -54,8 +54,10 @@ export async function runMapEvolutionPass({ trigger = 'manual', isManual = false
     if (!mappingEnabled()) return { ok: false, skipped: 'location_mapping_off' };
     pending = true;
     try {
+        if (stopSignal?.aborted) return { ok: false, skipped: 'stopped' };
         const loaded = await readCampaignMaps();
         if (signal.aborted || getChatIdentity().chatId !== identity.chatId) return { ok: false, skipped: 'detached' };
+        if (stopSignal?.aborted) return { ok: false, skipped: 'stopped' };
         const sites = loaded?.sites || [];
         const active = pickActiveSiteForLocation(sites, loaded?.currentLocation || '');
         const ids = Array.isArray(siteIds) ? siteIds : active ? [active.entryId] : [];
@@ -63,13 +65,13 @@ export async function runMapEvolutionPass({ trigger = 'manual', isManual = false
         if (!selected.length || selected.some(site => !site?.entryId)) return { ok: false, code: 'MAP_SITE_REQUIRED',
             error: 'Select an existing mapped site in this campaign.' };
         const result = await submitEvolutionTask({ siteIds: [...new Set(selected.map(site => site.entryId))],
-            instruction: String(directInstruction || ''), lookback, advanceMinutes, historyGroupId });
+            instruction: String(directInstruction || ''), lookback, advanceMinutes, historyGroupId }, { stopSignal });
         if (result.detached) return { ...result, ok: false, skipped: 'detached' };
         const output = result.jobResults?.find(job => job.kind === 'map-evolution')?.output || {};
         const results = output.sites || [];
         return { ...result, ok: result.status === 'finalized', results, timeLabel: output.timeLabel,
             applied: results.filter(site => site.changed).length, noops: results.filter(site => !site.changed).length,
-            failed: result.status === 'finalized' ? 0 : 1, skipped: output.skipped,
+            failed: result.status === 'finalized' ? 0 : 1, skipped: result.status === 'aborted' ? 'stopped' : output.skipped,
             error: result.status === 'finalized' ? undefined : 'Map Evolution was stopped.' };
     } catch (error) { return { ok: false, code: error.code, error: error.message || 'Map Evolution failed.' }; }
     finally { pending = false; }

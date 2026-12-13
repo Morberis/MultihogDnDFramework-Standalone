@@ -53,6 +53,15 @@ const CHAT_COMMIT_ACTIONS = new Set([
     'generation.queue', 'generation.finalize', 'message.variant.select', 'message.variant.delete',
 ]);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+// These components contain both preferences and data tied to the source campaign.
+const INHERITED_CAMPAIGN_FIELDS = {
+    tracker: ['npcRelationshipMax'],
+    scheduler: ['use24hTime', 'useDdMmYyFormat', 'initialDate', 'initialTime',
+        'mapEvolutionTickScope', 'mapEvolutionTickCount', 'mapEvolutionTickRandomize'],
+    map: ['dungeonMapRevealAll', 'mapEvolutionWorldReportLookback', 'worldProgressionSkeletonAtmosphereLookback',
+        'worldProgressionSkeletonUseExisting', 'worldProgressionSkeletonUseLorebooks', 'worldProgressionSkeletonLorebookOnly',
+        'worldProgressionConsolidateEnabled', 'worldProgressionConsolidateInterval', 'worldProgressionExclusionList'],
+};
 const RECOVERY_TABLES = Object.freeze([
     'lorebook_metadata',
     'entry_keywords', 'entries', 'scope_books', 'scope_state', 'lore_change_sets', 'mutation_receipts',
@@ -686,7 +695,7 @@ export class ChatStateRepository {
     }
 
     createChat({ chatId: requestedChatId, kind, ownerKey, name, metadata = {}, messages = [], mutationId,
-        parentChatId = null, branchMessageId = null }) {
+        parentChatId = null, branchMessageId = null, preferenceSource }) {
         const chatId = UUID_PATTERN.test(requestedChatId) ? requestedChatId : crypto.randomUUID();
         const requestMessages = Array.isArray(messages) ? messages : [];
         const prepared = requestMessages.map((payload, ordinal) => ({
@@ -697,9 +706,12 @@ export class ChatStateRepository {
         // Hash only client input. Server-allocated chat/message IDs must not cause a
         // byte-for-byte retry of the same create mutation to look different.
         const payload = { action: 'chat.create', chatId: UUID_PATTERN.test(requestedChatId) ? requestedChatId : null, kind, ownerKey, name, metadata,
-            messages: requestMessages, parentChatId, branchMessageId };
+            messages: requestMessages, parentChatId, branchMessageId, preferenceSource };
         const response = this.#mutation({ mutationId, chatId, payload, apply: () => {
             const owner = this.#getOrCreateOwner(kind, ownerKey);
+            const preferences = preferenceSource === undefined
+                ? this.#defaultCampaignPreferences()
+                : this.#readSourceCampaignPreferences(preferenceSource, owner.id);
             const now = Date.now();
             try {
                 this.database.prepare(`INSERT INTO chats(id, owner_id, kind, display_name, normalized_name, metadata_json,
@@ -713,7 +725,7 @@ export class ChatStateRepository {
                 }
                 throw error;
             }
-            const componentRevisions = this.#initializeCampaignPreferences(chatId, mutationId, now);
+            const componentRevisions = this.#initializeCampaignPreferences(chatId, preferences, mutationId, now);
             for (const item of prepared) insertMessage(this.database, chatId, item.messageId, item.ordinal, item.payload, now);
             this.database.prepare(`INSERT INTO chat_owner_state(owner_id, current_chat_id, revision, updated_at)
                 VALUES (?, ?, 1, ?) ON CONFLICT(owner_id) DO UPDATE SET current_chat_id = excluded.current_chat_id,
@@ -725,8 +737,7 @@ export class ChatStateRepository {
         return { ...response, ...this.#loadResponseIdentity(response.chatId, response.revision) };
     }
 
-    /** Capture non-factory defaults once, inside chat.create's recovery transaction. Branches clone their source instead. */
-    #initializeCampaignPreferences(chatId, mutationId, now) {
+    #defaultCampaignPreferences() {
         const row = this.database.prepare(`SELECT payload, checksum FROM multihog_components
             WHERE scope_type = 'global' AND scope_id = 'current' AND component_name = 'global-config'`).get();
         if (!row) return {};
@@ -742,10 +753,48 @@ export class ChatStateRepository {
         if (!validNarratorDefaults(narrator)) {
             throw new ChatStateError('The configured narrator defaults are invalid.', 'INVALID_NARRATOR_DEFAULTS', 503);
         }
-        const components = {
+        return {
             tracker: scale === NPC_CARD_DEFAULTS.npcRelationshipMax ? {} : { npcRelationshipMax: scale },
             'campaign-config': narratorDefaultsForCampaign(narrator),
         };
+    }
+
+    #readSourceCampaignPreferences(preferenceSource, ownerId) {
+        const { chatId, expectedRevision, loadToken } = preferenceSource || {};
+        if (typeof chatId !== 'string' || !UUID_PATTERN.test(chatId) || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
+            throw new ChatStateError('A loaded source chat is required to inherit preferences.', 'REVISION_CONTRACT_REQUIRED', 428);
+        }
+        this.#verifyLoadToken(loadToken, chatId, expectedRevision);
+        const source = this.#chatRow(chatId);
+        if (source.owner_id !== ownerId) {
+            throw new ChatStateError('The source chat belongs to a different owner.', 'CHAT_PREFERENCE_SOURCE_MISMATCH', 409);
+        }
+        if (Number(source.revision) !== expectedRevision) throw new ChatRevisionConflictError(expectedRevision, Number(source.revision));
+
+        const components = {};
+        const rows = this.database.prepare(`SELECT component_name, payload, checksum FROM multihog_components
+            WHERE scope_type = 'campaign' AND scope_id = ? AND component_name IN ('campaign-config', 'tracker', 'scheduler', 'map')`).all(chatId);
+        for (const row of rows) {
+            const value = parse(row.payload);
+            if (checksum(row.payload) !== row.checksum || !value || typeof value !== 'object' || Array.isArray(value)) {
+                throw new ChatStateError('Source campaign configuration failed its checksum. Chat creation was not committed.', 'STATE_CHECKSUM_MISMATCH', 503);
+            }
+            const component = row.component_name;
+            if (component === 'campaign-config') {
+                // Lore scope and its legacy naming prefix belong to the source campaign.
+                delete value.lorebookScopeId;
+                delete value.routerCampaignPrefix;
+                components[component] = value;
+            } else {
+                components[component] = Object.fromEntries(INHERITED_CAMPAIGN_FIELDS[component]
+                    .filter(key => Object.hasOwn(value, key)).map(key => [key, value[key]]));
+            }
+        }
+        return components;
+    }
+
+    /** Capture preferences once inside chat.create's recovery transaction. */
+    #initializeCampaignPreferences(chatId, components, mutationId, now) {
         const componentRevisions = {};
         const insert = this.database.prepare(`INSERT INTO multihog_components(scope_type, scope_id, component_name,
             revision, payload, checksum, mutation_id, updated_at) VALUES ('campaign', ?, ?, 1, ?, ?, ?, ?)`);

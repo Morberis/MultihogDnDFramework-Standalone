@@ -79,6 +79,16 @@ describe('manual Tracker controller', () => {
         await expect(stopLorebookTask()).rejects.toThrow('not ready');
     });
 
+    test('stopping Evolution during profile resolution prevents submission', async () => {
+        const f = fixture();
+        const stop = new AbortController();
+        const submitTask = jest.fn();
+        const controller = createManualTaskController({ ...f.deps, submitTask, kind: 'map-evolution', label: 'Map Evolution' });
+        f.deps.resolveProfile.mockImplementation(async () => { stop.abort(); return { id: 'evolution', revision: 1 }; });
+        await expect(controller.submit({ stopSignal: stop.signal })).resolves.toEqual({ status: 'aborted' });
+        expect(submitTask).not.toHaveBeenCalled();
+    });
+
     test('a completed manual task cannot send an abort for an obsolete run', async () => {
         const f = fixture();
         f.deps.session.run = { mode: 'manual', agentKind: 'state-tracker', status: 'finalized' };
