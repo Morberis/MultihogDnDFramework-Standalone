@@ -86,3 +86,12 @@
     opacity: 0.9;
     letter-spacing: 0.02em;
 }
+
+.splash-tagline {
+    margin: -3.5rem 0 0;
+    font-size: 1rem;
+    font-weight: 400;
+    opacity: 0.75;
+    letter-spacing: 0.02em;
+    text-align: center;
+}

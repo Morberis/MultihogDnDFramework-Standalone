@@ -10,8 +10,8 @@ export function buildPanelMarkup({ settings, agentPanelCollapsedClass, ui = read
                 <div class="rt-header-face rt-header-face-active" id="rt-header-face-tracker">
                 <div class="rpg-tracker-header-left">
                     <div class="rpg-tracker-status-indicator active" id="rpg-tracker-status"></div>
-                    <span class="rt-header-title-desktop">Multihog D&D Framework</span>
-                    <span class="rt-header-title-mobile" style="display: none;">Multihog D&D</span>
+                    <span class="rt-header-title-desktop" title="Multihog D&D Framework: A Systemic RPG Engine">Multihog D&D Framework: A Systemic RPG Engine</span>
+                    <span class="rt-header-title-mobile" style="display: none;" title="Multihog D&D Framework: A Systemic RPG Engine">Multihog D&D: A Systemic RPG Engine</span>
                     <div id="rt-daynight-badge-slot"></div>
                     <button class="rpg-tracker-stop-btn" id="rpg-tracker-stop-btn" title="Stop Generation" style="display:none;">■</button>
                 </div>

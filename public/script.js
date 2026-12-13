@@ -852,8 +852,13 @@ async function firstLoadInit() {
     splashMessage.textContent = t`Initializing…`;
     splashMessage.dataset.i18n = 'Initializing…';
 
+    const splashTagline = document.createElement('p');
+    splashTagline.className = 'splash-tagline';
+    splashTagline.textContent = 'Multihog D&D Framework: A Systemic RPG Engine.';
+
     initLoaderOverlay.prepend(splashLogo);
     initLoaderOverlay.appendChild(splashMessage);
+    initLoaderOverlay.appendChild(splashTagline);
 
     const initLoaderHandle = loader.show({
         slug: 'app-init',
