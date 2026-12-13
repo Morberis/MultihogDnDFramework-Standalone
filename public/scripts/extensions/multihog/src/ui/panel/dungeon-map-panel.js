@@ -512,6 +512,7 @@ export async function openDungeonMapReadablePopup(mapDocument, { siteId = '', si
         <div class="rt-dungeon-map-toolbar">
             <label class="rt-dungeon-map-reveal-toggle"><input type="checkbox" class="rt-dungeon-map-reveal-all"${revealAll ? ' checked' : ''}> Reveal All</label>
             <button type="button" class="menu_button rt-map-manage-assets" aria-pressed="false">Manage Entities / Assets</button>
+            <button type="button" class="menu_button interactable rt-dungeon-map-testing-ground"><i class="fa-solid fa-flask"></i> Map Evolution Sandbox</button>
         </div>
         <div class="rt-map-asset-tools" hidden>
             <span class="rt-map-asset-hint">Click a room title to add an asset. Click an asset marker to edit it, or drag it to another room.</span>
@@ -561,7 +562,6 @@ export async function openDungeonMapReadablePopup(mapDocument, { siteId = '', si
             <div class="rt-dungeon-map-evolution-header">
                 <div class="rt-dungeon-map-evolution-title"><i class="fa-solid fa-clock-rotate-left"></i> Map Evolution History</div>
                 <button type="button" class="menu_button interactable rt-dungeon-map-evolve-now"><i class="fa-solid fa-wand-magic-sparkles"></i> Map Evolution: Run Now</button>
-                <button type="button" class="menu_button interactable rt-dungeon-map-testing-ground"><i class="fa-solid fa-flask"></i> Testing Ground</button>
             </div>
             <div class="rt-dungeon-map-run-status" role="status" aria-live="polite"></div>
             <div class="rt-dungeon-map-evolution-privacy">Material summaries follow Reveal All; quiet checkpoints never reveal hidden map contents.</div>

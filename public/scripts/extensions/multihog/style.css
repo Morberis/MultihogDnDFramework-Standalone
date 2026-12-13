@@ -6069,6 +6069,16 @@ textarea.rt-cr-input {
     font-weight: 700;
 }
 
+.rt-dungeon-map-testing-ground {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    margin-left: auto;
+    width: auto;
+    white-space: nowrap;
+}
+
 .rt-dungeon-map-evolution-privacy {
     margin: 3px 0 8px;
     color: var(--rt-text-muted);

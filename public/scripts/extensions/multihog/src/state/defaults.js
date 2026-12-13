@@ -738,7 +738,7 @@ You may be asked to use Markers: ((PLS)), ((B)), ((XB)), ((BDG)), ((HGT)). These
 
         // ── World Progression (deterministic, standalone pass) ────────────────────
 
-        worldProgressionEnabled: false,           // master toggle
+        worldProgressionEnabled: true,            // master toggle; enabled for new installs
 
         worldProgressionIntervalHours: 24,        // fire every X in-world hours (24 = daily)
 

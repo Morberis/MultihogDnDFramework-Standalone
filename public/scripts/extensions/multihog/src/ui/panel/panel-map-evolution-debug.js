@@ -250,7 +250,7 @@ function assetOptions(document) {
 }
 
 /**
- * Open the Map Evolution testing ground for simulation and balancing.
+ * Open the Map Evolution sandbox for simulation and balancing.
  * @param {{ siteId?: string }} [options]
  */
 export async function openMapEvolutionTestingGround({ siteId = '' } = {}) {
@@ -279,7 +279,7 @@ export async function openMapEvolutionTestingGround({ siteId = '' } = {}) {
         const undoPass = sandbox.history?.find(row => !row.undone);
         const redoPass = [...(sandbox.history || [])].reverse().find(row => row.undone);
         popup.innerHTML = `
-            <div class="rt-map-evo-debug-title"><i class="fa-solid fa-flask"></i> Map Evolution Testing Ground</div>
+            <div class="rt-map-evo-debug-title"><i class="fa-solid fa-flask"></i> Map Evolution Sandbox</div>
             <p class="rt-map-evo-debug-lead">Advance time, spawn or kill entities with causes, and run Evolution without playing through the campaign. Changes write to this chat's maps and [TIME] block. Undo reverses only the fields and maps changed by the last pass; Redo restores its saved result without another model call. Up to five passes are kept, including across reloads. Conflicting later edits are never overwritten.</p>
             <label class="rt-map-evo-debug-site">Site
                 <select data-debug="site">${optionList(sites, sandbox.siteId)}</select>
@@ -409,13 +409,13 @@ export async function openMapEvolutionTestingGround({ siteId = '' } = {}) {
         paint();
     };
 
-    const detachedMessage = 'This campaign is no longer open. Close and reopen the Testing Ground.';
+    const detachedMessage = 'This campaign is no longer open. Close and reopen the Map Evolution Sandbox.';
     const on = (selector, eventName, listener) => popup.querySelector(selector)?.addEventListener(eventName, async event => {
         if (detached()) { setStatus(detachedMessage); return; }
         try {
             await listener(event);
         } catch (error) {
-            setStatus(error.message || 'Testing Ground operation failed.');
+            setStatus(error.message || 'Map Evolution Sandbox operation failed.');
         }
     });
 
