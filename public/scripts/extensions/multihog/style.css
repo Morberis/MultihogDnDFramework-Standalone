@@ -5886,6 +5886,115 @@ textarea.rt-cr-input {
     margin: 0;
 }
 
+.rt-dungeon-map-popup :is(.rt-map-manage-assets, .rt-map-asset-actions .menu_button,
+    [data-map-asset-action], .rt-dungeon-map-raw-discard) {
+    flex: 0 0 auto;
+    width: max-content;
+    white-space: nowrap;
+}
+
+.rt-map-manage-assets[aria-pressed="true"] {
+    border-color: #7dd3fc;
+    color: #bae6fd;
+    background: rgba(14, 116, 144, 0.32);
+}
+
+.rt-dungeon-map-popup :is(.rt-map-updater-direct-toggle, .rt-map-updater-direct-panel,
+    .rt-dungeon-map-evolve-now, .rt-dungeon-map-testing-ground)[inert] {
+    opacity: 0.55;
+}
+
+.rt-map-asset-tools {
+    margin-bottom: 10px;
+    font-size: 12px;
+}
+
+.rt-map-asset-tools [role="status"]:empty {
+    display: none;
+}
+
+.rt-map-asset-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.rt-map-asset-editor {
+    min-width: 0;
+    margin: 8px 0;
+    padding: 8px;
+    border: 1px solid rgba(125, 211, 252, 0.45);
+    border-radius: 6px;
+}
+
+.rt-map-asset-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+    gap: 6px 10px;
+    margin-bottom: 6px;
+}
+
+.rt-map-asset-fields label {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    font-size: 11px;
+}
+
+.rt-map-asset-fields .text_pole {
+    width: 100%;
+    min-width: 0;
+    margin: 2px 0 0;
+}
+
+.rt-map-asset-wide {
+    grid-column: 1 / -1;
+}
+
+.rt-map-asset-drag {
+    display: inline-flex;
+    justify-content: center;
+    width: 22px;
+    padding: 4px 0;
+    color: #bae6fd;
+    cursor: grab;
+}
+
+.rt-map-asset-drag-preview {
+    position: fixed;
+    z-index: 1;
+    pointer-events: none;
+    max-width: min(240px, 60vw);
+    padding: 4px 8px;
+    border: 1px solid #7dd3fc;
+    border-radius: 5px;
+    background: var(--rt-map-node, #161616);
+    color: #bae6fd;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.rt-dungeon-graph-icon.rt-map-asset-drag-source {
+    opacity: 0.45;
+}
+
+.rt-map-asset-drop-target.rt-dungeon-map-area {
+    outline: 2px solid #7dd3fc;
+    outline-offset: -2px;
+}
+
+.rt-dungeon-graph-node.rt-map-asset-drop-target > rect {
+    stroke: #7dd3fc;
+    stroke-width: 3px;
+}
+
+.rt-dungeon-map-popup :is(.rt-map-asset-tools, .rt-map-asset-retry, .rt-map-asset-reload,
+    .rt-dungeon-map-raw-discard)[hidden] {
+    display: none;
+}
+
 .rt-dungeon-map-evolve-now {
     display: inline-flex;
     flex-direction: row;
@@ -9003,6 +9112,19 @@ textarea.rt-cr-input {
 .rt-dungeon-graph-node text {
     fill: var(--rt-map-text, #f0f0f0);
     pointer-events: none;
+}
+.rt-dungeon-graph-node text[data-map-room-title] {
+    pointer-events: all;
+    cursor: pointer;
+}
+.rt-dungeon-graph-node text[data-map-room-title]:is(:hover, :focus-visible) {
+    text-decoration: underline;
+}
+.rt-dungeon-graph-icon[data-map-asset-id] .rt-dungeon-graph-icon-hit {
+    cursor: pointer;
+}
+.rt-dungeon-graph-icon[data-map-asset-id]:is(:hover, :focus-visible) .rt-dungeon-graph-icon-hit {
+    stroke: #7dd3fc;
 }
 .rt-dungeon-graph-node-discovered rect {
     fill: var(--rt-map-node-discovered, #101010);

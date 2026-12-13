@@ -78,9 +78,9 @@ export function prepareEvolutionSandbox(repository, lore, { chatId, command, sit
         set('tracker', 'currentMemo', replaceMemoCurrentTime(memo, formatted));
         return { componentWrites: writes, result: { timeLabel: formatted, minutes } };
     }
-    if (!['map-transaction', 'clear-memory', 'detach-map', 'replace-map'].includes(command.type)) invalid('Unknown map command.');
-    const payloadFields = command.type === 'map-transaction' ? ['transaction'] : command.type === 'replace-map' ? ['document'] : [];
-    if (Object.keys(command).some(key => !['type', ...payloadFields].includes(key))) {
+    if (!['map-transaction', 'clear-memory', 'detach-map', 'replace-map', 'edit-map-asset'].includes(command.type)) invalid('Unknown map command.');
+    const payloadField = { 'map-transaction': 'transaction', 'replace-map': 'document', 'edit-map-asset': 'edit' }[command.type];
+    if (Object.keys(command).some(key => key !== 'type' && key !== payloadField)) {
         invalid('Unexpected Testing Ground command field.');
     }
     if (!/^[A-Z][A-Z0-9_]{0,31}:[1-9]\d*$/.test(String(siteId || ''))
@@ -95,6 +95,13 @@ export function prepareEvolutionSandbox(repository, lore, { chatId, command, sit
     if (Number(row.revision) !== expectedBookRevision) invalid('The mapped book changed. Reload before editing.', 'REVISION_CONFLICT', 409);
     const state = documents.map.value;
     const storedMap = readStoredMap(repository.database, row.row_id);
+    if (command.type === 'edit-map-asset') {
+        if (row.category !== 'LOC' || !storedMap?.document) invalid('The selected entry no longer has a map.', 'MAP_CONTEXT_CHANGED', 409);
+        return { componentWrites: [], loreWrite: { scopeId, expectedBookRevisions: { [row.name]: expectedBookRevision },
+            expectedScopeRevision: lore.getScopeState(scopeId).revision, operations: [
+                { op: 'editMapAsset', id: siteId, edit: command.edit },
+            ] }, result: { entryId: siteId, mapAssetEdited: true } };
+    }
     if (command.type === 'detach-map') {
         if (!storedMap) invalid('The selected entry has no map.', 'MAP_CONTEXT_CHANGED', 409);
         for (const [component, fields] of Object.entries({ map: ['mapEvolutionBacklogBySite', 'mapEvolutionThreadsBySite',

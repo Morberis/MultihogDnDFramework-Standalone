@@ -48,8 +48,13 @@ export async function createManualMapEditor(siteId, { context = readCampaignLore
         if (running) return running;
         running = (async () => {
             await flush(); assertCurrent();
-            acknowledged ||= await post('/api/multihog/evolution/sandbox/commit', pending.envelope);
-            const flag = command.type === 'replace-map' ? 'mapReplaced' : 'mapRemoved';
+            try {
+                acknowledged ||= await post('/api/multihog/evolution/sandbox/commit', pending.envelope);
+            } catch (error) {
+                if (command.type === 'edit-map-asset' && error.code === 'MAP_ASSET_EDIT_INVALID') pending = null;
+                throw error;
+            }
+            const flag = { 'replace-map': 'mapReplaced', 'detach-map': 'mapRemoved', 'edit-map-asset': 'mapAssetEdited' }[command.type];
             if (acknowledged.chatId !== target.chatId || acknowledged.entryId !== siteId || acknowledged[flag] !== true
                 || acknowledged.mutationId !== pending.envelope.mutationId || !Array.isArray(acknowledged.affectedIds)
                 || !acknowledged.affectedIds.includes(siteId)) {
@@ -65,6 +70,7 @@ export async function createManualMapEditor(siteId, { context = readCampaignLore
         get document() { return structuredClone(view.document); },
         isCurrent, assertCurrent,
         save: document => perform({ type: 'replace-map', document }),
+        editAsset: edit => perform({ type: 'edit-map-asset', edit }),
         detach: () => perform({ type: 'detach-map' }),
     });
 }

@@ -107,6 +107,48 @@ const midExplorationMap = {
     ],
 };
 
+it('offers asset controls only for the rooms and assets visible in Map Details', () => {
+    const map = structuredClone(midExplorationMap);
+    map.assets.push(
+        { id: 'hidden-courier', name: 'Hidden courier', kind: 'CREATURE', location: 'cellar-landing', knowledge: 'UNREVEALED' },
+        { id: 'known-letter', name: 'Known letter', kind: 'OBJECT', location: 'hidden-courier', knowledge: 'KNOWN' },
+    );
+    const filtered = renderDungeonMapReadableHtml(map, { revealAll: false, manageAssets: true });
+    expect(filtered).toContain('data-map-asset-area="cellar-landing"');
+    expect(filtered).toContain('data-map-asset="lantern"');
+    expect(filtered).not.toContain('ossuary');
+    expect(filtered).not.toContain('casket-needle');
+    expect(filtered).not.toContain('hidden-courier');
+    expect(filtered).toContain('data-map-asset="known-letter"');
+    const revealed = renderDungeonMapReadableHtml(midExplorationMap, { revealAll: true, manageAssets: true });
+    expect(revealed).toContain('data-map-asset-area="ossuary"');
+    expect(revealed).toContain('data-map-asset="ossuary-wight"');
+    const readOnly = renderDungeonMapReadableHtml(midExplorationMap, { revealAll: false });
+    expect(readOnly).toContain('data-area-id="cellar-landing" tabindex="-1"');
+    expect(readOnly).not.toContain('data-area-id="ossuary"');
+    expect(readOnly).not.toContain('data-map-asset-action');
+});
+
+it('gives each visible asset a graph control in Manage mode, including rooms with overflow', () => {
+    const map = structuredClone(midExplorationMap);
+    const roomId = 'cellar-landing';
+    for (let index = 0; index < MAP_ICON_MAX.expanded + 1; index++) {
+        map.assets.push({
+            id: `guard-${index}`, kind: 'CREATURE', name: `Guard ${index}`, location: roomId, knowledge: 'KNOWN', state: 'ACTIVE',
+        });
+    }
+    const graph = buildDungeonMapGraph(map, { playerFacing: true, manageAssets: true });
+    const managed = renderDungeonMapGraphSvg(graph, { compact: false, manageAssets: true });
+    expect(managed).toContain('data-map-room-title role="button" tabindex="0" aria-label="Add asset to Cellar Landing"');
+    expect(managed).toContain(`data-map-asset-id="guard-${MAP_ICON_MAX.expanded}"`);
+    expect(managed).not.toContain('data-map-asset-id="ossuary-wight"');
+    expect(managed).not.toContain('data-overflow-assets');
+    const ordinary = buildDungeonMapGraph(map, { playerFacing: true });
+    expect(renderDungeonMapGraphSvg(ordinary, { compact: false })).toContain('data-overflow-assets');
+    const roomHeight = (mapGraph, options) => layoutDungeonMapGraph(mapGraph, { compact: false, ...options }).nodes.find(node => node.id === roomId).height;
+    expect(roomHeight(graph, { manageAssets: true })).toBeGreaterThan(roomHeight(ordinary, {}));
+});
+
 const morrowfenMap = {
     version: 3,
     site: 'Morrowfen',

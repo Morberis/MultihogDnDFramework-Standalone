@@ -121,11 +121,11 @@ function isPlacedAsset(asset) {
  * Icons that belong on one room node.
  * @param {object[]} assets
  * @param {string} areaId
- * @param {{ playerFacing?: boolean }} [options]
+ * @param {{ playerFacing?: boolean, manageAssets?: boolean }} [options]
  */
-export function collectAreaAssetIcons(assets, areaId, { playerFacing = true } = {}) {
+export function collectAreaAssetIcons(assets, areaId, { playerFacing = true, manageAssets = false } = {}) {
     const occupying = (Array.isArray(assets) ? assets : []).filter(asset => {
-        if (!isPlacedAsset(asset) || asset.location !== areaId) return false;
+        if (asset?.location !== areaId || (!manageAssets && !isPlacedAsset(asset))) return false;
         if (playerFacing && !isPlayerVisibleAsset(asset)) return false;
         return true;
     });
@@ -138,6 +138,7 @@ export function collectAreaAssetIcons(assets, areaId, { playerFacing = true } = 
         const knowledge = String(asset.knowledge || 'UNREVEALED').toUpperCase();
         const mood = mapAssetIconMood(asset.kind, asset.state);
         return {
+            ...(manageAssets ? { id: asset.id } : {}),
             token: `${String(asset.kind || 'OTHER').toUpperCase()}_${mood}`,
             kind: String(asset.kind || 'OTHER').toUpperCase(),
             mood,
@@ -166,7 +167,8 @@ function renderOneIcon(icon, x, y, size) {
         knowledgeClass,
     ].join(' ');
     const count = Number.isInteger(icon.count) ? String(icon.count) : '';
-    return `<g class="${classes}" data-icon="${escapeXml(icon.token)}" data-asset-name="${escapeXml(icon.name)}" data-asset-kind="${escapeXml(icon.kind)}" data-asset-state="${escapeXml(icon.state)}" data-asset-knowledge="${escapeXml(icon.knowledge)}" data-asset-detail="${escapeXml(icon.detail || '')}"${count ? ` data-asset-count="${escapeXml(count)}"` : ''} transform="translate(${x},${y}) scale(${scale})" stroke="none">
+    const control = icon.id ? ` data-map-asset-id="${escapeXml(icon.id)}" role="button" tabindex="0" aria-label="Edit ${escapeXml(icon.name)}"` : '';
+    return `<g class="${classes}"${control} data-icon="${escapeXml(icon.token)}" data-asset-name="${escapeXml(icon.name)}" data-asset-kind="${escapeXml(icon.kind)}" data-asset-state="${escapeXml(icon.state)}" data-asset-knowledge="${escapeXml(icon.knowledge)}" data-asset-detail="${escapeXml(icon.detail || '')}"${count ? ` data-asset-count="${escapeXml(count)}"` : ''} transform="translate(${x},${y}) scale(${scale})" stroke="none">
         <rect class="rt-dungeon-graph-icon-hit" x="0" y="0" width="12" height="12" fill="transparent" pointer-events="all"></rect>
         <rect class="rt-dungeon-graph-icon-art" x="0" y="0" width="12" height="12" fill="currentColor" pointer-events="none"></rect>
         ${overlayForMood(icon.mood)}
@@ -230,13 +232,24 @@ export function renderDungeonGraphOverflowTipHtml(assets = []) {
 /**
  * Render a centered icon row for a room node.
  * @param {object[]} icons
- * @param {{ cx: number, y: number, compact?: boolean }} options  y is the vertical center of the icon band
+ * @param {{ cx: number, y: number, compact?: boolean, manageAssets?: boolean }} options  y is the vertical center of the first icon row
  */
-export function renderAreaAssetIconsSvg(icons, { cx, y, compact = true } = {}) {
+export function renderAreaAssetIconsSvg(icons, { cx, y, compact = true, manageAssets = false } = {}) {
     const list = Array.isArray(icons) ? icons : [];
     if (!list.length) return '';
     const size = compact ? MAP_ICON_SIZE.compact : MAP_ICON_SIZE.expanded;
     const max = compact ? MAP_ICON_MAX.compact : MAP_ICON_MAX.expanded;
+    if (manageAssets) {
+        const parts = [];
+        for (let start = 0; start < list.length; start += max) {
+            const row = list.slice(start, start + max);
+            const step = size + MAP_ICON_GAP;
+            const left = cx - (row.length * step - MAP_ICON_GAP) / 2;
+            const top = y - size / 2 + (start / max) * step;
+            parts.push(...row.map((icon, index) => renderOneIcon(icon, left + index * step, top, size)));
+        }
+        return `<g class="rt-dungeon-graph-icons">${parts.join('')}</g>`;
+    }
     const overflowSize = compact ? 11.7 : 13;
     const shown = list.slice(0, max);
     const overflow = list.length - shown.length;

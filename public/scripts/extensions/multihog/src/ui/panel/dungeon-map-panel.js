@@ -13,6 +13,7 @@ import { describeEvolutionBacklog, formatEvolutionElapsedMinutes, stripEvolution
 import { runMapEvolutionPass, isMapEvolutionRunning } from '../../../map-evolution.js';
 import { isLorebookTaskRunning, isUpdaterTaskRunning } from '../../../../../chat-submission-service.js';
 import { createManualMapEditor } from '../../../../../multihog/manual-map-editor.js';
+import { bindMapAssetControls } from './map-asset-controls.js';
 
 export const DUNGEON_MAP_DETACHED_KEY = 'rpg_tracker_dungeon_map_detached';
 export const DUNGEON_MAP_GEOMETRY_KEY = 'rpg_tracker_geometry_dungeon_map';
@@ -122,7 +123,7 @@ function renderDetachedBody(scene) {
     })}</div>`;
 }
 
-function bindAreaClicks(root, onAreaClick) {
+function bindAreaClicks(root, onAreaClick, { useAreaId = false } = {}) {
     if (!root || typeof onAreaClick !== 'function') return;
     root.querySelectorAll('.rt-dungeon-graph-node-revealed[data-area-path]').forEach(node => {
         const activate = (event) => {
@@ -139,8 +140,8 @@ function bindAreaClicks(root, onAreaClick) {
             }
             event.preventDefault();
             event.stopPropagation();
-            const path = node.getAttribute('data-area-path') || '';
-            if (path) void onAreaClick(path);
+            const area = useAreaId ? node.dataset.areaId : node.dataset.areaPath;
+            if (area) void onAreaClick(area);
         };
         node.addEventListener('click', activate);
         node.addEventListener('keydown', (event) => {
@@ -166,6 +167,7 @@ export function bindDungeonMapPan(root) {
         let dragging = false;
         let moved = false;
         let pointerId = null;
+        let captureTarget = null;
         let startX = 0;
         let startY = 0;
         let startLeft = 0;
@@ -177,9 +179,10 @@ export function bindDungeonMapPan(root) {
             dragging = false;
             scroll.classList.remove('rt-dungeon-graph-panning');
             if (pointerId !== null) {
-                try { scroll.releasePointerCapture(pointerId); } catch (_) { /* ignore */ }
+                try { captureTarget?.releasePointerCapture(pointerId); } catch (_) { /* ignore */ }
             }
             pointerId = null;
+            captureTarget = null;
             if (moved) {
                 scroll.dataset.didPan = '1';
                 requestAnimationFrame(() => {
@@ -190,7 +193,7 @@ export function bindDungeonMapPan(root) {
 
         scroll.addEventListener('pointerdown', (event) => {
             if (event.button !== 0) return;
-            if (event.target instanceof Element && event.target.closest('button')) return;
+            if (event.target instanceof Element && event.target.closest('button, [data-map-asset-id]')) return;
             dragging = true;
             moved = false;
             pointerId = event.pointerId;
@@ -199,7 +202,9 @@ export function bindDungeonMapPan(root) {
             startLeft = scroll.scrollLeft;
             startTop = scroll.scrollTop;
             event.stopPropagation();
-            try { scroll.setPointerCapture(event.pointerId); } catch (_) { /* ignore */ }
+            // Capture on the pressed element so a click still reaches the room or asset glyph.
+            captureTarget = event.target instanceof Element ? event.target : scroll;
+            try { captureTarget.setPointerCapture(event.pointerId); } catch (_) { /* ignore */ }
         });
         scroll.addEventListener('pointermove', (event) => {
             if (!dragging || event.pointerId !== pointerId) return;
@@ -397,7 +402,7 @@ export function bindDungeonMapAssetPopups(root) {
         scroll.dataset.assetTipBound = '1';
         scroll.addEventListener('pointerover', (event) => {
             const next = glyphInScroll(scroll, event.target);
-            if (!next || next === activeAssetTipAnchor) return;
+            if (!next || next === activeAssetTipAnchor || next.classList.contains('rt-map-asset-drag-source')) return;
             if (next.classList.contains('rt-dungeon-graph-icon-overflow')) showDungeonMapOverflowTip(next);
             else showDungeonMapAssetTip(next);
         });
@@ -413,7 +418,7 @@ export function bindDungeonMapAssetPopups(root) {
         });
         scroll.addEventListener('click', (event) => {
             const next = glyphInScroll(scroll, event.target);
-            if (!next) return;
+            if (!next || next.hasAttribute('data-map-asset-id')) return;
             event.preventDefault();
             event.stopPropagation();
             if (scroll.dataset.didPan === '1') {
@@ -494,6 +499,10 @@ export async function openDungeonMapReadablePopup(mapDocument, { siteId = '', si
     let revealAll = isDungeonMapRevealAll();
     let currentView = 'readable';
     let rawDirty = false;
+    let rawDraft = '';
+    let rawSaving = false;
+    let revealSaving = false;
+    let testingGroundOpen = false;
     const locationLabel = currentLocation || currentLocationFromMemo();
     const popupDom = document.createElement('div');
     popupDom.className = 'rt-dungeon-map-popup';
@@ -502,6 +511,16 @@ export async function openDungeonMapReadablePopup(mapDocument, { siteId = '', si
         <div class="rt-dungeon-map-subtitle">Revealed rooms, routes, and known assets. Unrevealed map facts and material Evolution details stay hidden unless you turn on Reveal All.</div>
         <div class="rt-dungeon-map-toolbar">
             <label class="rt-dungeon-map-reveal-toggle"><input type="checkbox" class="rt-dungeon-map-reveal-all"${revealAll ? ' checked' : ''}> Reveal All</label>
+            <button type="button" class="menu_button rt-map-manage-assets" aria-pressed="false">Manage Entities / Assets</button>
+        </div>
+        <div class="rt-map-asset-tools" hidden>
+            <span class="rt-map-asset-hint">Click a room title to add an asset. Click an asset marker to edit it, or drag it to another room.</span>
+            <div class="rt-map-asset-drafts" aria-live="polite"></div>
+            <div class="rt-map-asset-actions">
+                <span role="status" aria-live="polite"></span>
+                <button type="button" class="menu_button rt-map-asset-retry" hidden>Retry Save</button>
+                <button type="button" class="menu_button rt-map-asset-reload" hidden>Reload Map</button>
+            </div>
         </div>
         <section class="rt-dungeon-map-updater-section">
             <div class="rt-dungeon-map-updater-header">
@@ -533,6 +552,7 @@ export async function openDungeonMapReadablePopup(mapDocument, { siteId = '', si
         <div class="rt-dungeon-map-raw-wrap" data-map-panel="raw" hidden>
             <div class="rt-dungeon-map-raw-toolbar">
                 <button type="button" class="menu_button interactable rt-dungeon-map-raw-save"><i class="fa-solid fa-floppy-disk"></i> Save JSON</button>
+                <button type="button" class="menu_button rt-dungeon-map-raw-discard" hidden>Discard JSON Changes</button>
                 <span class="rt-dungeon-map-raw-status" role="status" aria-live="polite"></span>
             </div>
             <textarea class="rt-dungeon-map-raw" spellcheck="false" aria-label="Map JSON editor"></textarea>
@@ -551,13 +571,17 @@ export async function openDungeonMapReadablePopup(mapDocument, { siteId = '', si
     const raw = popupDom.querySelector('.rt-dungeon-map-raw');
     const rawSave = popupDom.querySelector('.rt-dungeon-map-raw-save');
     const rawStatus = popupDom.querySelector('.rt-dungeon-map-raw-status');
+    const rawDiscard = popupDom.querySelector('.rt-dungeon-map-raw-discard');
     const rawButton = popupDom.querySelector('[data-map-view="raw"]');
+    const revealControl = popupDom.querySelector('.rt-dungeon-map-reveal-all');
     const graphHost = popupDom.querySelector('[data-map-graph]');
     const history = popupDom.querySelector('.rt-dungeon-map-evolution-history');
     const runButton = popupDom.querySelector('.rt-dungeon-map-evolve-now');
     const runStatus = popupDom.querySelector('.rt-dungeon-map-run-status');
+    const directRun = popupDom.querySelector('.rt-map-updater-direct-run');
+    const otherEditors = popupDom.querySelectorAll('.rt-map-updater-direct-toggle, .rt-map-updater-direct-panel, .rt-dungeon-map-evolve-now, .rt-dungeon-map-testing-ground');
     const setMapView = (view) => {
-        currentView = view === 'raw' && revealAll ? 'raw' : 'readable';
+        currentView = view === 'raw' && revealAll && !assetControls.active ? 'raw' : 'readable';
         for (const button of popupDom.querySelectorAll('[data-map-view]')) {
             const active = button.dataset.mapView === currentView;
             button.classList.toggle('rt-dungeon-map-view-btn-active', active);
@@ -569,15 +593,32 @@ export async function openDungeonMapReadablePopup(mapDocument, { siteId = '', si
     };
     const paint = () => {
         hideDungeonMapAssetTip();
-        if (readable) readable.innerHTML = renderDungeonMapReadableHtml(currentDocument, { revealAll });
-        if (raw && !rawDirty) raw.value = serializeDungeonMapDocument(currentDocument);
+        const scroll = readable.scrollTop;
+        const graphViewport = captureDungeonMapViewport(graphHost);
+        assetControls.beforePaint();
+        readable.innerHTML = renderDungeonMapReadableHtml(currentDocument, { revealAll, manageAssets: assetControls.active });
+        readable.scrollTop = scroll;
+        raw.value = revealAll ? (rawDirty ? rawDraft : serializeDungeonMapDocument(currentDocument)) : '';
         if (graphHost) {
+            const manageAssets = assetControls.active;
             const graph = buildDungeonMapGraph(currentDocument, {
                 playerFacing: !revealAll,
                 currentLocation: locationLabel,
+                manageAssets,
             });
-            graphHost.innerHTML = renderDungeonMapGraphSvg(graph, { compact: false, siteRoot: site });
+            graphHost.innerHTML = renderDungeonMapGraphSvg(graph, { compact: false, siteRoot: site, manageAssets });
             bindDungeonMapPan(graphHost);
+            if (!manageAssets) {
+                bindAreaClicks(graphHost, areaId => {
+                    const room = [...readable.querySelectorAll('.rt-dungeon-map-area[data-area-id]')]
+                        .find(card => card.dataset.areaId === areaId);
+                    if (!room) return;
+                    setMapView('readable');
+                    room.scrollIntoView({ block: 'start', inline: 'nearest' });
+                    room.focus({ preventScroll: true });
+                }, { useAreaId: true });
+            }
+            restoreDungeonMapViewport(graphHost, graphViewport);
         }
         if (history) history.innerHTML = renderMapEvolutionHistoryHtml(
             readMapPanelBacklog(),
@@ -585,11 +626,15 @@ export async function openDungeonMapReadablePopup(mapDocument, { siteId = '', si
             { revealAll, siteRoot: site },
         );
         if (rawButton) {
-            rawButton.disabled = !revealAll;
-            rawButton.title = revealAll ? 'Edit raw map JSON' : 'Turn on Reveal All to edit raw JSON';
+            rawButton.disabled = !revealAll || assetControls.active;
+            rawButton.title = assetControls.active ? 'Finish managing assets to edit raw JSON'
+                : revealAll ? 'Edit raw map JSON' : 'Turn on Reveal All to edit raw JSON';
         }
-        if (rawSave) rawSave.disabled = !revealAll;
-        if (!revealAll && currentView === 'raw') setMapView('readable');
+        rawSave.disabled = !revealAll || rawSaving;
+        rawDiscard.hidden = !rawDirty;
+        if ((!revealAll || assetControls.active) && currentView === 'raw') setMapView('readable');
+        for (const control of otherEditors) control.inert = assetControls.active;
+        assetControls.updateControls();
     };
     const reloadInspectorFromLiveMap = async ({ resetRaw = true } = {}) => {
         mapEditor.assertCurrent();
@@ -597,18 +642,55 @@ export async function openDungeonMapReadablePopup(mapDocument, { siteId = '', si
         mapEditor.assertCurrent();
         mapEditor = fresh;
         currentDocument = mapEditor.document;
-        if (resetRaw) rawDirty = false;
+        if (resetRaw) {
+            rawDirty = false;
+            rawDraft = '';
+        }
         paint();
-        await refreshDungeonMapViews();
-        syncMemoView();
-        refreshRenderedView();
-        renderEvolutionScheduleStatus();
+        try {
+            await refreshDungeonMapViews();
+            syncMemoView();
+            refreshRenderedView();
+            renderEvolutionScheduleStatus();
+        } catch (error) {
+            console.warn('[Multihog] Could not refresh map views', error);
+            mapUpdaterToast('warning', 'Map Details refreshed. Another map view could not refresh.', 'Map');
+        }
     };
+    const assetSaveEditors = new WeakMap();
+    const assetControls = bindMapAssetControls(popupDom, {
+        readable,
+        hideAssetTip: hideDungeonMapAssetTip,
+        getDocument: () => currentDocument,
+        save: async edit => {
+            const captured = assetSaveEditors.get(edit) || mapEditor;
+            assetSaveEditors.set(edit, captured);
+            const result = await captured.editAsset(edit);
+            if (result.detached || !popupDom.isConnected) return;
+            await reloadInspectorFromLiveMap();
+        },
+        reload: () => reloadInspectorFromLiveMap(),
+        paint,
+        canEdit: () => !revealSaving,
+        canToggle: () => {
+            if (rawDirty) {
+                setMapView('raw');
+                mapUpdaterToast('warning', revealAll ? 'Save or discard your Raw JSON changes first.'
+                    : 'Turn on Reveal All to save or discard your Raw JSON changes first.', 'Map');
+                return false;
+            }
+            return !rawSaving && !revealSaving && !testingGroundOpen && !directRun.disabled && !runButton.disabled;
+        },
+        onStateChange: () => {
+            revealControl.disabled = revealSaving || rawSaving || assetControls.busy || assetControls.hasDraft || assetControls.hasPending;
+        },
+    });
     paint();
     const revealEditor = createMapRevealEditor();
     popupDom.querySelector('.rt-dungeon-map-reveal-all')?.addEventListener('change', async (event) => {
         const control = event.target, enabled = !!control.checked;
-        control.disabled = true;
+        revealSaving = true;
+        assetControls.updateControls();
         try {
             const result = await revealEditor.set(enabled);
             if (!revealEditor.isCurrent() || result.detached) return;
@@ -619,23 +701,44 @@ export async function openDungeonMapReadablePopup(mapDocument, { siteId = '', si
             if (!revealEditor.isCurrent()) return;
             control.checked = revealAll;
             mapUpdaterToast('error', error.message || 'Reveal All could not be saved.', 'Map');
-        } finally { if (revealEditor.isCurrent()) control.disabled = false; }
+        } finally {
+            revealSaving = false;
+            if (revealEditor.isCurrent()) assetControls.updateControls();
+        }
     });
     for (const button of popupDom.querySelectorAll('[data-map-view]')) {
         button.addEventListener('click', () => {
-            if (button.dataset.mapView === 'raw' && rawDirty && raw) {
-                const parsed = parseEditableDungeonMapJson(raw.value, site);
-                if (parsed.ok && parsed.document) currentDocument = parsed.document;
-            }
             setMapView(button.dataset.mapView);
         });
     }
     raw?.addEventListener('input', () => {
         rawDirty = true;
+        rawDraft = raw.value;
+        rawDiscard.hidden = false;
         if (rawStatus) rawStatus.textContent = 'Unsaved changes.';
     });
+    rawDiscard.addEventListener('click', async () => {
+        if (rawSaving) return;
+        rawSaving = true;
+        raw.readOnly = true;
+        rawSave.disabled = rawDiscard.disabled = true;
+        assetControls.updateControls();
+        try {
+            await reloadInspectorFromLiveMap();
+            rawStatus.textContent = '';
+            raw.focus();
+        } catch (error) {
+            rawStatus.textContent = error.message || 'The map could not be reloaded.';
+        } finally {
+            rawSaving = false;
+            raw.readOnly = false;
+            rawSave.disabled = !revealAll;
+            rawDiscard.disabled = false;
+            assetControls.updateControls();
+        }
+    });
     rawSave?.addEventListener('click', async () => {
-        if (!revealAll || !raw || rawSave.disabled) return;
+        if (!revealAll || !raw || rawSave.disabled || revealSaving) return;
         const parsed = parseEditableDungeonMapJson(raw.value, site);
         if (!parsed.ok) {
             if (rawStatus) rawStatus.textContent = parsed.errors.join(' ');
@@ -644,7 +747,10 @@ export async function openDungeonMapReadablePopup(mapDocument, { siteId = '', si
             }
             return;
         }
-        rawSave.disabled = true;
+        rawSaving = true;
+        raw.readOnly = true;
+        rawSave.disabled = rawDiscard.disabled = true;
+        assetControls.updateControls();
         if (rawStatus) rawStatus.textContent = 'Saving…';
         try {
             const result = await mapEditor.save(parsed.document);
@@ -664,7 +770,11 @@ export async function openDungeonMapReadablePopup(mapDocument, { siteId = '', si
                 globalThis.toastr.error(message, 'Map JSON', { timeOut: 10000 });
             }
         } finally {
+            rawSaving = false;
+            raw.readOnly = false;
             rawSave.disabled = !revealAll;
+            rawDiscard.disabled = false;
+            assetControls.updateControls();
         }
     });
     runButton?.addEventListener('click', async () => {
@@ -700,9 +810,14 @@ export async function openDungeonMapReadablePopup(mapDocument, { siteId = '', si
         }
     });
     popupDom.querySelector('.rt-dungeon-map-testing-ground')?.addEventListener('click', async () => {
-        const { openMapEvolutionTestingGround } = await import('./panel-map-evolution-debug.js');
-        await openMapEvolutionTestingGround({ siteRoot: site });
-        await reloadInspectorFromLiveMap();
+        testingGroundOpen = true;
+        try {
+            const { openMapEvolutionTestingGround } = await import('./panel-map-evolution-debug.js');
+            await openMapEvolutionTestingGround({ siteRoot: site });
+            await reloadInspectorFromLiveMap();
+        } finally {
+            testingGroundOpen = false;
+        }
     });
     bindMapUpdaterDirectControls(popupDom, {
         siteId,
@@ -713,6 +828,7 @@ export async function openDungeonMapReadablePopup(mapDocument, { siteId = '', si
         okButton: 'Close', cancelButton: false, wide: true, large: true,
         allowVerticalScrolling: true,
         leftAlign: true,
+        onClosing: () => !assetControls.busy,
         onClose: () => hideDungeonMapAssetTip(),
     });
 }

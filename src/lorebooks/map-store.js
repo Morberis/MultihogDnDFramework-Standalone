@@ -29,6 +29,7 @@ import {
 } from '../../public/scripts/extensions/multihog/dungeon-reality.js';
 import { buildLocationPath, joinLocationSegments, leafLocationName, splitLocationSegments } from './location-tree.js';
 import { normalizeEntryText } from './entry-snapshot.js';
+import { editMapAsset } from './map-asset-edit.js';
 
 const list = values => values.map(value => `'${value}'`).join(', ');
 const CORE_ASSET_FIELDS = Object.freeze(['id', 'kind', 'name', 'location', 'state', 'knowledge', 'detail', 'origin']);
@@ -369,13 +370,31 @@ function replaceMapRows(database, entryId, document, operationIds, hosting = {})
         (area.connections || []).forEach((connection, ordinal) => insertConnection.run(entryId, area.id, ordinal,
             connection.to, connection.state, connection.detail || ''));
     }
+    insertMapAssets(database, entryId, document.assets);
+}
+
+function insertMapAssets(database, entryId, assets) {
     const insertAsset = database.prepare(`INSERT INTO map_assets(entry_id, asset_id, ordinal, kind, name, location, state,
         knowledge, detail, origin, extra_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-    document.assets.forEach((asset, ordinal) => {
+    assets.forEach((asset, ordinal) => {
         const extra = Object.fromEntries(Object.entries(asset).filter(([key]) => !CORE_ASSET_FIELDS.includes(key)));
         insertAsset.run(entryId, asset.id, ordinal, asset.kind, asset.name, asset.location ?? null, asset.state,
             asset.knowledge, asset.detail || '', asset.origin || 'INITIAL_MAP', JSON.stringify(extra));
     });
+}
+
+/** Manual edits participate in the lore commit without rewriting topology or hosting rows. */
+export function editStoredMapAsset(database, entryId, edit) {
+    const current = readStoredMap(database, entryId)?.document;
+    if (!current) throw new TypeError('The selected entry no longer has a map.');
+    const updated = editMapAsset(current, edit);
+    database.prepare('DELETE FROM map_assets WHERE entry_id = ?').run(entryId);
+    insertMapAssets(database, entryId, updated.assets);
+    const discover = database.prepare(`UPDATE map_areas SET knowledge = 'DISCOVERED'
+        WHERE entry_id = ? AND area_id = ? AND knowledge = 'UNREVEALED'`);
+    for (const [index, area] of updated.areas.entries()) {
+        if (area.knowledge !== current.areas[index].knowledge) discover.run(entryId, area.id);
+    }
 }
 
 /** Operation-ID ledger only; does not touch the map payload. */

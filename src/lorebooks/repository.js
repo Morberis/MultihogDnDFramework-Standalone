@@ -12,7 +12,7 @@ import { renameBookList, renameBookMetadata, renameEntryBookReferences } from '.
 import { recordLifecycleEvent } from '../multihog/lifecycle-events.js';
 import { assertNoCompanionRun } from '../multihog/companion-run.js';
 import { sanitizeScopeState, writeScopeStateWithinTransaction } from './scope-state.js';
-import { deleteStoredMap, ensureMapSchema, hasStoredMap, MAP_TABLES, mappedEntryRowIds, readStoredMap, splitEmbeddedMap, upgradeEmbeddedMaps, writeStoredMap } from './map-store.js';
+import { deleteStoredMap, editStoredMapAsset, ensureMapSchema, hasStoredMap, MAP_TABLES, mappedEntryRowIds, readStoredMap, splitEmbeddedMap, upgradeEmbeddedMaps, writeStoredMap } from './map-store.js';
 import {
     ensureEntityFieldsSchema,
     ENTITY_FIELDS_TABLES,
@@ -1259,11 +1259,16 @@ export class LorebookRepository {
                     else throw new TypeError('setFields requires fields or patch.');
                     this.database.prepare('UPDATE entries SET revision = revision + 1, updated_at = ? WHERE id = ?').run(now, row.id);
                     updated.push(row.public_id);
-                } else if (op === 'setmap' || op === 'removemap') {
+                } else if (op === 'setmap' || op === 'removemap' || op === 'editmapasset') {
                     const row = trackEntry(operation.id);
                     affected.add(Number(row.lorebook_id));
                     if (op === 'setmap') this.#writeMapOperation(row, operation.document, operation.operationIds, resolveHosting(operation.hosting));
-                    else {
+                    else if (op === 'editmapasset') {
+                        if (!this.#transactionDatabase || !Object.hasOwn(expectedBookRevisions, beforeEntries[row.public_id].book)) {
+                            throw new LorebookError('Asset edits require an inspected map revision and campaign transaction.', 'REVISION_CONTRACT_REQUIRED', 428);
+                        }
+                        editStoredMapAsset(this.database, row.id, operation.edit);
+                    } else {
                         deleteStoredMap(this.database, row.id);
                         const extra = parseExtra(row);
                         if (extra.extensions && (Object.hasOwn(extra.extensions, 'multihogDungeonMap')

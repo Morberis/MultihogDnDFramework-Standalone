@@ -111,6 +111,52 @@ describe('atomic deterministic Evolution Testing Ground commands', () => {
         expect(lore.getBook('Human atlas')).toEqual(before); expect(lore.listHistory(chat.chatId)).toHaveLength(0);
     });
 
+    test('manual asset edits preserve topology, untouched assets, and replay receipts', () => {
+        const document = state.inspectManualMap({ chatId: chat.chatId, siteId }).document;
+        document.areas[0].knowledge = 'VISITED';
+        document.areas[0].connections.push({ to: 'pier', state: 'LOCKED', detail: 'A locked gate.' });
+        document.areas.push({ id: 'pier', name: 'Pier', knowledge: 'VISITED', connections: [], geometry: ['Oak planks.'] });
+        document.assets.push(
+            { id: 'vault', name: 'Vault', kind: 'SUBINTERIOR', location: 'square', knowledge: 'KNOWN', state: 'OPEN' },
+            { id: 'cache', name: 'Cache', kind: 'LOOT', location: 'pier', knowledge: 'UNREVEALED', state: 'AVAILABLE' },
+        );
+        state.commitEvolutionSandbox(request({ type: 'replace-map', document }, 'setup-asset-rooms'), lore);
+        state.database.prepare(`UPDATE map_assets SET extra_json = json_set(extra_json, '$.futureField', json(?))
+            WHERE asset_id = 'cache'`).run('{"retained":true}');
+        const before = lore.getMap(siteId);
+        const apply = (edit, mutationId) => state.commitEvolutionSandbox(request({ type: 'edit-map-asset', edit }, mutationId), lore);
+        const add = request({ type: 'edit-map-asset', edit: { action: 'add', fields: {
+            name: 'Courier', kind: 'CREATURE', location: 'square', detail: 'Waiting for a letter.',
+        } } }, 'add-courier');
+        expect(() => lore.commitEntries({ scopeId: chat.chatId, mutationId: 'direct-asset-edit',
+            operations: [{ op: 'editMapAsset', id: siteId, edit: add.command.edit }] }))
+            .toThrow(expect.objectContaining({ code: 'REVISION_CONTRACT_REQUIRED' }));
+        const added = state.commitEvolutionSandbox(add, lore);
+        expect(added).toMatchObject({ mapAssetEdited: true, affectedIds: [siteId], undoAvailable: true });
+        const assetId = lore.getMap(siteId).document.assets.find(asset => asset.name === 'Courier').id;
+        apply({ action: 'update', assetId, fields: { location: 'pier', state: 'ALERT', detail: 'Letter in hand.' } }, 'move-courier');
+        expect(state.commitEvolutionSandbox(add, lore)).toEqual(added);
+        expect(() => state.commitEvolutionSandbox({ ...add, mutationId: 'stale-add' }, lore)).toThrow(expect.objectContaining({ code: 'REVISION_CONFLICT' }));
+        const moved = lore.getMap(siteId);
+        expect(moved.document.assets).toEqual([...before.document.assets, expect.objectContaining({
+            id: assetId, state: 'ALERT', location: 'pier', detail: 'Letter in hand.',
+        })]);
+        expect(() => apply({ action: 'update', assetId, fields: { location: 'missing-room' } }, 'bad-move'))
+            .toThrow(expect.objectContaining({ code: 'MAP_ASSET_EDIT_INVALID' }));
+        expect(() => apply({ action: 'remove', assetId: 'vault' }, 'remove-gateway'))
+            .toThrow(expect.objectContaining({ code: 'MAP_ASSET_EDIT_INVALID' }));
+        expect(lore.getMap(siteId)).toEqual(moved);
+        apply({ action: 'add', fields: { name: 'Letter', kind: 'OBJECT', location: assetId, knowledge: 'UNREVEALED' } }, 'add-letter');
+        apply({ action: 'remove', assetId }, 'remove-courier');
+        const removed = lore.getMap(siteId);
+        expect(removed.document.assets).toEqual([...before.document.assets, expect.objectContaining({
+            name: 'Letter', location: 'pier', knowledge: 'UNREVEALED',
+        })]);
+        expect({ ...removed.document, assets: before.document.assets }).toEqual(before.document);
+        expect(removed).toMatchObject({ hostEntryId: before.hostEntryId, hostAreaId: before.hostAreaId, operationIds: before.operationIds });
+        expect(removed.bookRevision).toBeGreaterThan(before.bookRevision);
+    });
+
     test('manual map fault rolls back all rows/history and an acknowledged replacement survives corrupt-primary recovery', async () => {
         const view = state.inspectManualMap({ chatId: chat.chatId, siteId });
         const document = structuredClone(view.document); document.areas[0].geometry = ['Recovered fountain.'];

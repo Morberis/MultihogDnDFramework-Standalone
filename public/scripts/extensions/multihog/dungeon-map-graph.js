@@ -6,11 +6,14 @@
 
 import {
     normalizeDungeonMapDocument,
+    MAP_HOSTED_GATEWAY_ASSET_KINDS,
     resolveAssetEffectiveArea,
     resolveCurrentMapPlacement,
 } from './dungeon-reality.js';
 import {
     MAP_NODE_FONT,
+    MAP_ICON_GAP,
+    MAP_ICON_MAX,
     collectAreaAssetIcons,
     mapNodeIconMetrics,
     renderAreaAssetIconsSvg,
@@ -66,9 +69,9 @@ export function resolveDungeonGraphCurrentArea(document, currentLocation = '') {
 /**
  * Convert a v3 map document into a drawable graph.
  * @param {object} document
- * @param {{ playerFacing?: boolean, currentLocation?: string }} [options]
+ * @param {{ playerFacing?: boolean, currentLocation?: string, manageAssets?: boolean }} [options]
  */
-export function buildDungeonMapGraph(document, { playerFacing = true, currentLocation = '' } = {}) {
+export function buildDungeonMapGraph(document, { playerFacing = true, currentLocation = '', manageAssets = false } = {}) {
     const map = normalizeDungeonMapDocument(document, document?.site);
     const currentPlacement = resolveCurrentMapPlacement(map, currentLocation);
     const currentAreaId = currentPlacement.area?.id || '';
@@ -101,7 +104,7 @@ export function buildDungeonMapGraph(document, { playerFacing = true, currentLoc
             const fogged = fog.has(area.id);
             const icons = fogged
                 ? []
-                : collectAreaAssetIcons(effectiveAssets, area.id, { playerFacing });
+                : collectAreaAssetIcons(effectiveAssets, area.id, { playerFacing, manageAssets });
             return {
                 id: area.id,
                 name: area.name,
@@ -150,12 +153,13 @@ function bfsRanks(nodes, edges, rootId) {
 /**
  * Layered left-to-right layout from the entrance (or current / first node).
  * @param {{ nodes: object[], edges: object[] }} graph
- * @param {{ compact?: boolean }} [options]
+ * @param {{ compact?: boolean, manageAssets?: boolean }} [options]
  */
-export function layoutDungeonMapGraph(graph, { compact = true } = {}) {
+export function layoutDungeonMapGraph(graph, { compact = true, manageAssets = false } = {}) {
     const nodeWidth = compact ? 140 : 192;
     const nodeHeight = compact ? 36 : 47;
     const iconMetrics = mapNodeIconMetrics(compact);
+    const iconsPerRow = compact ? MAP_ICON_MAX.compact : MAP_ICON_MAX.expanded;
     const fogSize = compact ? 18 : 22;
     const rankGap = compact ? 56 : 84;
     const nodeGap = compact ? 10 : 16;
@@ -188,8 +192,10 @@ export function layoutDungeonMapGraph(graph, { compact = true } = {}) {
         let y = padding;
         layer.forEach((node) => {
             const width = node.fog ? fogSize : nodeWidth;
-            const hasIcons = !node.fog && (node.icons || []).length > 0;
-            const height = node.fog ? fogSize : (hasIcons ? iconMetrics.height : nodeHeight);
+            const iconCount = node.icons?.length || 0;
+            const hasIcons = !node.fog && iconCount > 0;
+            const extraRows = manageAssets && hasIcons ? Math.ceil(iconCount / iconsPerRow) - 1 : 0;
+            const height = node.fog ? fogSize : (hasIcons ? iconMetrics.height + extraRows * (iconMetrics.icon + MAP_ICON_GAP) : nodeHeight);
             const x = padding + rank * (nodeWidth + rankGap) + (nodeWidth - width) / 2;
             const placed = {
                 ...node,
@@ -274,10 +280,10 @@ function nodeClass(node) {
 /**
  * Render a player-facing (or full) graph as inline SVG.
  * @param {object} graph from buildDungeonMapGraph
- * @param {{ compact?: boolean, siteRoot?: string }} [options]
+ * @param {{ compact?: boolean, siteRoot?: string, manageAssets?: boolean }} [options]
  */
-export function renderDungeonMapGraphSvg(graph, { compact = true, siteRoot = '' } = {}) {
-    const layout = layoutDungeonMapGraph(graph, { compact });
+export function renderDungeonMapGraphSvg(graph, { compact = true, siteRoot = '', manageAssets = false } = {}) {
+    const layout = layoutDungeonMapGraph(graph, { compact, manageAssets });
     if (!layout.nodes.length) {
         return '<div class="rt-dungeon-graph-empty">No revealed rooms yet.</div>';
     }
@@ -294,7 +300,7 @@ export function renderDungeonMapGraphSvg(graph, { compact = true, siteRoot = '' 
             : '';
         const attrs = [
             `class="${nodeClass(node)}"`,
-            node.fog ? 'data-fog="1" aria-hidden="true"' : `data-area-id="${escapeXml(node.id)}" data-area-path="${escapeXml(path)}" role="button" tabindex="0"`,
+            node.fog ? 'data-fog="1" aria-hidden="true"' : `data-area-id="${escapeXml(node.id)}" data-area-path="${escapeXml(path)}" ${manageAssets ? 'role="group"' : 'role="button" tabindex="0"'}`,
         ];
         const here = node.current
             ? (graph.currentInteriorName ? ` (in ${graph.currentInteriorName})` : ' (you are here)')
@@ -306,10 +312,11 @@ export function renderDungeonMapGraphSvg(graph, { compact = true, siteRoot = '' 
         const textY = node.labelY ?? node.cy;
         const icons = node.fog || !(node.icons || []).length
             ? ''
-            : renderAreaAssetIconsSvg(node.icons, { cx: node.cx, y: node.iconY, compact });
-        return `<g ${attrs.join(' ')}>${shape}<text x="${node.cx}" y="${textY}" text-anchor="middle" dominant-baseline="middle" font-size="${fontSize}">${escapeXml(label)}</text>${icons}</g>`;
+            : renderAreaAssetIconsSvg(node.icons, { cx: node.cx, y: node.iconY, compact, manageAssets });
+        const control = manageAssets && !node.fog ? ` data-map-room-title role="button" tabindex="0" aria-label="Add asset to ${escapeXml(node.name)}"` : '';
+        return `<g ${attrs.join(' ')}>${shape}<text${control} x="${node.cx}" y="${textY}" text-anchor="middle" dominant-baseline="middle" font-size="${fontSize}">${escapeXml(label)}</text>${icons}</g>`;
     }).join('');
-    return `<svg xmlns="http://www.w3.org/2000/svg" class="rt-dungeon-graph-svg" viewBox="0 0 ${layout.width} ${layout.height}" width="${layout.width}" height="${layout.height}" role="img" draggable="false" aria-label="${escapeXml(graph.site || 'Site map')}">${edges}${nodes}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" class="rt-dungeon-graph-svg" viewBox="0 0 ${layout.width} ${layout.height}" width="${layout.width}" height="${layout.height}" role="${manageAssets ? 'group' : 'img'}" draggable="false" aria-label="${escapeXml(graph.site || 'Site map')}">${edges}${nodes}</svg>`;
 }
 
 /**
@@ -378,9 +385,9 @@ function areaDisplayName(id, revealAll, visibleIds, areasById) {
  * Readable area/asset inspector HTML. When revealAll is false, UNREVEALED
  * rooms and assets are omitted; routes into the fog become "Unexplored".
  * @param {object} mapDocument
- * @param {{ revealAll?: boolean }} [options]
+ * @param {{ revealAll?: boolean, manageAssets?: boolean }} [options]
  */
-export function renderDungeonMapReadableHtml(mapDocument, { revealAll = true } = {}) {
+export function renderDungeonMapReadableHtml(mapDocument, { revealAll = true, manageAssets = false } = {}) {
     const map = normalizeDungeonMapDocument(mapDocument, mapDocument?.site);
     const areas = map.areas;
     const assets = map.assets;
@@ -392,6 +399,7 @@ export function renderDungeonMapReadableHtml(mapDocument, { revealAll = true } =
         if (!asset.location) return true;
         return visibleIds.has(resolveAssetEffectiveArea(map, asset)?.id);
     });
+    const visibleAssetIds = new Set(visibleAssets.map(asset => asset.id));
     const renderTag = (value, className = '') => `<span class="rt-dungeon-map-tag ${className}">${escapeHtml(value)}</span>`;
     const renderAsset = (asset, ancestors = new Set()) => {
         const id = String(asset?.id || '').trim();
@@ -421,15 +429,21 @@ export function renderDungeonMapReadableHtml(mapDocument, { revealAll = true } =
                 return String(candidate.location || '').trim() === id;
             })
             : [];
-        return `<div class="rt-dungeon-map-asset">
-                    <div class="rt-dungeon-map-asset-head"><i class="fa-solid fa-diamond"></i><strong>${escapeHtml(asset.name)}</strong>${renderTag(asset.kind)}${renderTag(asset.state, 'rt-dungeon-map-state')}${renderTag(asset.knowledge, 'rt-dungeon-map-knowledge')}</div>
+        const drag = manageAssets && !MAP_HOSTED_GATEWAY_ASSET_KINDS.includes(asset.kind)
+            ? '<span class="rt-map-asset-drag" draggable="true" aria-hidden="true" title="Drag to a room"><i class="fa-solid fa-grip-vertical"></i></span>'
+            : '';
+        return `<div class="rt-dungeon-map-asset"${manageAssets ? ` data-map-asset="${escapeHtml(id)}"` : ''}>
+                    <div class="rt-dungeon-map-asset-head">${drag}<i class="fa-solid fa-diamond"></i><strong>${escapeHtml(asset.name)}</strong>${renderTag(asset.kind)}${renderTag(asset.state, 'rt-dungeon-map-state')}${renderTag(asset.knowledge, 'rt-dungeon-map-knowledge')}
+                    ${manageAssets ? `<button type="button" class="menu_button" data-map-asset-action="edit" aria-label="Edit ${escapeHtml(asset.name)}">Edit</button>` : ''}</div>
                     ${asset.detail ? `<div class="rt-dungeon-map-asset-detail">${escapeHtml(asset.detail)}</div>` : ''}
                     ${metadata.length ? `<div class="rt-dungeon-map-asset-meta">${metadata.join('<span class="rt-dungeon-map-meta-sep">&bull;</span>')}</div>` : ''}
                     ${children.length ? `<div class="rt-dungeon-map-assets rt-dungeon-map-contained">${children.map(child => renderAsset(child, nested)).join('')}</div>` : ''}
                 </div>`;
     };
     const renderArea = (area) => {
-        const areaAssets = visibleAssets.filter(asset => asset.location === area.id);
+        const areaAssets = visibleAssets.filter(asset => asset.location === area.id
+            || (manageAssets && !visibleAssetIds.has(asset.location) && !areasById.has(asset.location)
+                && resolveAssetEffectiveArea(map, asset)?.id === area.id));
         const showGeometry = revealAll || area.knowledge === 'VISITED';
         const geometry = showGeometry && area.geometry?.length
             ? `<ul class="rt-dungeon-map-geometry">${area.geometry.map(fact => `<li>${escapeHtml(fact)}</li>`).join('')}</ul>`
@@ -441,8 +455,9 @@ export function renderDungeonMapReadableHtml(mapDocument, { revealAll = true } =
                 return `<span class="rt-dungeon-map-route"><i class="fa-solid fa-arrow-right"></i>${escapeHtml(name)}${renderTag(connection.state)}${detail ? `<span class="rt-dungeon-map-route-detail">${escapeHtml(detail)}</span>` : ''}</span>`;
             }).join('')}</div>`
             : '';
-        return `<section class="rt-dungeon-map-area">
-                    <div class="rt-dungeon-map-area-head"><i class="fa-solid fa-location-dot"></i><strong>${escapeHtml(area.name)}</strong>${renderTag(area.knowledge, 'rt-dungeon-map-knowledge')}</div>
+        return `<section class="rt-dungeon-map-area" data-area-id="${escapeHtml(area.id)}" tabindex="-1"${manageAssets ? ` data-map-asset-area="${escapeHtml(area.id)}"` : ''}>
+                    <div class="rt-dungeon-map-area-head"><i class="fa-solid fa-location-dot"></i><strong>${escapeHtml(area.name)}</strong>${renderTag(area.knowledge, 'rt-dungeon-map-knowledge')}
+                    ${manageAssets ? `<button type="button" class="menu_button" data-map-asset-action="add" aria-label="Add asset to ${escapeHtml(area.name)}">Add Asset</button>` : ''}</div>
                     <div class="rt-dungeon-map-section-label">Geometry &amp; prose</div>
                     ${geometry}
                     ${connections}
