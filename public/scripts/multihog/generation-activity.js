@@ -1,9 +1,9 @@
 const mapStages = {
-    'tool-start': ['tool', 'Creating a map…'],
+    'tool-start': ['tool', 'Creating a map… This is still running and may take a while because maps are relatively large JSON objects.'],
     brief: ['progress', 'Preparing the map brief…'],
     topology: ['progress', 'Designing the map layout…'],
     'topology-correction': ['progress', 'Correcting the map layout…'],
-    placement: ['progress', 'Populating the map…'],
+    placement: ['progress', 'Populating the map… This is still running and may take a while because maps are relatively large JSON objects.'],
     'placement-correction': ['progress', 'Correcting map contents…'],
     reuse: ['progress', 'Using an existing map…'],
     save: ['progress', 'Saving the map…'],
