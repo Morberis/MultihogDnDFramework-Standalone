@@ -14,7 +14,7 @@ import { recordLifecycleEvent } from './lifecycle-events.js';
 
 const RETIRED_TIMER_LIMIT = 512;
 export const EARLY_BENCH_RETURN = Object.freeze({
-    earlyReturnChance: 1,
+    earlyReturnChance: 0.12,
     earlyReturnMinEtaHours: 2,
     earlyReturnMinRatio: 0.30,
     earlyReturnMaxRatio: 0.65,
