@@ -234,7 +234,7 @@ The prompt is modular XML-style sections, including among others:
 | Identity & dice | `<role>`, `<rng_system>`, `<rng_queue_instructions>` |
 | Combat | `<combat>`, `<combat_start>`, `<combat_flow>`, `<damage_logic>`, `<positioning_and_movement>`, `<npc_stat_scaling>`, `<critical_hits_and_dying>` |
 | Progression | `<xp_system>`, `<level_up_protocol>`, `<quests>`, `<loot>` |
-| Simulation | `<narrative>`, `<world_progression>`, `<dungeon_reality_and_hidden_mapping>`, `<resting>`, `<leaving_vs_benching>`, `<bench_ETA_system>`, `<relationship_tracking>` |
+| Simulation | `<narrative>`, `<world_progression>`, `<dungeon_reality_and_hidden_mapping>`, `<resting>`, `<leaving_vs_benching>`, `<relationship_tracking>` |
 | Output contract | `<state_memo>`, `<end_of_output_footer>`, `<CYOA_mode>`, various `<constraints>` |
 
 ### Combat rules the GM is taught (summary)
@@ -304,7 +304,7 @@ Same goes for **combat**, which works on a deterministic initiative/turn grid. T
 | **Pre-Seeded Only** | Queue injected every eligible turn; no dice tools. Default in code settings. Recommended **with CYOA**. |
 | **No RNG** | Neither queue nor tools. |
 
-`<bench_ETA_system>` uses whichever mechanic is live for that turn: `RollTheDice` in Hybrid outside combat, the RNG Queue in Pre-Seeded Only and during Hybrid combat.
+Bench returns use a server-side d20 check. A natural 20 or beating the DC by 10 gives a critical success. A natural 1 or missing the DC by 10 gives a critical failure. Natural rolls take precedence.
 
 ### Combat detection
 
@@ -360,7 +360,17 @@ Temporary separation while reunion remains plausible. The tracker moves full sta
 [/BENCHED PARTY]
 ```
 
-`[UNBENCH] Name` reunites. Optional `ETA:` timestamps when the story gives a real return time. Brief off-screen absence is **not** a bench. Benched members can appear in World Progression reports.
+`[UNBENCH] Name` reunites. Brief off-screen absence is **not** a bench. Benched members can appear in World Progression reports.
+
+Choose **Inline Tag** or **Tool Call** under Narrator Configuration. Inline Tag is the default. In that mode the GM marks departures with `*(Benched: Name — task | ETA: 6h | DC: 14)*`. Tool Call mode exposes `BenchPartyMember` with the same four inputs. The server records the departure after the Narrator reply commits and moves the sheet before the State Tracker runs.
+
+SQLite tracks each absence by the member's UUID. The server bounds the GM's duration to 1–720 world hours and the DC to 5–30, then selects a relevant sheet modifier. If the clock is unavailable, the first usable world time anchors the timer. Existing benched members without a timer keep their current status.
+
+The GM keeps the member off-screen until their return directive. A player who physically travels to the member's location may intercept them early. A due return adds a mandatory outcome to the next GM turn. Retries and swipes of that turn reuse its stored roll. A committed critical failure leaves a still-absent member marked **Overdue**, and a reunion or permanent departure clears the active timer. Each campaign retains up to 512 retired timers for history and alternate replies.
+
+Errands scheduled for at least two hours have a 12% chance of concluding early. The server decides this when the bench is recorded. The Bench roster keeps showing the original ETA. If the GM turn begins before that original ETA, the return directive describes the early arrival. A critical failure in that case calls for a rushed, injured, or pursued return.
+
+Enable **Show actual bench return times** under **Debug & Factory Reset** to see the timer’s actual due time in the BENCHED roster. Shortened timers also show **Early return**.
 
 Benching makes it possible to give "quests" to party members, enabling a kind of commander playstyle. You can send a party member off on a task, and they will return upon the ETA being met. Upon return the GM is instructed to perform a dice roll to figure out whether the trip was a success. The DC depends on the suitability of the companion for the task, making it important to choose the right person for the job. This is one of the simulation features.
 

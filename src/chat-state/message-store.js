@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { ChatStateError } from './errors.js';
 import { applyVariantDerivedState, inheritVariantEffect, resetVariantEffectForRebuild } from '../multihog/variant-effects.js';
+import { inheritBenchVariantLinks } from '../multihog/bench-timers.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -72,6 +73,7 @@ function insertVariant(database, chatId, messageId, serializedPayload, now = Dat
         resetVariantEffectForRebuild(database, { variantId, chatId, now });
     } else if (previousVariantId && previousVariantId !== variantId) {
         inheritVariantEffect(database, { fromVariantId: previousVariantId, toVariantId: variantId, chatId, now });
+        if (!existing) inheritBenchVariantLinks(database, previousVariantId, variantId);
     }
     return variantId;
 }

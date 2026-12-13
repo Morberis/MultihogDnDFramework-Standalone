@@ -15,6 +15,12 @@ export function buildModulesInstructionText(settings) {
         if (key === 'quests' && settings.syspromptModules?.quests === false) continue;
         if (settings.modules[key]) {
             let p = prompt;
+            if (key === 'benched party') {
+                if (/Infer benching\/reunion from the narrative/i.test(p)) p = DEFAULT_STOCK_PROMPTS[key];
+                p = p.replace(/^(?:Bench ETAs:|The ETA must always be|ETA \[BENCH\] example:).*$/gim, '').trim();
+            }
+            if (key === 'party') p = p.replace(/^\[PARTY\] is the active roster.*output \[BENCH\] only.*$/gim,
+                '[PARTY] is the active roster. The server records temporary departures before the State Tracker runs.');
 
             // ── Dynamic prompt customization for Quests ──────────────────────
             if (key === 'quests') {

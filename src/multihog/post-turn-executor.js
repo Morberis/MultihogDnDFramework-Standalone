@@ -7,6 +7,7 @@ import { hydrateRuntimeView } from '../../public/scripts/extensions/multihog/src
 import { shouldProcessRegexRelationshipUpdates } from '../../public/scripts/extensions/multihog/src/state/relationship-prompts.js';
 import { buildRelationshipEffects, extractNarratorRelationshipCommands } from './relationship-effects.js';
 import { isSkeletonEntry } from '../../public/scripts/extensions/multihog/src/state/lore-entry-role.js';
+import { partyDepartureMemo } from './bench-timers.js';
 
 export const DETERMINISTIC_POST_TURN_KINDS = Object.freeze([
     'map-and-relationships',
@@ -50,7 +51,7 @@ function scanText(user, assistant) {
     return [user?.mes, assistant?.mes].filter(Boolean).join('\n');
 }
 
-function executeMapAndRelationships({ repository, chats, lore, run }) {
+function executeMapAndRelationships({ repository, chats, lore, run, job }) {
     const { messages, assistant } = turnMessages(chats, run);
     const map = repository.getComponent('campaign', run.chatId, MULTIHOG_COMPONENTS.MAP);
     const existing = asObject(map.value.dungeonReality);
@@ -72,19 +73,24 @@ function executeMapAndRelationships({ repository, chats, lore, run }) {
     const commands = extractNarratorRelationshipCommands(assistant?.mes);
     let relationshipApplied = 0;
     let unresolvedRelationships = [];
+    const tracker = repository.getComponent('campaign', run.chatId, MULTIHOG_COMPONENTS.TRACKER);
+    const trackerOperations = [];
+    const benchRequests = job.payload?.benchRequests || [];
+    const departures = job.payload?.permanentDepartures || [];
+    if (benchRequests.length || departures.length) {
+        const memo = partyDepartureMemo(tracker.value, benchRequests, departures);
+        if (memo !== undefined) trackerOperations.push({ type: 'set', path: 'currentMemo', value: memo });
+    }
     if (commands.length && shouldProcessRegexRelationshipUpdates(settings)) {
-        const tracker = repository.getComponent('campaign', run.chatId, MULTIHOG_COMPONENTS.TRACKER);
         const catalog = lore?.catalog?.({ scopeId: settings.lorebookScopeId || run.chatId }) || [];
         const applied = buildRelationshipEffects(tracker.value, commands, catalog, settings, 'narrator');
         relationshipApplied = applied.applied;
         unresolvedRelationships = applied.unresolved;
-        if (applied.applied) {
-            componentWrites.push({
-                component: MULTIHOG_COMPONENTS.TRACKER, expectedRevision: tracker.revision,
-                operations: applied.operations,
-            });
-        }
+        if (applied.applied) trackerOperations.push(...applied.operations);
     }
+    if (trackerOperations.length) componentWrites.push({
+        component: MULTIHOG_COMPONENTS.TRACKER, expectedRevision: tracker.revision, operations: trackerOperations,
+    });
     const output = {
         capturedMaps: Number(captured.capturedChunks || 0),
         mapChanged: Boolean(captured.changed),

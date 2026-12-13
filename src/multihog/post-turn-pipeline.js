@@ -6,7 +6,7 @@ export const POST_TURN_KINDS = Object.freeze([
 ]);
 
 /** Queue the same required graph for a finalized reply and a derived-state rebuild. */
-export function queuePostTurnPipeline(database, { runId, chatId, inputRevisions, predecessorJobId, now, payload = {} }) {
+export function queuePostTurnPipeline(database, { runId, chatId, inputRevisions, predecessorJobId, now, payload = {}, partyDepartures = {} }) {
     const ids = Object.fromEntries(POST_TURN_KINDS.map(kind => [kind, crypto.randomUUID()]));
     const dependencies = {
         'map-and-relationships': predecessorJobId ? [predecessorJobId] : [],
@@ -26,6 +26,7 @@ export function queuePostTurnPipeline(database, { runId, chatId, inputRevisions,
     ) VALUES (?, ?, ?, ?, 1, 'queued', ?, ?, ?, 0, ?, ?)`);
     const revisions = typeof inputRevisions === 'string' ? inputRevisions : JSON.stringify(inputRevisions || {});
     for (const kind of POST_TURN_KINDS) insert.run(ids[kind], runId, chatId, kind,
-        JSON.stringify(dependencies[kind]), revisions, JSON.stringify(payload), now, now);
+        JSON.stringify(dependencies[kind]), revisions,
+        JSON.stringify(kind === 'map-and-relationships' ? { ...payload, ...partyDepartures } : payload), now, now);
     return ids;
 }

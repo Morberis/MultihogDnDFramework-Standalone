@@ -17,6 +17,8 @@ import {
     MultihogStateError,
 } from './errors.js';
 import { ensureMultihogSchema } from './schema.js';
+import { captureBenchReturns, expectedBenchReturnAt, overdueBenchNames, updateBenchTimers } from './bench-timers.js';
+import { BENCH_TOOL, BENCH_TRIGGER_MODES, benchTriggerMode } from '../../public/scripts/multihog/bench-contract.js';
 import { EVOLUTION_SANDBOX_COMPONENTS, inspectEditableMap, prepareEvolutionSandbox } from './evolution-sandbox.js';
 import { inspectWorldHistory, prepareWorldHistoryPurge, worldHistoryToken } from './world-history.js';
 import { captureEvolutionLeaves, recordEvolutionHistory, listEvolutionHistory, prepareEvolutionHistory } from './evolution-history.js';
@@ -25,7 +27,7 @@ import { commitNarratorMessage } from '../chat-state/message-store.js';
 import { getJobGenerationRun } from './derived-rebuild.js';
 import { isSelectedVariantForChat, recordComponentEffect, recordLoreEffect } from './variant-effects.js';
 import { sanitizeScopeState, writeScopeStateWithinTransaction } from '../lorebooks/scope-state.js';
-import { composePromptContributions } from '../../public/scripts/multihog/prompt-snapshot.js';
+import { composePromptContributions, mergeSnapshotSettings } from '../../public/scripts/multihog/prompt-snapshot.js';
 import { buildDiceToolDefinitions } from '../../public/scripts/multihog/dice-tool-contract.js';
 import { loadPromptSources, resolveNarratorName } from './prompt-sources.js';
 import { capturePromptAttachments, capturePromptMedia } from './prompt-attachments.js';
@@ -103,6 +105,7 @@ const RECOVERY_TABLES = Object.freeze([
     'multihog_image_media',
     'multihog_evolution_history',
     'multihog_components', 'multihog_mutation_receipts', 'multihog_lifecycle_events',
+    'multihog_bench_timers', 'multihog_bench_returns', 'multihog_bench_departures',
     'multihog_variant_effect_blobs', 'multihog_variant_effect_sets',
     'campaign_history', 'campaign_redo', 'history_blobs', 'user_commit_ledger',
 ]);
@@ -357,6 +360,24 @@ export class MultihogRepository {
 
     #componentView(stored) {
         let value = stripRetiredConnections(stored.value);
+        if (stored.component === MULTIHOG_COMPONENTS.TRACKER) {
+            const etaByActorId = {};
+            const debugEtaByActorId = {};
+            if (value.benchTimerIds) {
+                const showActual = this.getStoredComponent(GLOBAL_SCOPE, GLOBAL_SCOPE_ID, MULTIHOG_COMPONENTS.GLOBAL_CONFIG).value.debugBenchEta === true;
+                const timer = this.database.prepare('SELECT original_return_at, return_at, is_early FROM multihog_bench_timers WHERE chat_id = ? AND id = ? AND member_id = ?');
+                for (const [actorId, timerId] of Object.entries(value.benchTimerIds)) {
+                    const row = timer.get(stored.scopeId, timerId, actorId);
+                    const minutes = expectedBenchReturnAt(row);
+                    if (Number.isSafeInteger(minutes)) etaByActorId[actorId] = minutes;
+                    if (showActual && Number.isSafeInteger(row?.return_at)) {
+                        debugEtaByActorId[actorId] = { returnAt: row.return_at, early: row.is_early === 1 };
+                    }
+                }
+            }
+            if (Object.keys(etaByActorId).length) value = { ...value, benchEtaByActorId: etaByActorId };
+            if (Object.keys(debugEtaByActorId).length) value = { ...value, debugBenchEtaByActorId: debugEtaByActorId };
+        }
         if (stored.component === MULTIHOG_COMPONENTS.VISUAL) {
             if (['customPortraits', 'customLocationImages'].some(field => Object.keys(value[field] || {}).length)) {
                 throw new MultihogStateError('Visual references require verified conversion before this runtime can write them.',
@@ -447,7 +468,7 @@ export class MultihogRepository {
         }
         return commitGenerationMutation(this, { mutationId,
             request: { action: `tracker-history-${action}`, chatId, expectedRevision, token, index }, apply: () => {
-                const current = this.getComponent(CAMPAIGN_SCOPE, chatId, MULTIHOG_COMPONENTS.TRACKER);
+                const current = this.getStoredComponent(CAMPAIGN_SCOPE, chatId, MULTIHOG_COMPONENTS.TRACKER);
                 if (current.revision !== expectedRevision) throw new MultihogRevisionConflictError(expectedRevision, current.revision);
                 this.#assertCampaignIdle(chatId);
                 if (this.listTrackerHistory(chatId).token !== token) {
@@ -479,6 +500,8 @@ export class MultihogRepository {
                 pruneHistoryWithinTransaction(this.database, this.memoHistoryRetentionBytes);
                 const value = { ...current.value, currentMemo: memo, memoActorBindings: restored.memoActorBindings,
                     combatDefeatedUi: restored.combatDefeatedUi, quests: restored.quests, lastDelta: '' };
+                if (restored.benchTimerIds) value.benchTimerIds = restored.benchTimerIds;
+                else delete value.benchTimerIds;
                 delete value.historyIndex;
                 if (!Object.keys(restored.memoActorBindings).length) delete value.memoActorBindings;
                 if (!restored.combatDefeatedUi.length) delete value.combatDefeatedUi;
@@ -732,10 +755,11 @@ export class MultihogRepository {
             throw new MultihogStateError('Tracker revision and mutationId are required.', 'REVISION_CONTRACT_REQUIRED', 428);
         }
         return commitGenerationMutation(this, { mutationId, request: { action: 'tracker-clear', chatId, expectedRevision }, apply: () => {
-            const current = this.getComponent(CAMPAIGN_SCOPE, chatId, MULTIHOG_COMPONENTS.TRACKER);
+            const current = this.getStoredComponent(CAMPAIGN_SCOPE, chatId, MULTIHOG_COMPONENTS.TRACKER);
             if (current.revision !== expectedRevision) throw new MultihogRevisionConflictError(expectedRevision, current.revision);
             this.#assertCampaignIdle(chatId);
             const value = { ...current.value, currentMemo: '', lastDelta: '', quests: [] };
+            delete value.benchTimerIds;
             delete value.historyIndex;
             const payload = serialize(value);
             const revision = current.revision + 1;
@@ -1244,7 +1268,8 @@ export class MultihogRepository {
     }
 
     /** Apply validated owning-field writes inside the caller's synchronous transaction. */
-    #applyComponentWrite({ scope, scopeId, component, expectedRevision, mutationId, operations, variantId = null, actorBindingsOverride = null }, now, options) {
+    #applyComponentWrite({ scope, scopeId, component, expectedRevision, mutationId, operations, variantId = null, actorBindingsOverride = null,
+        benchRequests = [] }, now, options) {
         this.#assertTarget(scope, scopeId, component, options);
         if (variantId && scope !== CAMPAIGN_SCOPE) {
             throw new MultihogStateError('A message variant can own only campaign state.',
@@ -1282,7 +1307,9 @@ export class MultihogRepository {
             && (!Number.isSafeInteger(value.worldProgressionNextDueAtMinutes) || value.worldProgressionNextDueAtMinutes < -1)) {
             throw new MultihogStateError('A World due time must be a nonnegative integer or -1 to clear.', 'INVALID_SCHEDULE_OVERRIDE', 400);
         }
-        if (component === MULTIHOG_COMPONENTS.TRACKER && operations.some(operation => pathParts(operation.path)[0] === 'currentMemo')) {
+        const writesMemo = component === MULTIHOG_COMPONENTS.TRACKER
+            && operations.some(operation => pathParts(operation.path)[0] === 'currentMemo');
+        if (writesMemo) {
             const bindings = actorBindingsOverride ? validateMemoActorBindings(actorBindingsOverride) : reconcileMemoActorBindings(stored?.value || {}, value.currentMemo);
             if (Object.keys(bindings).length) value.memoActorBindings = bindings;
             else delete value.memoActorBindings;
@@ -1293,6 +1320,13 @@ export class MultihogRepository {
         }
         for (const operation of operations) {
             const key = pathParts(operation.path)[0];
+            if (component === MULTIHOG_COMPONENTS.GLOBAL_CONFIG && key === 'debugBenchEta'
+                && Object.hasOwn(value, key) && typeof value[key] !== 'boolean') {
+                throw new MultihogStateError('The bench ETA debug setting requires a boolean.', 'INVALID_BENCH_ETA_DEBUG_SETTING', 400);
+            }
+            if (component === MULTIHOG_COMPONENTS.TRACKER && ['benchEtaByActorId', 'debugBenchEtaByActorId'].includes(key)) {
+                throw new MultihogStateError('Bench ETAs are generated from the campaign timer records.', 'BENCH_ETA_READ_ONLY', 400);
+            }
             if (component === MULTIHOG_COMPONENTS.VISUAL
                 && ['customPortraits', 'customLocationImages', 'visualReferencesByEntryId', 'visualReferencesByActorId', 'visualReferencesBySubjectId'].includes(key)) {
                 throw new MultihogStateError('Visual display maps are generated read-only views.', 'VISUAL_REFERENCE_INTENT_REQUIRED', 410);
@@ -1306,6 +1340,9 @@ export class MultihogRepository {
         if (policyError) throw new MultihogStateError(policyError, 'INVALID_AGENT_POLICY', 400);
         const rngError = invalidRngConfiguration(value, operations.map(operation => pathParts(operation.path)[0]));
         if (rngError) throw new MultihogStateError(rngError, 'INVALID_RNG_CONFIGURATION', 400);
+        if (value.benchTriggerMode !== undefined && !BENCH_TRIGGER_MODES.includes(value.benchTriggerMode)) {
+            throw new MultihogStateError('Choose an inline tag or tool call for party benching.', 'INVALID_BENCH_TRIGGER_MODE', 400);
+        }
         if (operations.some(operation => pathParts(operation.path)[0] === 'narratorDefaults')
             && value.narratorDefaults !== undefined && !validNarratorDefaults(value.narratorDefaults)) {
             throw new MultihogStateError('The configured narrator defaults are invalid.', 'INVALID_NARRATOR_DEFAULTS', 400);
@@ -1348,6 +1385,8 @@ export class MultihogRepository {
         if (component === MULTIHOG_COMPONENTS.GLOBAL_CONFIG && operations.some(operation => pathParts(operation.path)[0] === 'npcLibrary')) {
             externalizeLibraryImports(this.database, value);
         }
+        const priorValue = stored?.value || {};
+        if (writesMemo) updateBenchTimers(this.database, scopeId, priorValue, value, now, benchRequests, variantId);
         const payload = serialize(value);
         const bytes = Buffer.byteLength(payload);
         if (bytes > MAX_COMPONENT_BYTES) {
@@ -1355,7 +1394,6 @@ export class MultihogRepository {
         }
         const payloadChecksum = checksum(payload);
         const revision = actualRevision + 1;
-        const priorValue = stored?.value || {};
         let undoAvailable = false;
         if (scope === CAMPAIGN_SCOPE && component === MULTIHOG_COMPONENTS.TRACKER
             && priorValue.currentMemo !== undefined && value.currentMemo !== priorValue.currentMemo) {
@@ -1385,12 +1423,12 @@ export class MultihogRepository {
             recordComponentEffect(this.database, {
                 variantId, chatId: scopeId, component, before: priorValue, after: value,
                 paths: [...operations.map(operation => operation.path),
-                    ...(component === MULTIHOG_COMPONENTS.TRACKER && operations.some(operation => pathParts(operation.path)[0] === 'currentMemo') ? ['memoActorBindings'] : [])], now,
+                    ...(writesMemo ? ['memoActorBindings', 'benchTimerIds'] : [])], now,
             });
         }
         const response = { scope, scopeId, component, revision, checksum: payloadChecksum, value, committedAt: now, idempotent: false,
             ...(component === MULTIHOG_COMPONENTS.TRACKER ? { undoAvailable } : {}) };
-        return component === MULTIHOG_COMPONENTS.VISUAL ? this.#componentView(response) : response;
+        return [MULTIHOG_COMPONENTS.VISUAL, MULTIHOG_COMPONENTS.TRACKER].includes(component) ? this.#componentView(response) : response;
     }
 
     renameMemoActor({ chatId, actorId, label, expectedChatRevision, expectedTrackerRevision, mutationId, ...extra }) {
@@ -1612,7 +1650,7 @@ export class MultihogRepository {
             throw new MultihogStateError('Skeleton source choices require inspected immutable-book intents.', 'SKELETON_SOURCE_INTENT_REQUIRED', 410);
         }
         if (component === MULTIHOG_COMPONENTS.TRACKER && Array.isArray(operations)
-            && operations.some(operation => pathParts(operation.path)[0] === 'memoActorBindings')) {
+            && operations.some(operation => ['memoActorBindings', 'benchTimerIds', 'benchEtaByActorId', 'debugBenchEtaByActorId'].includes(pathParts(operation.path)[0]))) {
             throw new MultihogStateError('Memo actor bindings belong to the owning memo writer.', 'MEMO_ACTOR_INTENT_REQUIRED', 410);
         }
         if (component === MULTIHOG_COMPONENTS.VISUAL && Array.isArray(operations)
@@ -2531,6 +2569,13 @@ export class MultihogRepository {
                     }
                 }
                 const sources = loadPromptSources({ userRoot: this.userRoot, chat, database: this.database, components });
+                const settings = resolvePromptSettings(mergeSnapshotSettings({ components }));
+                const triggerMode = benchTriggerMode(settings);
+                const tracker = components.tracker?.value || {};
+                const benchReturns = triggerMode
+                    ? captureBenchReturns(this.database, { chatId: chat.id, tracker,
+                        mode: queuedPrompt.mode, targetMessageId: queuedPrompt.targetMessageId }) : [];
+                const overdue = triggerMode ? overdueBenchNames(this.database, chat.id, tracker) : [];
                 const snapshotDraft = {
                     version: 1,
                     runId: run.id,
@@ -2543,6 +2588,10 @@ export class MultihogRepository {
                     capturedAt: now,
                     inputRevisions: parse(run.input_revisions_json, {}),
                     profile,
+                    benchTriggerMode: triggerMode,
+                    ...(triggerMode === 'tool' ? { benchTool: BENCH_TOOL } : {}),
+                    ...(overdue.length ? { overdueBenchNames: overdue } : {}),
+                    ...(benchReturns.length ? { benchReturns } : {}),
                     chat: {
                         id: chat.id,
                         revision: Number(chat.revision),
@@ -2836,6 +2885,7 @@ export class MultihogRepository {
                             expectedRevision: write?.expectedRevision, operations: write?.operations,
                             mutationId: `job-component:${job.id}:${write?.component}`,
                             variantId: effectTarget.selectedVariantId,
+                            benchRequests: job.kind === 'map-and-relationships' ? parse(job.payload_json, {}).benchRequests : undefined,
                         }, now);
                         componentRevisions[result.component] = result.revision;
                     }

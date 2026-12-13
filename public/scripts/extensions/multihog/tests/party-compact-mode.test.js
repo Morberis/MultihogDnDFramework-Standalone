@@ -8,7 +8,7 @@ vi.mock('../portrait-storage.js', () => ({
     lookupCustomPortraitSrc: () => '',
 }));
 
-import { loadPartyCompact, renderMemoAsCards, savePartyCompact } from '../renderer.js';
+import { loadPartyCompact, renderMemoAsCards, saveBenchedExpanded, savePartyCompact } from '../renderer.js';
 
 const PARTY_MEMO = `[PARTY]
 Elara (Ranger): 26/45 HP | AC: 15
@@ -27,6 +27,7 @@ Corwin Vale (Ex-Stormwind Footman): 25/28 HP
 
 beforeEach(() => {
     for (const key of Object.keys(testExtensionSettings)) delete testExtensionSettings[key];
+    rendererSettings.displayGroupsEnabled = false;
     localStorage.clear();
 });
 
@@ -92,22 +93,32 @@ describe('PARTY compact mode', () => {
         expect(html).not.toContain('rt-section-card rt-party-compact');
     });
 
-    it('hides extra party lines in CSS while keeping portrait, name, and HP', () => {
+    it('keeps the benched roster and expanded member details available in compact mode', () => {
+        savePartyCompact(true);
+        saveBenchedExpanded(new Set(['Gareth']));
+        const html = renderMemoAsCards(`${PARTY_MEMO}
+[BENCHED PARTY]
+Gareth: 30/38 HP
+Att/def: Longsword
+[/BENCHED PARTY]`, null, {});
+
+        expect(html).toContain('rt-section-card rt-party-compact');
+        expect(html).toContain('data-benched-toggle="Gareth"');
+        expect(html).toContain('rt-benched-expanded-card');
+        expect(html).toContain('Longsword');
+    });
+
+    it('hides extra lines only for active party members in compact mode', () => {
         const styles = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
-        expect(styles).toContain('.rt-party-compact .rt-entity-sub-line');
-        expect(styles).toContain('.rt-party-compact .rt-spell-row');
-        expect(styles).toContain('.rt-party-compact .rt-multi-marker-row');
-        expect(styles).toContain('.rt-party-compact .rt-card-item');
-        expect(styles).toContain('.rt-party-compact .rt-card-kv');
-        expect(styles).toContain('.rt-party-compact .rt-benched-panel');
-        expect(styles).toContain('.rt-entity-name');
-        expect(styles).toContain('.rt-hp-bar');
-        expect(styles).toContain('.rt-entity-portrait-container');
+        const compactHideRule = styles.match(/(\.rt-party-compact[^{}]+)\{\s*display: none !important;/)?.[1];
+        expect(compactHideRule?.trim()).toBe(
+            '.rt-party-compact :is(.rt-entity-sub-line, .rt-spell-row, .rt-multi-marker-row, .rt-card-item, .rt-card-kv):not(:where(.rt-benched-panel *))',
+        );
     });
 
     it('binds the header button to persist compact mode', () => {
         const source = readFileSync(new URL('../src/ui/panel/card-events.js', import.meta.url), 'utf8');
-        expect(source).toContain("el.querySelectorAll('.rt-party-compact-btn')");
+        expect(source).toContain('el.querySelectorAll(\'.rt-party-compact-btn\')');
         expect(source).toContain('savePartyCompact(!loadPartyCompact())');
     });
 });

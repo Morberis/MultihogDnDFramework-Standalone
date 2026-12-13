@@ -137,6 +137,7 @@ export function buildDefaultSettings() {
         agentPanelBgOverlayStrength: 55,
 
         debugMode: false,
+        debugBenchEta: false,
         showReplySavedBanner: false,
 
         connectionSource: "default",
@@ -175,6 +176,7 @@ export function buildDefaultSettings() {
         rngEnabled: true,
 
         diceFunctionTool: false,
+        benchTriggerMode: 'tag',
 
         enablePortraits: true,
 

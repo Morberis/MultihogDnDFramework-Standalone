@@ -55,9 +55,12 @@ describe('derived managed Main', () => {
             setup: { version: 4, syspromptSnippetStates: { local: true } } })).toContain('Campaign-only');
     });
 
-    it('leaves Main unchanged when Multihog is paused or disabled', () => {
+    it('keeps the rest of Main when Multihog is paused or benching is disabled', () => {
         const content = buildManagedMainPrompt(raw, { enabled: true });
-        expect(buildManagedMainPrompt(raw, { enabled: false, paused: true })).toBe(content);
+        expect(buildManagedMainPrompt(raw, { enabled: true, paused: true })).toBe(content);
+        const disabled = buildManagedMainPrompt(raw, { enabled: false });
+        expect(disabled).toContain('<role>');
+        expect(disabled).not.toContain('<bench_rules>');
     });
 
     it('preserves the footer and applies only configured date/time formatting', () => {

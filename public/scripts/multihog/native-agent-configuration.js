@@ -14,6 +14,7 @@ import { AGENT_POLICY_CONTROLS, AGENT_POSITION_ROLES, AGENT_LOOKBACK_FIELDS, inv
 import { renderRuntimeStatus } from './runtime-status.js';
 import { GENERAL_CONFIGURATION_CONTROLS, renderGeneralConfiguration } from './general-configuration-contract.js';
 import { RNG_CONTROLS, RNG_FIELDS, rngMode, rngConfigurationChange, renderOnboardingRng } from './rng-configuration-contract.js';
+import { BENCH_TRIGGER_MODES } from './bench-contract.js';
 import { PORTRAIT_PROMPT_CONTROLS, PORTRAIT_PROMPT_READ_FIELDS, PORTRAIT_PROMPT_FIELDS, PORTRAIT_TEXT_FIELDS,
     validPortraitPromptValue, portraitPromptIntent } from './portrait-prompt-contract.js';
 import { IMAGE_PREFERENCE_CONTROLS, IMAGE_PREFERENCE_FIELDS, imagePreferenceChange, validImagePreferenceValue } from './image-preferences-contract.js';
@@ -25,6 +26,7 @@ import { narratorConfigurationComponent, readNarratorConfiguration, resolveNarra
 const controls = [
     ...GENERAL_CONFIGURATION_CONTROLS,
     ...RNG_CONTROLS,
+    ['rpg_bench_trigger_mode', 'benchTriggerMode', 'choice', BENCH_TRIGGER_MODES],
     ...PORTRAIT_PROMPT_CONTROLS,
     ...IMAGE_PREFERENCE_CONTROLS,
     ...NPC_CARD_CONTROLS,
@@ -293,7 +295,7 @@ export function bindNativeAgentConfiguration(root = globalThis.document, {
             }
             else node.value = reviewText && values.fullReviewStateMode
                 ? key === 'systemPromptTemplate' ? FULL_REVIEW_STATE_SYSTEM_PROMPT : FULL_REVIEW_USER_PROMPT_SUFFIX
-                : String(values[key] ?? defaultTrackerPrompts[key] ?? '');
+                : String(values[key] ?? defaultTrackerPrompts[key] ?? (key === 'benchTriggerMode' ? 'tag' : ''));
         }
         for (const [id, active] of [['rpg_tracker_lookback_numeric_row', !values.lookbackSinceLastUser],
             ['rpg_tracker_router_lookback_numeric_row', lookbackMode === 'fixed'], ['rt-agent-router-lookback-container', lookbackMode === 'fixed']]) {

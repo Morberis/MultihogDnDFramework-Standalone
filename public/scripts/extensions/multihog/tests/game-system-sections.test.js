@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { transformBaseSectionContent } from '../../../multihog/prompt-sections.js';
 import { findActiveUnlockedBaseOverride, isCyoaEnabled, isEffectiveSectionEnabled, isLocationMappingEnabled, setLocationMappingEnabled, LOCATION_MAPPING_SECTION_TAG } from '../src/state/section-enabled.js';
 
 describe('effective system-prompt section state', () => {
@@ -160,11 +161,10 @@ describe('effective system-prompt section state', () => {
     });
 });
 
-describe('bench ETA follows the live RNG mechanic', () => {
-    it('rewrites <bench_ETA_system> from diceFunctionTool and combat, not a single hard-coded roller', () => {
-        const sectionsSource = readFileSync(new URL('../../../multihog/prompt-sections.js', import.meta.url), 'utf8');
-        expect(sectionsSource).toContain('const useQueue = !settings.diceFunctionTool || inCombat');
-        expect(sectionsSource).toContain('call ${toolName} to resolve task success/failure');
-        expect(sectionsSource).toContain('pop a ${dieWord} from ${queueName} to resolve task success/failure');
+describe('backend bench resolution', () => {
+    it.each([true, false])('strips saved bench ETA rules with dice tool set to %s', diceFunctionTool => {
+        const oldPrompt = 'Keep party stats.\n<bench_ETA_system>Roll for the return.</bench_ETA_system>';
+        expect(transformBaseSectionContent('[PARTY]_mechanics', oldPrompt, { rngEnabled: true, diceFunctionTool }))
+            .toBe('<[PARTY]_mechanics>\nKeep party stats.\n</[PARTY]_mechanics>');
     });
 });

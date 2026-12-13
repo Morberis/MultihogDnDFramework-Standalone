@@ -9,6 +9,7 @@ import { readStoredMap, writeStoredMap } from '../lorebooks/map-store.js';
 import { applyVariantDerivedState, readVariantEffect, writeBranchVariantEffect, variantEffectNeedsRebuild } from './variant-effects.js';
 import { rebuildProfile } from './derived-rebuild.js';
 import { pruneVariantEffectData } from './effect-retention.js';
+import { commitBenchReturns, linkBenchDeparture } from './bench-timers.js';
 
 const copy = value => structuredClone(value);
 const hash = text => crypto.createHash('sha256').update(text).digest('hex');
@@ -99,7 +100,7 @@ export function captureBranchBaseline(database, { chatId, boundary, boundaryVari
             if (effect?.lore?.scopeId && effect.lore.scopeId !== scopeId) {
                 throw new ChatStateError('Branch effects belong to a different lore scope.', 'BRANCH_SCOPE_CONFLICT', 409);
             }
-            return { messageId: row.message_id, sourceRunId: row.source_run_id, selected: Boolean(row.selected), swipeId: Number(row.swipe_id),
+            return { messageId: row.message_id, variantId: row.variant_id, sourceRunId: row.source_run_id, selected: Boolean(row.selected), swipeId: Number(row.swipe_id),
                 payload: JSON.parse(row.payload_json), effect };
         });
         let profile = null;
@@ -138,14 +139,39 @@ export function cloneBranchState(database, { baseline, targetChatId, name, mutat
         usedNames.add(next.toLowerCase()); usedFiles.add(sanitize(`${next}.json`).toLowerCase()); bookMap[original] = next;
     }
     const subjectMap = Object.fromEntries((baseline.subjects || []).map(subject => [subject.id, crypto.randomUUID()]));
-    const actorIds = new Set(Object.keys(baseline.components.find(component => component.name === 'tracker')?.value.memoActorBindings || {}));
+    const tracker = baseline.components.find(component => component.name === 'tracker')?.value;
+    const actorIds = new Set(Object.keys(tracker?.memoActorBindings || {}));
+    const timerIds = new Set(Object.values(tracker?.benchTimerIds || {}));
+    const timersByVariant = new Map();
+    const departuresByVariant = new Map();
+    const readReturns = database.prepare('SELECT timer_id AS timerId FROM multihog_bench_returns WHERE variant_id = ?');
+    const readDepartures = database.prepare('SELECT timer_id AS timerId FROM multihog_bench_departures WHERE variant_id = ?');
     for (const subject of baseline.subjects || []) if (subject.source_kind === 'memo') actorIds.add(subject.source_key);
-    for (const row of baseline.effects) for (const [path, field] of Object.entries(row.effect?.components?.tracker?.fields || {})) {
-        if (path === 'memoActorBindings') for (const leaf of [field.before, field.after]) {
+    for (const row of baseline.effects) {
+        const fields = row.effect?.components?.tracker?.fields || {};
+        const returns = readReturns.all(row.variantId);
+        const departures = readDepartures.all(row.variantId);
+        if (returns.length) timersByVariant.set(row.variantId, returns);
+        if (departures.length) departuresByVariant.set(row.variantId, departures);
+        for (const { timerId } of [...returns, ...departures]) timerIds.add(timerId);
+        for (const leaf of [fields.memoActorBindings?.before, fields.memoActorBindings?.after]) {
             for (const id of Object.keys(leaf?.value || {})) actorIds.add(id);
         }
+        for (const leaf of [fields.benchTimerIds?.before, fields.benchTimerIds?.after]) {
+            for (const id of Object.values(leaf?.value || {})) timerIds.add(id);
+        }
     }
+    const readTimer = database.prepare('SELECT * FROM multihog_bench_timers WHERE chat_id = ? AND id = ?');
+    const timers = [...timerIds].map(id => readTimer.get(baseline.chatId, id)).filter(Boolean);
+    for (const timer of timers) actorIds.add(timer.member_id);
     const actorMap = Object.fromEntries([...actorIds].map(id => [id, crypto.randomUUID()]));
+    const insertTimer = database.prepare(`INSERT INTO multihog_bench_timers
+        (chat_id, id, member_id, member_label, task, benched_at, return_at, duration, dc, modifier, status, roll_result_json, created_at, updated_at,
+         original_return_at, is_early, trigger_duration)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const timer of timers) insertTimer.run(targetChatId, timer.id, actorMap[timer.member_id], timer.member_label,
+        timer.task, timer.benched_at, timer.return_at, timer.duration, timer.dc, timer.modifier,
+        timer.status, timer.roll_result_json, timer.created_at, timer.updated_at, timer.original_return_at, timer.is_early, timer.trigger_duration);
     const visualPathMap = Object.fromEntries(Object.entries(subjectMap).map(([source, target]) =>
         [`visualReferences.${source}`, `visualReferences.${target}`]));
     for (const subject of baseline.subjects || []) {
@@ -223,6 +249,10 @@ export function cloneBranchState(database, { baseline, targetChatId, name, mutat
                 .run(targetMessageId, row.swipeId, variantId);
         }
         if (!variantId) throw new ChatStateError('The branch variant could not be identified.', 'BRANCH_VARIANT_MISSING', 409);
+        commitBenchReturns(database, targetChatId, variantId, timersByVariant.get(row.variantId));
+        for (const { timerId } of departuresByVariant.get(row.variantId) || []) {
+            linkBenchDeparture(database, targetChatId, timerId, variantId);
+        }
         if (row.sourceRunId) database.prepare('UPDATE multihog_message_variants SET source_run_id=? WHERE id=?').run(row.sourceRunId, variantId);
         if (!row.effect) continue;
         const effect = remap(copy(row.effect));

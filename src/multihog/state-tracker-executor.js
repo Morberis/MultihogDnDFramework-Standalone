@@ -9,6 +9,7 @@ import {
     memoForTrackerContext,
     reconcileTrackerMemo,
     computeDelta,
+    extractBenchCommands,
 } from '../../public/scripts/extensions/multihog/memo-processor.js';
 import { MultihogStateError } from './errors.js';
 import { redactSecrets, resolveGenerationSecrets, resolveProviderEndpoint } from './provider-dispatch.js';
@@ -178,15 +179,18 @@ export async function executeStateTrackerJob({
     const cleaned = cleanTrackerOutput(text);
     const hasTaggedSection = /\[[^\]\/][^\]]*\][\s\S]*?\[\/[^\]]+\]/.test(cleaned);
     const noChanges = /^NO_CHANGES_DETECTED$/i.test(cleaned);
-    if (run.mode === 'manual' && !noChanges && (!cleaned || !hasTaggedSection)) {
+    const benchCommands = extractBenchCommands(cleaned);
+    const hasBenchCommands = composed.memoPolicy.modules?.party !== false && composed.memoPolicy.modules?.['benched party'] !== false
+        && benchCommands.unbenches.length;
+    if (run.mode === 'manual' && !noChanges && !hasTaggedSection && !hasBenchCommands) {
         throw new MultihogStateError('State Tracker returned no valid memo sections. Retry the task or stop it.',
             'TRACKER_INVALID_OUTPUT', 502);
     }
 
-    const parsed = extractStateTrackerRelationshipCommands(hasTaggedSection ? cleaned : '');
+    const parsed = extractStateTrackerRelationshipCommands(hasTaggedSection || hasBenchCommands ? cleaned : '');
     const memo = parsed.memo;
     const commands = composed.relationshipCommands === false ? [] : parsed.commands;
-    const merge = mergeTrackerMemo(composed.currentMemo, memo, { ...composed.memoPolicy,
+    const merge = mergeTrackerMemo(composed.currentMemo, memo, { ...composed.memoPolicy, allowBench: false,
         combatDefeatedUi: composed.trackerDocument.value.combatDefeatedUi || [] });
     const reconciled = reconcileTrackerMemo(merge.memo,
         composed.quests, { ...composed.memoPolicy, checkDeadlines: true });

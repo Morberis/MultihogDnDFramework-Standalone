@@ -4,6 +4,8 @@ import { resolvePromptMedia } from './prompt-attachments.js';
 import { resolveNarratorName } from './prompt-sources.js';
 import { commitNarratorTool, readNarratorToolResults } from './narrator-tool-store.js';
 import { createNarratorDiceTools, DICE_TOOL_NAMES } from './dice-tools.js';
+import { BENCH_TOOL_NAME } from '../../public/scripts/multihog/bench-contract.js';
+import { normalizeBenchRequest } from './bench-timers.js';
 import { buildToolInvocationMessage, resolveToolDisplayName } from '../../public/scripts/multihog/tool-invocation-format.js';
 import {
     composeNarratorMessages,
@@ -224,7 +226,18 @@ export async function executeNarratorJob({
     }
     const activeTools = { ...tools };
     for (const name of DICE_TOOL_NAMES) delete activeTools[name];
+    delete activeTools[BENCH_TOOL_NAME];
     Object.assign(activeTools, createNarratorDiceTools(run.promptSnapshot));
+    if (run.promptSnapshot.benchTriggerMode === 'tool' && run.promptSnapshot.benchTool) {
+        activeTools[BENCH_TOOL_NAME] = {
+            definition: run.promptSnapshot.benchTool,
+            execute(args) {
+                const request = normalizeBenchRequest(run.promptSnapshot.components?.tracker?.value || {}, args);
+                return request ? `Bench recorded for ${request.name} when this reply commits.`
+                    : 'Bench rejected. Provide a uniquely named party member, an errand, hours, and a DC.';
+            },
+        };
+    }
     const registeredTools = Object.entries(activeTools).map(([name, spec]) => spec.definition || ({
         type: 'function',
         function: { name, description: spec.description || name, parameters: spec.parameters || { type: 'object', properties: {} } },
@@ -381,6 +394,9 @@ export async function executeNarratorJob({
         for (const [toolIndex, pending] of pendingTools.entries()) {
             const call = { ...pending, id: pending.id || `${run.id}:${round}:${toolIndex}`, assistantContent };
             const handler = activeTools[call.name];
+            if (!handler && call.name === BENCH_TOOL_NAME) {
+                throw new MultihogStateError('Bench tool calls require Tool Call mode.', 'BENCH_TOOL_UNAVAILABLE', 409);
+            }
             if (!handler && DICE_TOOL_NAMES.includes(call.name)) {
                 throw new MultihogStateError('This dice tool is unavailable in the committed prompt.', 'DICE_TOOL_UNAVAILABLE', 409);
             }

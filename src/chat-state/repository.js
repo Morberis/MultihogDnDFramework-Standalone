@@ -23,7 +23,8 @@ import { userStateQuickCheckFailures } from '../user-state/quick-check.js';
 import { MAP_TABLES } from '../lorebooks/map-store.js';
 import { ENTITY_FIELDS_TABLES } from '../lorebooks/entity-fields.js';
 import { registerRecoveryLog, unregisterRecoveryLog } from '../user-state/recovery-log-registry.js';
-import { ensureMultihogSchema } from '../multihog/schema.js';
+import { backfillBenchReturnTimes, ensureMultihogSchema } from '../multihog/schema.js';
+import { commitBenchReturns, committedBenchRequests, commitPartyDepartures, parsePermanentDepartures } from '../multihog/bench-timers.js';
 import { recordLifecycleEvent } from '../multihog/lifecycle-events.js';
 import { applyVariantDerivedState, readVariantEffect, variantEffectNeedsRebuild } from '../multihog/variant-effects.js';
 import { queueDerivedRebuild, rebuildProfile, rewindDerivedTimeline } from '../multihog/derived-rebuild.js';
@@ -61,6 +62,7 @@ const RECOVERY_TABLES = Object.freeze([
     'chat_projection_tombstones',
     'chat_mutation_receipts', 'user_commit_ledger',
     'multihog_generation_runs', 'multihog_generation_jobs', 'multihog_message_variants', 'multihog_rebuild_profiles',
+    'multihog_bench_timers', 'multihog_bench_returns', 'multihog_bench_departures',
     'multihog_narrator_tools', 'multihog_provider_accounting',
     'multihog_utility_runs', 'multihog_image_jobs',
     'multihog_visual_subjects',
@@ -662,6 +664,9 @@ export class ChatStateRepository {
                         } catch (error) {
                             throw new Error(`${changeset.table}: ${error.message}`);
                         }
+                    }
+                    if (frame.changesets.some(change => change.table === 'multihog_bench_timers')) {
+                        backfillBenchReturnTimes(this.database);
                     }
                     this.database.exec('COMMIT');
                 } catch (error) {
@@ -1932,9 +1937,18 @@ export class ChatStateRepository {
                     runId, chat, messageId: run.assistant_message_id, mode: draft.mode,
                     payload: cleanAssistantPayload, interrupts, now,
                 });
+                const snapshot = parse(run.prompt_snapshot_json, {});
+                commitBenchReturns(this.database, chat.id, variantId, snapshot.benchReturns, { finalize: true, now });
+                const newText = String(cleanAssistantPayload.mes || '').slice(draft.mode === 'continue'
+                    ? String(snapshot.continuationPrefix ?? snapshot.chat?.messages?.find(message => message.id === snapshot.targetMessageId)?.payload?.mes ?? '').length : 0);
+                const benchRequests = committedBenchRequests(this.database, runId, snapshot, newText);
+                const permanentDepartures = parsePermanentDepartures(newText);
+                const nextRevision = Number(chat.revision) + 1;
+                const trackerRevision = commitPartyDepartures(this.database, { chatId: chat.id, variantId,
+                    requests: benchRequests, departures: permanentDepartures, mutationId, runId,
+                    messageId: run.assistant_message_id, chatRevision: nextRevision, now });
                 promoteNarratorToolEffects(this.database, { runId, chatId: chat.id, variantId, now });
                 this.database.prepare('DELETE FROM chat_stream_drafts WHERE draft_id = ?').run(draft.draft_id);
-                const nextRevision = Number(chat.revision) + 1;
                 this.database.prepare(`UPDATE chats SET revision = ?, projection_dirty = 1, updated_at = ? WHERE id = ?`)
                     .run(nextRevision, now, chat.id);
                 this.database.prepare(`UPDATE multihog_generation_jobs SET status = 'succeeded', output_json = ?,
@@ -1957,7 +1971,8 @@ export class ChatStateRepository {
                         chatRevision: nextRevision, mutationId, now, ...derived, payload: { loreChanged: derived.loreChanged } });
                 }
                 return { chatId: chat.id, revision: nextRevision, runId, messageId: run.assistant_message_id,
-                    variantId, status: 'streaming', jobs: jobIds, ...(derived || {}) };
+                    variantId, status: 'streaming', jobs: jobIds, ...(derived || {}),
+                    ...(trackerRevision ? { componentRevisions: { ...derived?.componentRevisions, tracker: trackerRevision } } : {}) };
             } });
         this.#projectSafely(response.chatId);
         return { ...response, ...this.#loadResponseIdentity(response.chatId, response.revision),

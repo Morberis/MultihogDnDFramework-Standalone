@@ -1290,6 +1290,16 @@ async function adoptCommittedDatabaseCampaign(chatId, { includeGlobal = false, f
         campaignRevisions.set(component, revision);
         components.push(component);
     }
+    const trackerDocument = data.campaign?.tracker;
+    if (trackerDocument && !components.includes('tracker') && Number(trackerDocument.revision) === campaignRevisions.get('tracker')) {
+        const tracker = campaignValues.tracker;
+        const actualEtas = trackerDocument.value?.debugBenchEtaByActorId;
+        if (JSON.stringify(tracker.debugBenchEtaByActorId) !== JSON.stringify(actualEtas)) {
+            if (actualEtas) tracker.debugBenchEtaByActorId = clone(actualEtas);
+            else delete tracker.debugBenchEtaByActorId;
+            components.push('tracker');
+        }
+    }
     if (history) { trackerHistoryRecords = history; trackerHistoryView = null; }
     const loreScopeChanged = loreScope.revision !== loreScopeRevision;
     loreScopeRevision = loreScope.revision;

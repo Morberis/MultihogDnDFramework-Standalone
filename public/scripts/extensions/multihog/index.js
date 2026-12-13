@@ -170,6 +170,11 @@ function syncPersistenceSafetyWarning(status = getStateStoreStatus()) {
 
 function onNativeConfigurationSaved({ keys = [] } = {}) {
     trackerPanel?.refreshSchedules();
+    if (keys.includes('debugBenchEta')) {
+        refreshRenderedView();
+        const chatId = getActiveDatabaseCampaignId();
+        if (chatId) void refreshCommittedCampaign(chatId).catch(error => console.error('[Multihog] Bench ETA refresh failed:', error));
+    }
     if (keys.some(key => NPC_CARD_FIELDS.includes(key))) { refreshPromptConfigurationViews(document); refreshRenderedView(); }
     if (keys.some(key => IMAGE_PREFERENCE_FIELDS.includes(key))) {
         refreshRenderedView();

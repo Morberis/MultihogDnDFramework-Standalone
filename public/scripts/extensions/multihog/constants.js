@@ -77,7 +77,7 @@ ${ATTACK_TOTAL_FORMULA_HINT}
 
 For spells: output ONE \`Spells:\` line per spell level. Do NOT merge multiple levels onto one line with pipes.
 
-[PARTY] is the active roster (max 5 + {{user}}). Temporary separations are handled by the separate [BENCHED PARTY] module via [BENCH]/[UNBENCH] commands — do NOT remove members from [PARTY] for benching, and do NOT output [PARTY] on a turn where your only roster change is benching someone (output [BENCH] only; code removes them). If [BENCHED PARTY] is disabled, separations are just narration and nothing here changes.
+[PARTY] is the active roster (max 5 + {{user}}). The server records temporary departures before the State Tracker runs. Omit [PARTY] if only the departure changed.
 
 TRIGGERS:
 - ADD a new member if you see (X joins the party.)
@@ -101,33 +101,13 @@ Status: Healthy
 [/PARTY]
 
 SPELL AND ABILITY USE: track PARTY spell slots and ability use accurately.`,
-  'benched party': `Members temporarily separated from {{user}} while reunion remains plausible. Code moves their full [PARTY] stat sheet automatically — never output stat blocks here.
+  'benched party': `Members temporarily separated from {{user}}. The server records departures and moves their full [PARTY] sheets.
 
-Output [BENCHED PARTY] only when a bench or unbench occurs this turn; otherwise omit entirely. Always close the block: \`[/BENCHED PARTY]\`. Do NOT also output [PARTY] on a bench/unbench turn — code handles roster moves. If other [PARTY] members had real changes (HP, gear, status, etc.), output [PARTY] for those changes only; still do not list the benched/unbenched member there.
+When a benched member physically reunites with {{user}}, emit [UNBENCH] Name inside a closed [BENCHED PARTY] block. An overdue absence or rescue hook alone is still a separation. Omit the block on other turns. If other active members' stats changed, update those members in [PARTY].
 
-One command per line inside the block:
-- [BENCH] Name — reason   — member separates. Name may be first name only (e.g. Robin) or full header (Robin (Class)). Reason required; derive from narrative.
-- [UNBENCH] Name— member reunites with {{user}} on-screen.
-
-Infer benching/reunion from the narrative — no GM annotation exists for either. Bias toward under-triggering on bench: brief scene absence is NOT a bench. Wrong bench is worse than a missed one (missed benches self-heal on a later turn).
-
-Permanent removal uses *(Left the party: Name — reason)* from the [PARTY] module, not these commands. NEVER REMOVE A CHARACTER FROM [PARTY] WITHOUT SEEING THIS STRING IN THE NARRATIVE; if someone (or {{user}}) leaves, use [BENCH], not removal of [PARTY] members.
-
-Example (bench only — no [PARTY] output):
-[BENCHED PARTY]
-[BENCH] Gareth — stayed at the lodging to rest and study
-[/BENCHED PARTY]
-
-Example (reunite only):
 [BENCHED PARTY]
 [UNBENCH] Gareth
-[/BENCHED PARTY]
-
-Bench ETAs: If it is clearly implied in the narrative when a character may return, incorporate an ETA in the [BENCH] line itself, appended after the reason, using the format [BENCH] Name — reason — ETA: [when]. Only include the ETA segment when the narrative gives a real signal (a stated day, a duration, or an explicit "back by X"); do not fabricate a timeframe if the story is vague. Omit the ETA segment entirely rather than guessing — an absent ETA is always safer than a wrong one, consistent with the existing bias toward under-triggering.
-
-The ETA must always be an explicit timestamp, e.g. "Day 1, HH:MM", or "17/10/2002, HH:MM." Only [UNBENCH] when the character physically reunites with {{user}}, not simply when the ETA date has been met.
-
-ETA [BENCH] example: Status: Benched (08:08 AM, Day 1, separated to investigate the docks and meet back at Day 1, 12:10 AM)`,
+[/BENCHED PARTY]`,
   combat: `Active enemies and temporary allied NPCs in combat. Track the current COMBAT ROUND starting from 1. Decrement buff/debuff durations by 1 each round.
 
 Track turn order on a single Initiative/Turn Order: line directly beneath COMBAT ROUND X, sorted strictly highest-to-lowest (descending). Include [PARTY] members by name and roll on the Initiative/Turn Order: line ONLY — never create stat blocks for [PARTY] members under ENEMIES: or NON-PARTY ALLIES:.
@@ -597,13 +577,10 @@ Status: Condition
 [/PARTY]
 
 <leaving_vs_benching>
-Only permanent departure needs annotation: death, explicit final farewell, defection, or any closure ruling out reunion → narrate, then *(Left the party: Name — reason)* (exact string; hard delete).
-- Never for temporary separation, however dramatic. Temporary/contactable = Benched (the common case).
+For a permanent departure (death, explicit final farewell, defection, or any closure ruling out reunion), narrate it and write *(Left the party: Name — reason)* for permanent removal.
+- Use party benching for temporary separations when reunion remains plausible.
 - Upon rejoin, don't declare stats again; only narrate unbenching.
 </leaving_vs_benching>
-<bench_ETA_system>
-On benching, estimate a return ETA. Just before return (never once already in-scene), call RollTheDice to resolve task success/failure — DC by task difficulty + character suitability. Critical failure = injured return, no return, or similarly severe outcome. This roll is mandatory, always pre-return.
-</bench_ETA_system>
 </[PARTY]_mechanics>
 
 <resting>
@@ -966,13 +943,10 @@ Status: Condition
 [/PARTY]
 
 <leaving_vs_benching>
-Only permanent departure needs annotation: death, explicit final farewell, defection, or any closure ruling out reunion → narrate, then *(Left the party: Name — reason)* (exact string; hard delete).
-- Never for temporary separation, however dramatic. Temporary/contactable = Benched (the common case).
+For a permanent departure (death, explicit final farewell, defection, or any closure ruling out reunion), narrate it and write *(Left the party: Name — reason)* for permanent removal.
+- Use party benching for temporary separations when reunion remains plausible.
 - Upon rejoin, don't declare stats again; only narrate unbenching.
 </leaving_vs_benching>
-<bench_ETA_system>
-On benching, estimate a return ETA. Just before return (never once already in-scene), pop a d20 from [RNG_QUEUE v7.0] to resolve task success/failure — DC by task difficulty + character suitability. Critical failure = injured return, no return, or similarly severe outcome. This pop is mandatory, always pre-return.
-</bench_ETA_system>
 </[PARTY]_mechanics>
 
 <resting>

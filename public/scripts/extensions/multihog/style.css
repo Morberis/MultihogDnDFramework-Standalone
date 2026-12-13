@@ -1727,31 +1727,26 @@
     display: none;
 }
 
-/* PARTY compact mode: portrait, name, and HP only. */
-.rt-party-compact .rt-entity-sub-line,
-.rt-party-compact .rt-spell-row,
-.rt-party-compact .rt-multi-marker-row,
-.rt-party-compact .rt-card-item,
-.rt-party-compact .rt-card-kv,
-.rt-party-compact .rt-benched-panel {
+/* Compact active party members to their portrait, name, and HP. */
+.rt-party-compact :is(.rt-entity-sub-line, .rt-spell-row, .rt-multi-marker-row, .rt-card-item, .rt-card-kv):not(:where(.rt-benched-panel *)) {
     display: none !important;
 }
 
-.rt-party-compact .rt-entity-container {
+.rt-party-compact .rt-entity-container:not(:where(.rt-benched-panel *)) {
     align-items: center;
     padding: 3px 0;
 }
 
-.rt-party-compact .rt-entity-portrait-container {
+.rt-party-compact .rt-entity-portrait-container:not(:where(.rt-benched-panel *)) {
     width: 40px;
     height: 40px;
 }
 
-.rt-party-compact .rt-entity-portrait-placeholder {
+.rt-party-compact .rt-entity-portrait-placeholder:not(:where(.rt-benched-panel *)) {
     font-size: 18px;
 }
 
-.rt-party-compact .rt-entity-row {
+.rt-party-compact .rt-entity-row:not(:where(.rt-benched-panel *)) {
     padding: 2px 0;
 }
 
@@ -2089,7 +2084,9 @@
     border: none;
     padding: 0;
     cursor: pointer;
-    width: 48px;
+    width: max-content;
+    min-width: 48px;
+    max-width: 100%;
     flex-shrink: 0;
     opacity: 0.82;
     transition: opacity 0.15s, transform 0.15s;
@@ -2143,11 +2140,17 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 48px;
+    max-width: 100%;
 }
 
 .rt-benched-chip.active .rt-benched-chip-name {
     color: #e8b060;
+}
+
+.rt-benched-chip-eta {
+    font-size: 0.66em;
+    color: var(--rt-text-muted);
+    white-space: nowrap;
 }
 
 .rt-benched-expanded-card {

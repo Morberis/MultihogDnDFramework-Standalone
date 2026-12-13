@@ -224,6 +224,42 @@ export function ensureMultihogSchema(database) {
         ) STRICT;
         CREATE INDEX IF NOT EXISTS multihog_variants_message
             ON multihog_message_variants(message_id, created_at);
+        CREATE TABLE IF NOT EXISTS multihog_bench_timers (
+            chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+            id TEXT NOT NULL,
+            member_id TEXT NOT NULL,
+            member_label TEXT NOT NULL,
+            task TEXT NOT NULL,
+            benched_at INTEGER CHECK (benched_at >= 0),
+            return_at INTEGER CHECK (return_at >= 0),
+            duration INTEGER NOT NULL CHECK (duration > 0),
+            dc INTEGER NOT NULL CHECK (dc BETWEEN 5 AND 30),
+            modifier INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'BENCHED' CHECK (status IN ('BENCHED', 'PENDING_RESOLUTION', 'OVERDUE', 'RESOLVED')),
+            roll_result_json TEXT CHECK (roll_result_json IS NULL OR json_valid(roll_result_json)),
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            original_return_at INTEGER NOT NULL DEFAULT -1 CHECK (original_return_at >= -1),
+            is_early INTEGER NOT NULL DEFAULT 0 CHECK (is_early IN (0, 1)),
+            trigger_duration INTEGER NOT NULL DEFAULT 0 CHECK (trigger_duration >= 0),
+            PRIMARY KEY (chat_id, id)
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS multihog_bench_returns (
+            chat_id TEXT NOT NULL,
+            timer_id TEXT NOT NULL,
+            variant_id TEXT NOT NULL REFERENCES multihog_message_variants(id) ON DELETE CASCADE,
+            PRIMARY KEY (chat_id, timer_id, variant_id),
+            FOREIGN KEY (chat_id, timer_id) REFERENCES multihog_bench_timers(chat_id, id) ON DELETE CASCADE
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS multihog_bench_returns_variant ON multihog_bench_returns(variant_id);
+        CREATE TABLE IF NOT EXISTS multihog_bench_departures (
+            chat_id TEXT NOT NULL,
+            timer_id TEXT NOT NULL,
+            variant_id TEXT NOT NULL REFERENCES multihog_message_variants(id) ON DELETE CASCADE,
+            PRIMARY KEY (chat_id, timer_id, variant_id),
+            FOREIGN KEY (chat_id, timer_id) REFERENCES multihog_bench_timers(chat_id, id) ON DELETE CASCADE
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS multihog_bench_departures_variant ON multihog_bench_departures(variant_id);
         CREATE TABLE IF NOT EXISTS multihog_variant_selection (
             message_id TEXT PRIMARY KEY REFERENCES chat_messages(message_id) ON DELETE CASCADE,
             variant_id TEXT NOT NULL REFERENCES multihog_message_variants(id) ON DELETE CASCADE,
@@ -286,6 +322,23 @@ export function ensureMultihogSchema(database) {
             created_at INTEGER NOT NULL
         ) STRICT;
     `);
+    const timerColumns = new Set(database.prepare('PRAGMA table_info(multihog_bench_timers)').all().map(row => row.name));
+    if (!timerColumns.has('original_return_at')) {
+        const ownTx = !database.isTransaction;
+        if (ownTx) database.exec('BEGIN IMMEDIATE');
+        try {
+            database.exec(`
+                ALTER TABLE multihog_bench_timers ADD COLUMN original_return_at INTEGER NOT NULL DEFAULT -1 CHECK (original_return_at >= -1);
+                ALTER TABLE multihog_bench_timers ADD COLUMN is_early INTEGER NOT NULL DEFAULT 0 CHECK (is_early IN (0, 1));
+                ALTER TABLE multihog_bench_timers ADD COLUMN trigger_duration INTEGER NOT NULL DEFAULT 0 CHECK (trigger_duration >= 0);
+            `);
+            backfillBenchReturnTimes(database);
+            if (ownTx) database.exec('COMMIT');
+        } catch (error) {
+            if (ownTx) database.exec('ROLLBACK');
+            throw error;
+        }
+    }
     const subjectTable = database.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'multihog_visual_subjects'").get();
     if (subjectTable?.sql && !subjectTable.sql.includes("'scene'")) {
         const ownTx = !database.isTransaction;
@@ -311,4 +364,10 @@ export function ensureMultihogSchema(database) {
             throw error;
         }
     }
+}
+
+/** Unanchored timers keep the -1 sentinel until a world clock is available. */
+export function backfillBenchReturnTimes(database) {
+    database.exec(`UPDATE multihog_bench_timers SET original_return_at = return_at
+        WHERE original_return_at = -1 AND return_at IS NOT NULL`);
 }

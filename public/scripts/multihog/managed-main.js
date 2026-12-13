@@ -3,6 +3,7 @@ import { applyChatSetup } from '../extensions/multihog/src/state/chat-setup.js';
 import { findActiveUnlockedBaseOverride, isBaseSectionEnabled } from '../extensions/multihog/src/state/section-enabled.js';
 import { extractTopLevelSections, isBlankSectionContent, normalizeSectionOrder, transformBaseSectionContent } from './prompt-sections.js';
 import { buildModulesInstructionText } from './module-prompt.js';
+import { applyBenchPromptRules, benchTriggerMode } from './bench-contract.js';
 
 function fillDefaults(target, defaults) {
     for (const [key, value] of Object.entries(defaults)) {
@@ -50,5 +51,5 @@ export function buildManagedMainPrompt(rawText, values = {}) {
         content = content.replace(/.*RollTheDice(?:D100)?.*\n?/gi, '')
             .replace(/.*\[RNG_QUEUE(?:_d100)?\s+v[\d.]+[^\]]*\].*\n?/gi, '');
     }
-    return content.replace(/\n{3,}/g, '\n\n').trim();
+    return applyBenchPromptRules(content.replace(/\n{3,}/g, '\n\n'), benchTriggerMode(settings));
 }

@@ -229,13 +229,10 @@ Status: Condition
 [/PARTY]
 
 <leaving_vs_benching>
-Only permanent departure needs annotation: death, explicit final farewell, defection, or any closure ruling out reunion → narrate, then *(Left the party: Name — reason)* (exact string; hard delete).
-- Never for temporary separation, however dramatic. Temporary/contactable = Benched (the common case).
+For a permanent departure (death, explicit final farewell, defection, or any closure ruling out reunion), narrate it and write *(Left the party: Name — reason)* for permanent removal.
+- Use party benching for temporary separations when reunion remains plausible.
 - Upon rejoin, don't declare stats again; only narrate unbenching.
 </leaving_vs_benching>
-<bench_ETA_system>
-On benching, estimate a return ETA. Just before return (never once already in-scene), call RollTheDice to resolve task success/failure — DC by task difficulty + character suitability. Critical failure = injured return, no return, or similarly severe outcome. This roll is mandatory, always pre-return.
-</bench_ETA_system>
 </[PARTY]_mechanics>
 
 <resting>

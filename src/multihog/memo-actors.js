@@ -67,9 +67,18 @@ export function memoHistoryValue(tracker) {
     const bindings = validateMemoActorBindings(tracker.memoActorBindings || {});
     const combatDefeatedUi = combatArchive(tracker.combatDefeatedUi === undefined ? [] : tracker.combatDefeatedUi);
     const quests = questArchive(tracker.quests === undefined ? [] : tracker.quests);
-    return Object.keys(bindings).length || combatDefeatedUi.length || quests.length
+    const benchTimerIds = historyBenchTimerIds(tracker.benchTimerIds);
+    return Object.keys(bindings).length || combatDefeatedUi.length || quests.length || benchTimerIds
         ? { version: 2, memo: tracker.currentMemo ?? '', memoActorBindings: bindings,
+            ...(benchTimerIds ? { benchTimerIds } : {}),
             ...(combatDefeatedUi.length ? { combatDefeatedUi } : {}), ...(quests.length ? { quests } : {}) } : tracker.currentMemo ?? '';
+}
+
+function historyBenchTimerIds(value) {
+    if (value === undefined) return undefined;
+    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length > 512
+        || Object.entries(value).some(([actorId, timerId]) => !uuid.test(actorId) || typeof timerId !== 'string' || !uuid.test(timerId))) fail();
+    return value;
 }
 
 function questArchive(value) {
@@ -92,6 +101,7 @@ export function memoHistoryText(value) {
     if (typeof value === 'string') return value;
     if (!value || value.version !== 2 || typeof value.memo !== 'string') fail();
     validateMemoActorBindings(value.memoActorBindings);
+    historyBenchTimerIds(value.benchTimerIds);
     combatArchive(value.combatDefeatedUi === undefined ? [] : value.combatDefeatedUi);
     questArchive(value.quests === undefined ? [] : value.quests);
     return value.memo;
@@ -101,6 +111,7 @@ export function decodeMemoHistory(value) {
     if (typeof value === 'string') return { memo: value, memoActorBindings: reconcileMemoActorBindings({}, value), combatDefeatedUi: [], quests: [] };
     if (!value || value.version !== 2 || typeof value.memo !== 'string') fail();
     return { memo: value.memo, memoActorBindings: validateMemoActorBindings(value.memoActorBindings),
+        benchTimerIds: historyBenchTimerIds(value.benchTimerIds),
         combatDefeatedUi: combatArchive(value.combatDefeatedUi === undefined ? [] : value.combatDefeatedUi),
         quests: questArchive(value.quests === undefined ? [] : value.quests) };
 }

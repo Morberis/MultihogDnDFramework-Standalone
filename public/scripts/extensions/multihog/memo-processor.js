@@ -390,12 +390,13 @@ export function deduplicateMemo(memo, { debugMode = false } = {}) {
  * matching section in the current memo. New sections are appended.
  * If the AI output contains no bracket tags at all, the current memo is preserved.
  */
-export function mergeTrackerMemo(currentMemo, aiOutput, { modules = {}, combatDefeatedUi = [], debugMode = false } = {}) {
+export function mergeTrackerMemo(currentMemo, aiOutput, { modules = {}, combatDefeatedUi = [], debugMode = false, allowBench = true } = {}) {
     const settings = { modules, debugMode, combatDefeatedUi: Array.isArray(combatDefeatedUi) ? structuredClone(combatDefeatedUi) : [] };
     const result = memo => ({ memo, combatDefeatedUi: settings.combatDefeatedUi });
     const benchCommands = benchCommandsEnabled(modules)
         ? extractBenchCommands(aiOutput)
         : { benches: [], unbenches: [] };
+    if (!allowBench) benchCommands.benches = [];
 
     const matches = [...aiOutput.matchAll(MEMO_BLOCK_PATTERN)];
 
@@ -425,7 +426,7 @@ export function mergeTrackerMemo(currentMemo, aiOutput, { modules = {}, combatDe
         const tagKey = tag.toUpperCase();
         const newContent = match[2].trim();
 
-        if (tagKey === 'BENCHED PARTY' && isBenchCommandOnlyContent(newContent)) {
+        if (tagKey === 'BENCHED PARTY' && (!allowBench || isBenchCommandOnlyContent(newContent))) {
             if (settings.debugMode) {
                 console.log(`[RPG Tracker] mergeMemo: [${tag}] command-only — deferring to applyBenchCommands`);
             }
@@ -601,7 +602,7 @@ export const stripCompletedQuestsFromMemo = stripArchivedQuestsFromMemo;
 // Strip any leading bullet before matching so formatting drift doesn't cause the
 // command to be missed entirely and fall through to literal-block persistence.
 const LEADING_BULLET_RX = /^\s*[-*+•–—]\s*(?=\[)/;
-const BENCH_CMD_RX = /^\[BENCH\]\s*(.+?)(?:\s*[—–-]\s*(.+))?$/i;
+const BENCH_CMD_RX = /^(?:\[BENCH\]|Benched:)\s*(.+?)(?:(?:\s*[—–]\s*|\s+-\s+)(.+))?$/i;
 const UNBENCH_CMD_RX = /^\[UNBENCH\]\s*(.+)$/i;
 
 function stripLeadingBullet(line) {
@@ -633,21 +634,16 @@ function isBenchCommandOnlyContent(content) {
     if (!content || /^(?:REMOVED|EXPIRED|CLEARED|NONE)$/i.test(content.trim())) return false;
     const lines = content.trim().split('\n').map(l => stripLeadingBullet(l.trim())).filter(Boolean);
     if (!lines.length) return false;
-    return lines.every(l => /^\[(?:BENCH|UNBENCH)\]/i.test(l));
+    return lines.every(line => BENCH_CMD_RX.test(line) || UNBENCH_CMD_RX.test(line));
 }
 
 function resolveMemberEntry(entries, queryName) {
-    const q = (queryName || '').trim().toLowerCase();
+    const q = memberNameKey(queryName);
     if (!q) return null;
-    for (const entry of entries) {
-        if (memberNameKey(entry.name) === q) return entry;
-    }
-    for (const entry of entries) {
-        const nk = memberNameKey(entry.name);
-        if (nk.startsWith(q + ' ') || nk.startsWith(q + '(')) return entry;
-        if (entry.name.toLowerCase().startsWith(q)) return entry;
-    }
-    return null;
+    const exact = entries.filter(entry => memberNameKey(entry.name) === q);
+    if (exact.length) return exact.length === 1 ? exact[0] : null;
+    const matches = entries.filter(entry => memberNameKey(entry.name).startsWith(q));
+    return matches.length === 1 ? matches[0] : null;
 }
 
 function rebuildPartyBlockContent(entries) {
@@ -688,11 +684,6 @@ function clearBenchedStatus(entry) {
     return { name: entry.name, lines };
 }
 
-function getBenchTimestamp(memo) {
-    const timeBlock = parseMemoBlockContent(memo, 'TIME');
-    return extractCurrentTimeStr(timeBlock) || '';
-}
-
 function blockContentFromMemo(memo, tag) {
     return parseMemoBlockContent(memo, tag) ?? '';
 }
@@ -700,6 +691,27 @@ function blockContentFromMemo(memo, tag) {
 function findMemberEntry(blockContent, queryName) {
     if (!blockContent) return null;
     return resolveMemberEntry(splitPartyMemberEntries(blockContent), queryName);
+}
+
+export function findActivePartyMember(memo, name) {
+    return findMemberEntry(blockContentFromMemo(memo, 'PARTY'), name);
+}
+
+export function removeDepartedPartyMembers(memo, names) {
+    let updated = memo;
+    const tags = ['PARTY', 'BENCHED PARTY'];
+    for (const name of names) {
+        const entries = tags.flatMap(tag => splitPartyMemberEntries(blockContentFromMemo(updated, tag)));
+        const member = resolveMemberEntry(entries, name);
+        if (!member) continue;
+        for (const tag of tags) {
+            const body = blockContentFromMemo(updated, tag);
+            if (!splitPartyMemberEntries(body).some(entry => entry.name === member.name)) continue;
+            const { blockContent, removed, empty } = removeMemberFromBlock(body, member.name);
+            if (removed) updated = empty ? stripMemoBlock(updated, tag) : replaceMemoBlock(updated, tag, blockContent);
+        }
+    }
+    return updated;
 }
 
 function benchedMemberKeys(memo) {
@@ -737,8 +749,6 @@ export function applyBenchCommands(priorMemo, memo, commands) {
     if (!commands?.benches?.length && !commands?.unbenches?.length) return memo || '';
 
     let result = memo || '';
-    const timeStr = getBenchTimestamp(result) || getBenchTimestamp(priorMemo);
-
     for (const { name, reason } of commands.benches) {
         const resultParty = blockContentFromMemo(result, 'PARTY');
         const priorParty = blockContentFromMemo(priorMemo, 'PARTY');
@@ -756,9 +766,7 @@ export function applyBenchCommands(priorMemo, memo, commands) {
 
         if (!removed) continue;
 
-        const statusText = reason
-            ? `Benched (${timeStr || 'unknown time'}, ${reason})`
-            : `Benched (${timeStr || 'unknown time'})`;
+        const statusText = `Benched (${stripBenchEta(reason) || 'away'})`;
         const benchedEntry = setEntryStatus(removed, statusText);
 
         let benchedContent = blockContentFromMemo(result, 'BENCHED PARTY') || blockContentFromMemo(priorMemo, 'BENCHED PARTY');
@@ -899,40 +907,39 @@ function buildMemberLookup(blockContent) {
     return map;
 }
 
-/**
- * Replaces [BENCHED PARTY] full stat entries with compact name + Status lines for LLM
- * context injection only. Never call this on the persisted memo.
- *
- * Gate rule: only the member name (from the HP header line) and the Status: line survive.
- * Combat/Gear/Attr/etc. are discarded entirely — not rewritten, not re-labeled.
- * @param {string} memo
- * @returns {string}
- */
-export function compactBenchedPartyForContext(memo, { modules = {} } = {}) {
-    if (modules['benched party'] === false) {
+function stripBenchEta(task) {
+    return String(task || '')
+        .replace(/\s*(?:[—–-]\s*)?\bETA\s*:.*$/i, '')
+        .replace(/\s+and\s+(?:meet|come|be)\s+back\s+(?:at|by)\s+(?:Day\s+\d+|\d{1,2}[\/:]).*$/i, '')
+        .trim();
+}
+
+export function benchedPartyEntries(memo) {
+    const body = blockContentFromMemo(memo, 'BENCHED PARTY');
+    return splitPartyMemberEntries(body).map(entry => {
+        const status = entry.lines.find(line => /^status:/i.test(line))?.replace(/^status:\s*/i, '')
+            || entry.lines[0]?.match(/:\s*(Benched\b.*)$/i)?.[1] || '';
+        const task = status.match(/^Benched(?:\s*\((.*)\)|\s*[—–-]\s*(.*))$/i);
+        const reason = (task?.[1] || task?.[2] || '')
+            .replace(/^(?:(?:\d{1,2}:\d{2}(?:\s*[AP]M)?\s*,\s*)?(?:Day\s+\d+|\d{1,2}\/\d{1,2}\/\d{2,4})(?:\s*,\s*\d{1,2}:\d{2}(?:\s*[AP]M)?)?|unknown time)(?:\s*,\s*|$)/i, '');
+        return { ...entry, task: stripBenchEta(reason) };
+    });
+}
+
+/** For prompt context only. Keep the member name and errand, omitting the stored sheet. */
+export function compactBenchedPartyForContext(memo, { modules = {}, gm = false, overdueBenchNames = [] } = {}) {
+    if (modules['benched party'] === false || modules.party === false) {
         return stripMemoBlock(memo, 'BENCHED PARTY');
     }
 
     const content = parseMemoBlockContent(memo, 'BENCHED PARTY');
     if (!content || /^(?:REMOVED|EXPIRED|CLEARED|NONE)$/i.test(content)) return memo || '';
 
-    const compactLines = [];
-    for (const entry of splitPartyMemberEntries(content)) {
-        let status = '';
-        for (const line of entry.lines) {
-            if (/^status:/i.test(line)) {
-                status = line.replace(/^status:\s*/i, '').trim();
-                break;
-            }
-        }
-        if (!status) {
-            const inline = entry.lines[0]?.match(/:\s*(Benched\s*\([^)]*\)|Benched\b.*)$/i);
-            status = inline ? inline[1].trim() : 'Benched';
-        }
-        compactLines.push(`- ${entry.name}: ${status}`);
-    }
-
-    if (!compactLines.length) return memo || '';
+    const overdue = new Set(overdueBenchNames);
+    const compactLines = benchedPartyEntries(memo).map(({ name, task }) => gm
+        ? `- ${name} (Benched${overdue.has(name) ? ' — OVERDUE' : task ? ` — ${task}` : ''})`
+        : `- ${name}: Benched${task ? ` (${task})` : ''}`);
+    if (!compactLines.length) return stripMemoBlock(memo, 'BENCHED PARTY');
     return replaceMemoBlock(memo, 'BENCHED PARTY', compactLines.join('\n'));
 }
 
@@ -1036,7 +1043,7 @@ export function memoForGmContext(memo, policy = {}) {
     const noMarkers = stripped
         .replace(/\(\([^)]*\)\)/g, '')
         .replace(/ {2,}/g, ' ');
-    return compactBenchedPartyForContext(noMarkers, policy);
+    return compactBenchedPartyForContext(noMarkers, { ...policy, gm: true });
 }
 
 // ── Legacy quest text format ───────────────────────────────────────────────────

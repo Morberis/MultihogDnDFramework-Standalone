@@ -1,16 +1,20 @@
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 import { AppStateRepository } from '../src/app-state/repository.js';
+import { maintainRecoveryBases } from '../src/app-state/backup.js';
 import { ChatStateRepository } from '../src/chat-state/repository.js';
 import { LorebookRepository } from '../src/lorebooks/repository.js';
 import { GenerationCoordinator } from '../src/multihog/generation-coordinator.js';
 import { composeStateTrackerMessages, executeStateTrackerJob } from '../src/multihog/state-tracker-executor.js';
 import { MultihogRepository } from '../src/multihog/repository.js';
+import { recoverUserStateDatabase } from '../src/user-state/recovery.js';
 import { MULTIHOG_COMPONENTS } from '../public/scripts/multihog/schema-registry.js';
+import { composeNarratorMessages } from '../public/scripts/multihog/prompt-snapshot.js';
 
 const SECRET = 'sk-test-secret-value';
 
@@ -83,7 +87,7 @@ describe('server-owned State Tracker execution', () => {
         });
     }
 
-    function finalizeTurn() {
+    function finalizeTurn(mes = 'Cormac follows the gravel lip downstream.') {
         const queued = queue();
         const pre = multihog.claimNextJob();
         multihog.completeJob({ jobId: pre.id, leaseToken: pre.leaseToken });
@@ -92,7 +96,7 @@ describe('server-owned State Tracker execution', () => {
         chats.finalizeGeneration({
             runId: queued.runId, jobId: narrator.id, leaseToken: narrator.leaseToken,
             mutationId: 'finalize-tracker-turn',
-            payload: { name: 'Narrator', is_user: false, mes: 'Cormac follows the gravel lip downstream.' },
+            payload: { name: 'Narrator', is_user: false, mes },
         });
         return queued;
     }
@@ -206,6 +210,114 @@ describe('server-owned State Tracker execution', () => {
             .toContain('Day 1, 06:00');
     });
 
+    test('schedules a committed GM bench tag, rolls at the due minute, and reuses the result on retry and swipe', async () => {
+        multihog.commitComponent({ scope: 'global', scopeId: 'current', component: 'global-config',
+            expectedRevision: 0, mutationId: 'disable-unrelated-agents',
+            operations: ['routerEnabled', 'mapUpdaterEnabled', 'mapEvolutionEnabled'].map(path => ({ type: 'set', path, value: false })) });
+        const writeMemo = (value, mutationId) => multihog.commitComponent({
+            scope: 'campaign', scopeId: chat.chatId, component: 'tracker', mutationId,
+            expectedRevision: multihog.getComponent('campaign', chat.chatId, 'tracker').revision,
+            operations: [{ type: 'set', path: 'currentMemo', value }],
+        });
+        writeMemo('[TIME]\nDay 1, 06:00\n[/TIME]\n[PARTY]\nGarrick: 20/20 HP\nKey Skills: Perception +2\n[/PARTY]', 'seed-party');
+        await maintainRecoveryBases(chats);
+        const earlyRng = jest.spyOn(Math, 'random').mockReturnValue(0);
+        let first;
+        try {
+            first = finalizeTurn('Garrick heads for the mill. *(Benched: Garrick — scouting the mill | ETA: 2h | DC: 14)*');
+        } finally {
+            earlyRng.mockRestore();
+        }
+        expect(multihog.getComponent('campaign', chat.chatId, 'tracker').value).toHaveProperty('benchTimerIds');
+        const work = async text => new GenerationCoordinator(multihog, { chats, lore, directories, readSecret,
+            provider: scriptedProvider([{ type: 'delta', text }]) }).waitForIdle();
+        await work('NO_CHANGES_DETECTED');
+        const departureRun = multihog.getGenerationRun(first.runId);
+        expect(departureRun.promptSnapshot.benchTriggerMode).toBe('tag');
+        expect(departureRun.promptSnapshot.benchTool).toBeUndefined();
+        expect(departureRun.jobs.find(job => job.kind === 'map-and-relationships')).toMatchObject({ status: 'succeeded', error: null });
+        const tracker = multihog.getComponent('campaign', chat.chatId, 'tracker').value;
+        const [[memberId, timerId]] = Object.entries(tracker.benchTimerIds);
+        expect(tracker.benchEtaByActorId).toEqual({ [memberId]: 480 });
+        expect(tracker).not.toHaveProperty('debugBenchEtaByActorId');
+        multihog.commitComponent({ scope: 'global', scopeId: 'current', component: 'global-config',
+            expectedRevision: multihog.getComponent('global', 'current', 'global-config').revision, mutationId: 'show-debug-bench-eta',
+            operations: [{ type: 'set', path: 'debugBenchEta', value: true }] });
+        expect(multihog.getComponent('campaign', chat.chatId, 'tracker').value.debugBenchEtaByActorId)
+            .toEqual({ [memberId]: { returnAt: 420, early: true } });
+        expect(multihog.getStoredComponent('campaign', chat.chatId, 'tracker').value).not.toHaveProperty('benchEtaByActorId');
+        expect(multihog.getStoredComponent('campaign', chat.chatId, 'tracker').value).not.toHaveProperty('debugBenchEtaByActorId');
+        const readTimer = () => multihog.database.prepare('SELECT * FROM multihog_bench_timers WHERE chat_id = ? AND id = ?')
+            .get(chat.chatId, timerId);
+        expect(readTimer()).toMatchObject({ member_id: memberId, task: 'scouting the mill', benched_at: 360,
+            return_at: 420, original_return_at: 480, is_early: 1, dc: 14, modifier: 2, status: 'BENCHED', roll_result_json: null });
+        const profileId = multihog.getGenerationRun(first.runId).profile.id;
+        const freeze = (mutationId, options = {}) => {
+            const identity = chats.getLoadIdentity(chat.chatId);
+            const queued = chats.queueGeneration({ chatId: chat.chatId, expectedRevision: identity.revision,
+                loadToken: identity.loadToken, mutationId, profileId, userMessage: { name: 'Player', is_user: true, mes: 'I wait.' },
+                ...options });
+            const pre = multihog.claimNextJob({ kinds: ['pre-prompt-context'] });
+            multihog.completeJob({ jobId: pre.id, leaseToken: pre.leaseToken });
+            new GenerationCoordinator(multihog).runOnce();
+            return multihog.getGenerationRun(queued.runId);
+        };
+        writeMemo(tracker.currentMemo.replace('06:00', '06:59'), 'one-minute-early');
+        const early = freeze('before-return');
+        expect(early.promptSnapshot.benchReturns).toBeUndefined();
+        expect(early.promptSnapshot.components.tracker.value).not.toHaveProperty('debugBenchEtaByActorId');
+        const earlyPrompt = JSON.stringify(composeNarratorMessages(early.promptSnapshot));
+        expect(earlyPrompt).toContain('Garrick (Benched — scouting the mill)');
+        expect(earlyPrompt).not.toContain('Perception +2');
+        expect(earlyPrompt).not.toContain('ETA: 2h');
+        expect(readTimer().roll_result_json).toBeNull();
+        multihog.abortGeneration(early.id);
+
+        writeMemo(tracker.currentMemo.replace('06:00', '07:00'), 'at-return-minute');
+        const due = freeze('due-return');
+        const [returnCheck] = due.promptSnapshot.benchReturns;
+        const rollResult = JSON.parse(readTimer().roll_result_json);
+        const { roll } = rollResult;
+        expect(readTimer().status).toBe('PENDING_RESOLUTION');
+        expect(returnCheck.text).toContain('TIMING: Returned EARLY (after 1h of an expected 2h).');
+        expect(returnCheck.text).toContain(`rolled ${roll} + 2 = ${roll + 2} vs DC 14`);
+        expect(composeNarratorMessages(due.promptSnapshot).at(-1)).toMatchObject({ role: 'system', content: expect.stringContaining(returnCheck.text) });
+        multihog.abortGeneration(due.id);
+        close(); open();
+        const retry = freeze('retry-return');
+        expect(retry.promptSnapshot.benchReturns).toEqual([returnCheck]);
+        const narrator = multihog.claimNextJob({ kinds: ['narrator'] });
+        const finalized = chats.finalizeGeneration({ runId: retry.id, jobId: narrator.id, leaseToken: narrator.leaseToken,
+            mutationId: 'commit-return', payload: { name: 'Narrator', mes: 'News arrives from the mill.' } });
+        await work('NO_CHANGES_DETECTED');
+        expect(multihog.getGenerationRun(retry.id).jobs.map(({ kind, status, error }) => ({ kind, status, error })))
+            .not.toContainEqual(expect.objectContaining({ status: 'waiting_retry' }));
+        close();
+        fs.writeFileSync(path.join(directories.root, 'user-state.sqlite3'), 'corrupt disposable test database');
+        recoverUserStateDatabase(directories);
+        open();
+
+        const identity = chats.getLoadIdentity(chat.chatId);
+        const branch = chats.branchChat({ sourceChatId: chat.chatId, throughMessageId: finalized.messageId,
+            targetChatId: randomUUID(), name: 'Mill branch', expectedRevision: identity.revision, loadToken: identity.loadToken,
+            mutationId: 'branch-return' });
+        const branchTracker = multihog.getComponent('campaign', branch.chatId, 'tracker').value;
+        const [[branchMemberId, branchTimerId]] = Object.entries(branchTracker.benchTimerIds);
+        expect(branchMemberId).not.toBe(memberId);
+        const branchResolution = multihog.database.prepare(`SELECT t.member_id, t.roll_result_json FROM multihog_bench_timers t
+            JOIN multihog_bench_returns r ON r.chat_id = t.chat_id AND r.timer_id = t.id
+            JOIN multihog_variant_selection s ON s.variant_id = r.variant_id
+            WHERE t.chat_id = ? AND t.id = ?`).get(branch.chatId, branchTimerId);
+        expect(branchResolution).toEqual({ member_id: branchMemberId, roll_result_json: JSON.stringify(rollResult) });
+
+        const swipe = freeze('swipe-return', { mode: 'swipe', targetMessageId: finalized.messageId });
+        expect(swipe.promptSnapshot.benchReturns).toEqual([returnCheck]);
+        multihog.abortGeneration(swipe.id);
+        const later = freeze('after-return');
+        expect(later.promptSnapshot.benchReturns).toBeUndefined();
+        expect(JSON.parse(readTimer().roll_result_json)).toEqual(rollResult);
+    });
+
     function claimTracker() {
         const queued = finalizeTurn();
         new GenerationCoordinator(multihog, { chats, lore }).runOnce();
@@ -213,6 +325,43 @@ describe('server-owned State Tracker execution', () => {
         expect(job).not.toBeNull();
         return { queued, job };
     }
+
+    test('registers the GM bench tool only in tool mode and commits one bench from duplicate calls', async () => {
+        multihog.commitComponent({ scope: 'campaign', scopeId: chat.chatId, component: 'campaign-config',
+            expectedRevision: 0, mutationId: 'tool-bench-mode',
+            operations: [{ type: 'set', path: 'benchTriggerMode', value: 'tool' }] });
+        multihog.commitComponent({ scope: 'global', scopeId: 'current', component: 'global-config',
+            expectedRevision: 0, mutationId: 'tool-test-agents',
+            operations: ['routerEnabled', 'mapUpdaterEnabled', 'mapEvolutionEnabled'].map(path => ({ type: 'set', path, value: false })) });
+        multihog.commitComponent({ scope: 'campaign', scopeId: chat.chatId, component: 'tracker',
+            expectedRevision: 1, mutationId: 'seed-tool-party',
+            operations: [{ type: 'set', path: 'currentMemo', value: '[TIME]\nDay 1, 06:00\n[/TIME]\n[PARTY]\nGarrick: 20/20 HP\nSera: 20/20 HP\n[/PARTY]' }] });
+        const queued = queue();
+        let narratorRound = 0;
+        const argumentsJson = JSON.stringify({ name: 'Garrick', task: 'scouting the mill', eta_hours: 6, dc: 14 });
+        const requests = [];
+        await new GenerationCoordinator(multihog, { chats, lore, directories, readSecret, provider: {
+            async *dispatch(request) {
+                if (request.purpose !== 'narrator') {
+                    yield { type: 'delta', text: '[BENCHED PARTY]\n[BENCH] Sera — watching the road\n[/BENCHED PARTY]' };
+                } else {
+                    requests.push(request);
+                    if (narratorRound++ === 0) {
+                        for (const id of ['bench-1', 'bench-2']) yield { type: 'tool_call', id, name: 'BenchPartyMember', arguments: argumentsJson };
+                    } else {
+                        yield { type: 'delta', text: 'Garrick leaves. *(Benched: Sera — watching the road | ETA: 1h | DC: 12)*' };
+                    }
+                }
+                yield { type: 'done' };
+            },
+        } }).waitForIdle();
+        expect(multihog.getGenerationRun(queued.runId).status).toBe('finalized');
+        expect(requests[0].tools.map(tool => tool.function.name)).toContain('BenchPartyMember');
+        expect(JSON.stringify(requests[0].messages)).not.toContain('ETA: 6h');
+        expect(multihog.database.prepare('SELECT member_label, task, original_return_at, dc FROM multihog_bench_timers WHERE chat_id = ?').all(chat.chatId))
+            .toEqual([{ member_label: 'Garrick', task: 'scouting the mill', original_return_at: 720, dc: 14 }]);
+        expect(multihog.getComponent('campaign', chat.chatId, 'tracker').value.currentMemo).toMatch(/\[PARTY\]\s+(?:- )?Sera: 20\/20 HP/);
+    });
 
     function manualRequest(options = { mode: 'direct', instruction: 'Set time to morning.' }) {
         const profile = multihog.saveGenerationProfile({ name: 'Manual Tracker', provider: 'openrouter',

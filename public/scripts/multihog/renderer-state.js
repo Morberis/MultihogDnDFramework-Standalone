@@ -40,6 +40,12 @@ export function createRendererStateReader({ read = readStateComponent, identity 
         },
         onboarding: () => Object.freeze({ ...read('global-config', { fields: ONBOARDING_GLOBAL_FIELDS }).value,
             ...campaign('scheduler', ONBOARDING_SCHEDULER_FIELDS) }),
+        benchEtas: () => {
+            if (identity().state !== 'loaded') return Object.freeze({});
+            return Object.freeze({ ...read('global-config', { fields: ['debugBenchEta'] }).value,
+                ...campaign('tracker', ['memoActorBindings', 'benchEtaByActorId', 'debugBenchEtaByActorId']),
+                ...campaign('scheduler', ['useDdMmYyFormat', 'use24hTime']) });
+        },
         visual: () => Object.freeze({ ...read('global-config', { fields: ['enablePortraits'] }).value,
             ...campaign('tracker', ['memoActorBindings']), ...campaign('visual', RENDERER_VISUAL_FIELDS) }),
         barBackground: (id, fallback, percentage = null) => id
@@ -52,6 +58,7 @@ const reader = createRendererStateReader();
 export const readRendererConfiguration = fields => reader.configuration(fields);
 export const readOnboardingConfiguration = () => reader.onboarding();
 export const readRendererVisual = () => reader.visual();
+export const readRendererBenchEtas = () => reader.benchEtas();
 export const getBarBackground = (...args) => reader.barBackground(...args);
 export const getBarShowAsPercentage = id => reader.barPercentage(id);
 export const getBarAnimateChanges = (...args) => reader.barAnimation(...args);

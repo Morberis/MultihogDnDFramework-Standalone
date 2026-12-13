@@ -33,7 +33,7 @@ const COMPONENT_KEYS = Object.freeze({
     [MULTIHOG_COMPONENTS.TRACKER]: Object.freeze([
         'currentMemo', 'combatDefeatedUi', 'lastDelta', 'quests',
         'playerCharacter', 'npcRelationshipMax', 'npcRelationshipValues', 'npcRelationshipLog',
-        'memoActorBindings',
+        'memoActorBindings', 'benchEtaByActorId', 'debugBenchEtaByActorId',
     ]),
     [MULTIHOG_COMPONENTS.SCHEDULER]: Object.freeze([
         'routerLastRunChatLength', 'routerLastRunAt', 'routerCompletedPasses', 'mapUpdaterLastRunChatLength',
@@ -65,7 +65,7 @@ const COMPONENT_KEYS = Object.freeze({
     [MULTIHOG_COMPONENTS.COMPANION]: Object.freeze(['adventureCompanion']),
     [MULTIHOG_COMPONENTS.CAMPAIGN_CONFIG]: Object.freeze([
         'syspromptSectionOrder', 'syspromptModules', 'cyoaConfig', 'narrativePacing',
-        'npcRelationshipBars', 'rngEnabled', 'diceFunctionTool', 'diceD100Mode',
+        'npcRelationshipBars', 'rngEnabled', 'diceFunctionTool', 'diceD100Mode', 'benchTriggerMode',
         'rngToolD20', 'rngToolD100', 'rngQueueD20', 'rngQueueD100',
         'systemPromptTemplate', 'userPromptSuffix', 'modules', 'blockOrder', 'stockPrompts',
         'modulePageSizes', 'routerCampaignPrefix', 'routerLookback',
@@ -94,7 +94,7 @@ export const GLOBAL_CONFIG_KEYS = Object.freeze([
     'combatCompletionPresetId', 'combatConnectionProfileId', 'combatProfileAutoSwitch', 'completionPresetId',
     'connectionProfileId', 'connectionSource', 'ctxWorldInfo', 'customFields',
     'customSysprompt', 'customSyspromptLibrary', 'customTheme', 'cyoaVisualConfig',
-    'dayNightCycleEnabled', 'debugMode', 'directPromptContext', 'displayGroups',
+    'dayNightCycleEnabled', 'debugMode', 'debugBenchEta', 'directPromptContext', 'displayGroups',
     'displayGroupsEnabled', 'displayGroupsShowGaps', 'enablePortraits', 'enabled',
     'experimentalNpcImport', 'fontSize', 'fullAuditMaxTokens', 'fullReviewStateMode',
     'fullViewSections', 'gameCartridges', 'gameSystemDatabase', 'gameSystemWizardCompletionPresetId',

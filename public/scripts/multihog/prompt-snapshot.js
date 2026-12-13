@@ -7,6 +7,7 @@
  */
 
 import { buildCyoaModeBlock, STATE_MEMO_INJECT_PREAMBLE } from '../extensions/multihog/constants.js';
+import { memoForGmContext } from '../extensions/multihog/memo-processor.js';
 import { stripSupersededChoicesFromChatPrompt } from '../extensions/multihog/src/features/cyoa-prompt-history.js';
 import {
     buildDungeonRealityInjection,
@@ -25,6 +26,7 @@ import { resolvePromptSettings } from './managed-main.js';
 import { RNG_DEFAULTS } from './rng-configuration-contract.js';
 import { scenarioContext } from './scenario-context.js';
 import { LEGACY_PROMPT_IDS, legacyPromptContributions } from './sillytavern-legacy-prompts.js';
+import { applyBenchPromptRules, BENCH_TOOL_NAME, benchTriggerMode, hideBenchTagTiming } from './bench-contract.js';
 
 export const RNG_QUEUE_LEN = 12;
 export const RNG_QUEUE_VERSION = 'v7.0';
@@ -34,7 +36,7 @@ export const RNG_QUEUE_TAG_D100 = `[RNG_QUEUE_d100 ${RNG_QUEUE_VERSION}]`;
 export const SYSTEM_CONTRIBUTION_KINDS = Object.freeze([
     'managed-main', 'character', 'scenario-context', 'persona',
 ]);
-export const POST_HISTORY_CONTRIBUTION_KINDS = Object.freeze(['jailbreak']);
+export const POST_HISTORY_CONTRIBUTION_KINDS = Object.freeze(['jailbreak', 'bench-returns']);
 export const USER_CORE_CONTRIBUTION_KINDS = Object.freeze([
     'player-character', 'npc-relations', 'narrative-pacing', 'cyoa', 'rng',
     'memo', 'quests', 'footer-reminder', 'maps', 'lore', 'world-progression',
@@ -87,12 +89,8 @@ export function expandPromptMacros(value, snapshot) {
     return String(value ?? '').split('{{user}}').join(user).split('{{char}}').join(char);
 }
 
-export function memoForPrompt(memo) {
-    return String(memo || '')
-        .replace(/\[QUESTS\][\s\S]*?\[\/QUESTS\]/gi, '')
-        .replace(/\(\([^)]*\)\)/g, '')
-        .replace(/ {2,}/g, ' ')
-        .trim();
+export function memoForPrompt(memo, policy) {
+    return memoForGmContext(memo, policy);
 }
 
 function isCombatActive(memo) {
@@ -294,7 +292,10 @@ export function composePromptContributions(snapshot, options = {}) {
         if (item) contributions.push(item);
     };
 
-    add('managed-main', managedMain(source, settings));
+    const main = managedMain(source, settings);
+    const trigger = Object.hasOwn(source, 'benchTriggerMode') ? source.benchTriggerMode
+        : settings.benchTriggerMode && benchTriggerMode(settings);
+    add('managed-main', applyBenchPromptRules(main, trigger));
     const legacySlots = new Set(source.promptManager?.legacyPrompts?.map(prompt => prompt.identifier));
     const scenario = source.chat?.metadata?.multihogScenario;
     if (typeof scenario?.context === 'string') {
@@ -335,7 +336,7 @@ export function composePromptContributions(snapshot, options = {}) {
         add('rng', rngParts.join('\n'));
     }
     if (enabled && memo) {
-        add('memo', `${STATE_MEMO_INJECT_PREAMBLE}\n\n## TRACKER STATE 0 (Current)\n${memoForPrompt(memo)}`);
+        add('memo', `${STATE_MEMO_INJECT_PREAMBLE}\n\n## TRACKER STATE 0 (Current)\n${memoForPrompt(memo, { ...settings, overdueBenchNames: source.overdueBenchNames })}`);
         if (settings.syspromptModules?.quests !== false) add('quests', formatQuests(memo));
         add('footer-reminder', footerReminder(settings, source));
     }
@@ -352,6 +353,7 @@ export function composePromptContributions(snapshot, options = {}) {
             add('lore', loreText);
         }
     }
+    if (enabled && source.benchReturns?.length) add('bench-returns', source.benchReturns.map(result => result.text).join('\n\n'));
 
     return { contributions, settings, rng };
 }
@@ -368,7 +370,7 @@ function chatMessages(snapshot, resolveMedia) {
     for (const message of snapshot.chat?.messages || []) {
         const payload = asObject(message.payload || message);
         if (payload.is_system && Array.isArray(payload.extra?.tool_invocations)) {
-            const invocations = payload.extra.tool_invocations.filter(item => item && item.name);
+            const invocations = payload.extra.tool_invocations.filter(item => item?.name && item.name !== BENCH_TOOL_NAME);
             if (!invocations.length) continue;
             let content = '';
             if (out.length && out.at(-1)._isToolIntermediary) {
@@ -409,7 +411,7 @@ function chatMessages(snapshot, resolveMedia) {
         if (!text(adjusted.mes) && !adjusted.is_user) continue;
         out.push({
             role: adjusted.is_user ? 'user' : (adjusted.is_system ? 'system' : 'assistant'),
-            content: String(adjusted.mes || ''),
+            content: adjusted.is_user ? String(adjusted.mes || '') : hideBenchTagTiming(adjusted.mes),
             ...(adjusted.media?.length ? { media: adjusted.media } : {}),
             ...(payload.extra?.is_tool_intermediary ? { _isToolIntermediary: true } : {}),
         });

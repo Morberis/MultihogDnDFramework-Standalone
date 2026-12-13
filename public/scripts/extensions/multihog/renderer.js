@@ -1,4 +1,5 @@
-import { readRendererConfiguration, readOnboardingConfiguration, readRendererVisual, getBarBackground, getBarShowAsPercentage, getBarAnimateChanges } from '../../multihog/renderer-state.js';
+import { readRendererConfiguration, readOnboardingConfiguration, readRendererVisual, readRendererBenchEtas, getBarBackground, getBarShowAsPercentage, getBarAnimateChanges } from '../../multihog/renderer-state.js';
+import { formatInWorldTime } from '../../multihog/time-format.js';
 import { lookupCustomPortraitSrc } from './portrait-storage.js';
 import { findMemoActorId } from '../../multihog/memo-actor-identity.js';
 import { escapeHtml, decodeHtml, highlightParens, highlightNumbers, parseInWorldTime, isRestTimeUnset, formatTimeDiff, isArchivedQuestStatus, questHasEffectiveDeadline, isEmergentQuest, getQuestMood } from './memo-processor.js';
@@ -2757,12 +2758,19 @@ function renderBenchedPartyPanel(benchedContent, isPanelCollapsed, expandedNames
         });
     }
 
+    const timing = readRendererBenchEtas();
     const chips = roster.map(({ name, status }) => {
         const isOpen = expandedNames.has(name);
         const tooltip = status ? `${name}: ${status}` : name;
+        const actorId = findMemoActorId(timing.memoActorBindings, name);
+        const actual = timing.debugBenchEta ? timing.debugBenchEtaByActorId?.[actorId] : null;
+        const minutes = actual?.returnAt ?? timing.benchEtaByActorId?.[actorId];
+        const eta = Number.isSafeInteger(minutes)
+            ? `ETA · ${formatInWorldTime(minutes, timing)}${actual?.early ? ' · Early return' : ''}` : '';
         const chipHtml = `<button class="rt-benched-chip${isOpen ? ' active' : ''}" data-benched-toggle="${escapeHtml(name)}" title="${escapeHtml(tooltip)}">
             <span class="rt-benched-chip-portrait">${renderPortraitHtml(name)}</span>
             <span class="rt-benched-chip-name">${escapeHtml(name.split(' ')[0])}</span>
+            ${eta ? `<span class="rt-benched-chip-eta">${escapeHtml(eta)}</span>` : ''}
         </button>`;
         const expandedHtml = isOpen
             ? `<div class="rt-benched-expanded-card">${fullCardByName[name] || ''}</div>`

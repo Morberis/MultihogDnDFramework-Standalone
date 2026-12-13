@@ -3,6 +3,7 @@ import { ChatStateError } from '../chat-state/errors.js';
 import { MultihogStateError } from './errors.js';
 import { applyVariantDerivedState, resetVariantEffectForRebuild } from './variant-effects.js';
 import { queuePostTurnPipeline } from './post-turn-pipeline.js';
+import { benchDeparturesForVariant, parsePermanentDepartures } from './bench-timers.js';
 import { pruneHistoryWithinTransaction, HISTORY_RETENTION_BYTES } from '../user-state/history-retention.js';
 import { MULTIHOG_COMPONENTS } from '../../public/scripts/multihog/schema-registry.js';
 
@@ -69,7 +70,7 @@ export function rewindDerivedTimeline(database, { chatId, ordinal, now }) {
 
 /** Queue chronological, dependency-linked re-derivation without regenerating any message text. */
 export function queueDerivedRebuild(database, { chatId, ordinal, revision, profile, mutationId, now }) {
-    const messages = database.prepare(`SELECT m.message_id, m.ordinal, s.variant_id FROM chat_messages m
+    const messages = database.prepare(`SELECT m.message_id, m.ordinal, m.payload_json, s.variant_id FROM chat_messages m
         JOIN multihog_variant_selection s ON s.message_id = m.message_id WHERE m.chat_id = ? AND m.ordinal >= ?
         AND coalesce(json_extract(m.payload_json, '$.is_user'), 0) = 0 AND coalesce(json_extract(m.payload_json, '$.is_system'), 0) = 0
         AND coalesce(json_extract(m.payload_json, '$.extra.is_tool_intermediary'), 0) = 0
@@ -98,7 +99,10 @@ export function queueDerivedRebuild(database, { chatId, ordinal, revision, profi
             dependencies_json, input_revisions_json, payload_json, attempt_count, created_at, updated_at)
             VALUES (?, ?, ?, 'derived-rebuild-context', 1, 'queued', ?, '{}', ?, 0, ?, ?)`)
             .run(contextId, runId, chatId, JSON.stringify(predecessor ? [predecessor] : []), JSON.stringify(payload), now, now);
-        const jobs = queuePostTurnPipeline(database, { runId, chatId, inputRevisions: { chat: revision }, predecessorJobId: contextId, now, payload });
+        const benchRequests = benchDeparturesForVariant(database, message.variant_id);
+        const permanentDepartures = parsePermanentDepartures(JSON.parse(message.payload_json).mes);
+        const jobs = queuePostTurnPipeline(database, { runId, chatId, inputRevisions: { chat: revision }, predecessorJobId: contextId, now, payload,
+            partyDepartures: { ...(benchRequests.length ? { benchRequests } : {}), ...(permanentDepartures.length ? { permanentDepartures } : {}) } });
         predecessor = jobs['world-progression-recheck'];
         turns.push({ messageId: message.message_id, variantId: message.variant_id });
     }
