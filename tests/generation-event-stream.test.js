@@ -150,7 +150,7 @@ describe('durable generation event streams', () => {
         let draft;
         streamGenerationEvents(request, response, source, 'run-1', { readPreview: () => draft });
         draft = { revision: 1, payload: { mes: 'Live text' } };
-        jest.advanceTimersByTime(33);
+        jest.advanceTimersByTime(17);
         expect(response.body).toContain('event: generation:preview\ndata: {"revision":1,"payload":{"mes":"Live text"}}');
         expect(getRun).toHaveBeenCalledTimes(1);
         const body = response.body;

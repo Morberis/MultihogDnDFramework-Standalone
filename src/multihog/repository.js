@@ -298,6 +298,7 @@ function applyOperations(current, operations) {
 export class MultihogRepository {
     constructor(userRoot, options = {}) {
         this.userRoot = userRoot;
+        this.companionStreams = new Map();
         this.testHooks = options.testHooks || {};
         this.memoHistoryRetentionBytes = options.memoHistoryRetentionBytes ?? HISTORY_RETENTION_BYTES;
         if (!Number.isSafeInteger(this.memoHistoryRetentionBytes) || this.memoHistoryRetentionBytes < 0
@@ -2043,7 +2044,28 @@ export class MultihogRepository {
         const row = this.database.prepare('SELECT * FROM multihog_utility_runs WHERE id = ?')
             .get(String(runId || ''));
         if (!row) throw new MultihogStateError('Utility generation run not found.', 'UTILITY_RUN_NOT_FOUND', 404);
-        return { ...utilityRow(row), providerAccounting: readProviderAccounting(this.database, 'utility', row.id) };
+        const run = { ...utilityRow(row), providerAccounting: readProviderAccounting(this.database, 'utility', row.id) };
+        if (row.caller_id === 'companion-turn' && ['queued', 'running'].includes(row.status)) {
+            const content = this.readCompanionStream(row.id);
+            if (content) run.stream = { content };
+        } else {
+            this.companionStreams.delete(row.id);
+        }
+        return run;
+    }
+
+    publishCompanionStream({ runId, leaseToken, content }) {
+        const row = this.database.prepare('SELECT caller_id, status, lease_token FROM multihog_utility_runs WHERE id = ?')
+            .get(String(runId || ''));
+        if (row?.caller_id !== 'companion-turn' || row.status !== 'running' || row.lease_token !== leaseToken) return;
+        const text = String(content || '');
+        this.companionStreams.set(String(runId), Buffer.byteLength(text) <= 256 * 1024
+            ? text : text.slice(-256 * 1024));
+        while (this.companionStreams.size > 32) this.companionStreams.delete(this.companionStreams.keys().next().value);
+    }
+
+    readCompanionStream(runId) {
+        return this.companionStreams.get(runId) || '';
     }
 
     recordProviderAccounting(context, event) {
@@ -2051,6 +2073,7 @@ export class MultihogRepository {
     }
 
     advanceCompanionRun({ runId, leaseToken, progress, delay = 0 }) {
+        this.companionStreams.delete(String(runId || ''));
         return commitGenerationMutation(this, { mutationId: `companion-step:${runId}:${leaseToken}`,
             request: { action: 'companion.advance', runId, progress, delay }, apply: () => {
                 saveCompanionProgress(this.database, { runId, leaseToken, progress, delay });

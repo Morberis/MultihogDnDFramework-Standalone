@@ -4,6 +4,7 @@ import { getChatStateRepository } from '../chat-state/registry.js';
 import { MULTIHOG_COMPONENTS } from '../../public/scripts/multihog/schema-registry.js';
 import { MultihogStateError } from '../multihog/errors.js';
 import { companionRunStatus } from '../multihog/companion-run.js';
+import { openEventStream, startPreviewFrames, writeEvent } from '../multihog/generation-event-stream.js';
 import { readConnectionCatalog } from '../multihog/connection-catalog.js';
 import { readNativeGenerationProfile } from '../multihog/native-profile-capture.js';
 import { getLorebookRepository } from '../lorebooks/registry.js';
@@ -352,6 +353,34 @@ router.get('/companion/active', (request, response) => {
     try {
         response.set('Cache-Control', 'no-store');
         response.json({ run: companionRunStatus(repositoryFor(request).getActiveCompanionRun(String(request.query.chatId || ''))) });
+    } catch (error) { sendError(response, error); }
+});
+
+router.get('/utility/:runId/preview', (request, response) => {
+    try {
+        const repository = repositoryFor(request);
+        const run = repository.getUtilityRun(request.params.runId);
+        if (run.callerId !== 'companion-turn') return response.sendStatus(404);
+        if (['succeeded', 'cancelled', 'failed'].includes(run.status)) return response.sendStatus(204);
+        openEventStream(response);
+        let lastContent;
+        const stopPreviews = startPreviewFrames(() => {
+            if (response.writableNeedDrain) return;
+            const content = repository.readCompanionStream(run.id);
+            if (content === lastContent) return;
+            lastContent = content;
+            writeEvent(response, 'companion:preview', content);
+        });
+        const heartbeat = setInterval(() => {
+            if (response.writableNeedDrain) return;
+            response.write(': heartbeat\n\n');
+            response.flush?.();
+        }, 15_000);
+        heartbeat.unref?.();
+        response.once('close', () => {
+            stopPreviews();
+            clearInterval(heartbeat);
+        });
     } catch (error) { sendError(response, error); }
 });
 

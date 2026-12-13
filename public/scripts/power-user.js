@@ -120,7 +120,7 @@ export const power_user = {
     show_user_prompt_bias: true,
     markdown_escape_strings: '',
     chat_truncation: 100,
-    streaming_fps: 30,
+    streaming_fps: 60,
     smooth_streaming: false,
     smooth_streaming_no_think: false,
     smooth_streaming_speed: 50,

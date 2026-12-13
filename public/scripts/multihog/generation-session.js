@@ -221,14 +221,23 @@ export function createGenerationSession({
     function observe(session, stream) {
         session.stream?.close();
         session.stream = stream;
+        let frame = null;
+        let pendingPreview;
+        const paintPreview = () => {
+            frame = null;
+            if (!owns(session) || session.stream !== stream) return;
+            session.preview = pendingPreview;
+            if (!renderPreview(session)) session.preview = null;
+        };
         void (async () => {
             try {
                 for await (const event of stream.events()) {
                     if (!owns(session) || session.stream !== stream) break;
                     if (event.type === 'generation:snapshot') snapshot(session, event.data);
                     if (event.type === 'generation:preview' && event.data?.payload) {
-                        session.preview = event.data;
-                        if (!renderPreview(session)) session.preview = null;
+                        pendingPreview = event.data;
+                        if (typeof requestAnimationFrame !== 'function') paintPreview();
+                        else frame ??= requestAnimationFrame(paintPreview);
                     }
                     if (event.type === 'generation:error') {
                         throw Object.assign(new Error(event.data?.error || 'Generation connection failed.'),
@@ -237,7 +246,10 @@ export function createGenerationSession({
                     // Durable snapshots describe completion. Do not treat a lifecycle event for
                     // another run or the Narrator's finalization as the whole turn's terminal state.
                 }
-            } catch (error) { if (session.stream === stream) failed(session, error); } finally { stream.close(); }
+            } catch (error) { if (session.stream === stream) failed(session, error); } finally {
+                if (frame !== null) cancelAnimationFrame(frame);
+                stream.close();
+            }
         })();
     }
     function attach(session, run) {

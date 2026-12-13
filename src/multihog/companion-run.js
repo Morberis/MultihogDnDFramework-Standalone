@@ -12,6 +12,7 @@ export function companionRunStatus(run) {
         attempts: run.attempts, nextAttemptAt: run.nextAttemptAt, error: run.error,
         createdAt: run.createdAt, updatedAt: run.updatedAt, completedAt: run.completedAt,
         providerAccounting: publicProviderAccounting(run.providerAccounting),
+        stream: run.status === 'running' ? run.stream || null : null,
         output: ['succeeded', 'cancelled'].includes(run.status) ? run.output : null };
 }
 const hash = text => crypto.createHash('sha256').update(text).digest('hex');

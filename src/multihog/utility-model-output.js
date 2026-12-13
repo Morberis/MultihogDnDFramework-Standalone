@@ -22,6 +22,7 @@ export async function collectUtilityOutput(provider, request) {
         }
         if (event.type === 'delta' && event.text) {
             account(event.text); content += event.text;
+            request.onTextDelta?.(event.text, content);
         } else if (event.type === 'reasoning' && event.text) {
             account(event.text); reasoning += event.text;
         } else if (event.type === 'tool_call') {

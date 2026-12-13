@@ -2,7 +2,7 @@ import { publicPromptAccounting } from './prompt-accounting.js';
 import { publicProviderAccounting } from './provider-accounting.js';
 
 const TERMINAL_RUN_STATUSES = new Set(['finalized', 'failed', 'aborted', 'barrier_failed']);
-const PREVIEW_FRAME_MS = 33;
+const PREVIEW_FRAME_MS = 1000 / 60;
 
 export function isTerminalGenerationStatus(status) {
     return TERMINAL_RUN_STATUSES.has(String(status || ''));
@@ -70,11 +70,27 @@ export function collectGenerationEventBatch(repository, runId, after = 0) {
     };
 }
 
-function writeEvent(response, event, data, id = null) {
+export function writeEvent(response, event, data, id = null) {
     if (id != null) response.write(`id: ${id}\n`);
     response.write(`event: ${event}\n`);
     response.write(`data: ${JSON.stringify(data)}\n\n`);
     response.flush?.();
+}
+
+export function startPreviewFrames(publish) {
+    publish();
+    const timer = setInterval(publish, PREVIEW_FRAME_MS);
+    timer.unref?.();
+    return () => clearInterval(timer);
+}
+
+export function openEventStream(response) {
+    response.status(200);
+    response.setHeader('Content-Type', 'text/event-stream');
+    response.setHeader('Cache-Control', 'no-cache, no-transform');
+    response.setHeader('Connection', 'keep-alive');
+    response.setHeader('X-Accel-Buffering', 'no');
+    response.flushHeaders?.();
 }
 
 /**
@@ -90,24 +106,19 @@ export function streamGenerationEvents(request, response, repository, runId, opt
     const pollIntervalMs = Math.max(50, Number(options.pollIntervalMs) || 500);
     const heartbeatMs = Math.max(1_000, Number(options.heartbeatMs) || 15_000);
 
-    response.status(200);
-    response.setHeader('Content-Type', 'text/event-stream');
-    response.setHeader('Cache-Control', 'no-cache, no-transform');
-    response.setHeader('Connection', 'keep-alive');
-    response.setHeader('X-Accel-Buffering', 'no');
-    response.flushHeaders?.();
+    openEventStream(response);
     response.write('retry: 1000\n\n');
 
     let pollTimer;
     let heartbeatTimer;
-    let previewTimer;
+    let stopPreviews;
     let lastPreviewPayload;
     const cleanup = () => {
         if (closed) return;
         closed = true;
         clearInterval(pollTimer);
         clearInterval(heartbeatTimer);
-        clearInterval(previewTimer);
+        stopPreviews?.();
     };
     request.once?.('close', cleanup);
 
@@ -155,9 +166,7 @@ export function streamGenerationEvents(request, response, repository, runId, opt
     poll();
     if (!closed) {
         if (options.readPreview) {
-            publishPreview();
-            previewTimer = setInterval(publishPreview, PREVIEW_FRAME_MS);
-            previewTimer.unref?.();
+            stopPreviews = startPreviewFrames(publishPreview);
         }
         pollTimer = setInterval(poll, pollIntervalMs);
         heartbeatTimer = setInterval(() => {

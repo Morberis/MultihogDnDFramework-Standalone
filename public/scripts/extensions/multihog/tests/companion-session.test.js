@@ -15,7 +15,34 @@ describe('detachable durable Companion viewer', () => {
             refresh: vi.fn().mockResolvedValue({}), adoptGeneration: vi.fn().mockResolvedValue({}), view: { onStatus: vi.fn() } };
         session = createCompanionSession(api);
     });
-    afterEach(() => { session.detach(); vi.useRealTimers(); });
+    afterEach(() => { session.detach(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+    it('paints the newest preview on the next frame before any status poll and closes on cancellation', async () => {
+        let receive, paint;
+        const close = vi.fn();
+        const cancelFrame = vi.fn();
+        vi.stubGlobal('EventSource', class {
+            addEventListener(_type, listener) { receive = listener; }
+            close = close;
+        });
+        vi.stubGlobal('requestAnimationFrame', vi.fn(callback => { paint = callback; return 1; }));
+        vi.stubGlobal('cancelAnimationFrame', cancelFrame);
+        api.view.onPreview = vi.fn();
+        api.discover.mockResolvedValue({ id: 'run', status: 'running' });
+        await session.open();
+        receive({ data: JSON.stringify('First') });
+        receive({ data: JSON.stringify('First and second') });
+        expect(requestAnimationFrame).toHaveBeenCalledOnce();
+        expect(api.view.onPreview).not.toHaveBeenCalled();
+        paint();
+        expect(api.view.onPreview).toHaveBeenCalledWith('First and second');
+        expect(api.read).not.toHaveBeenCalled();
+
+        receive({ data: JSON.stringify('Pending') });
+        api.read.mockResolvedValue({ id: 'run', status: 'cancelled' });
+        await session.act('cancel');
+        expect(close).toHaveBeenCalledOnce();
+        expect(cancelFrame).toHaveBeenCalledWith(1);
+    });
     it('discovers an existing run after reload and polls without submitting again', async () => {
         api.discover.mockResolvedValue({ id: 'run', status: 'running' });
         await session.open(); await vi.advanceTimersByTimeAsync(500);

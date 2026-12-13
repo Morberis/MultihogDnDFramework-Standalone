@@ -252,7 +252,7 @@ describe('Companion message edit and delete controls', () => {
             ['#rt-panel-agent-pane', new StubHtmlElement('div', { id: 'rt-panel-agent-pane' })],
             ['#rt-header-face-tracker', new StubHtmlElement('div', { id: 'rt-header-face-tracker' })],
             ['#rt-header-face-agent', new StubHtmlElement('div', { id: 'rt-header-face-agent' })],
-            ['#companion-thinking-container', new StubHtmlElement('div', { id: 'companion-thinking-container', classes: ['companion-thinking-indicator', 'hidden'] })],
+            ['#companion-stream-controls', new StubHtmlElement('div', { id: 'companion-stream-controls', classes: ['companion-stream-controls', 'hidden'] })],
             ['#companion-cancel-btn', new StubButtonElement({ id: 'companion-cancel-btn', classes: ['companion-cancel-btn'] })],
             ['#companion-error-container', new StubHtmlElement('div', { id: 'companion-error-container', classes: ['companion-thinking-indicator', 'is-error', 'hidden'] })],
             ['#rt-tutorial-messages', messagesBox],
@@ -554,11 +554,11 @@ describe('Companion message edit and delete controls', () => {
         expect(dom.messagesBox.innerHTML).toContain('rt-tutorial-welcome');
     });
 
-    it('toggles the persistent thinking pill without recreating it and wires #companion-cancel-btn to abort', async () => {
+    it('toggles the streaming controls and wires Cancel to abort', async () => {
         state.chatState = 'unloaded';
         state.chatId = '';
         const dom = createCompanionDomFixture();
-        const thinkingEl = dom.panel.querySelector('#companion-thinking-container');
+        const controls = dom.panel.querySelector('#companion-stream-controls');
         const cancelBtn = dom.panel.querySelector('#companion-cancel-btn');
         let aborted = false;
         vi.stubGlobal('fetch', vi.fn(async (url) => {
@@ -574,16 +574,16 @@ describe('Companion message edit and delete controls', () => {
         const companion = await import('../adventure-companion.js');
         companion.bindAdventureCompanion(dom.panel);
         companion.openAdventureCompanion();
-        expect(thinkingEl.classList.contains('hidden')).toBe(true);
+        expect(controls.classList.contains('hidden')).toBe(true);
 
-        dom.panel.querySelector('#rt-tutorial-input').value = 'Test thinking pill';
+        dom.panel.querySelector('#rt-tutorial-input').value = 'Test streaming controls';
         dom.panel.querySelector('#rt-tutorial-send').dispatch('click');
 
-        await vi.waitFor(() => expect(thinkingEl.classList.contains('hidden')).toBe(false));
-        expect(dom.panel.querySelector('#companion-thinking-container')).toBe(thinkingEl);
+        await vi.waitFor(() => expect(controls.classList.contains('hidden')).toBe(false));
+        expect(dom.panel.querySelector('#companion-stream-controls')).toBe(controls);
 
         cancelBtn.dispatch('click');
         await vi.waitFor(() => expect(aborted).toBe(true));
-        await vi.waitFor(() => expect(thinkingEl.classList.contains('hidden')).toBe(true));
+        await vi.waitFor(() => expect(controls.classList.contains('hidden')).toBe(true));
     });
 });

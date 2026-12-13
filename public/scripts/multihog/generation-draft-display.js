@@ -1,4 +1,4 @@
-const FRAME_MS = 40;
+const FRAME_MS = 1000 / 60;
 const REVEAL_MS = 440;
 
 /** Show live frames or pace checkpoint batches when the live stream is unavailable. */

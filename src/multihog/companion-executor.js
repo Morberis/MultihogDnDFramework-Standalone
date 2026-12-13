@@ -63,8 +63,15 @@ export async function executeCompanionStep({ repository, chats, run, provider, r
     if (progress.phase !== 'model') throw invalid('The durable Companion phase is invalid.');
     if (progress.turn >= 6) return finish(progress.results.length ? formatCompanionActionReceipt(progress.results) : 'I could not complete that request.');
     let output;
-    try { output = redactSecrets(await collectUtilityOutput(provider, { ...request, messages: [...run.messages, ...conversation] }), secrets); }
-    catch (error) {
+    try {
+        output = redactSecrets(await collectUtilityOutput(provider, {
+            ...request,
+            messages: [...run.messages, ...conversation],
+            onTextDelta: (_delta, content) => repository.publishCompanionStream({
+                runId: run.id, leaseToken: run.leaseToken, content: redactSecrets(content, secrets),
+            }),
+        }), secrets);
+    } catch (error) {
         if (progress.results.length && !request.signal?.aborted && error.name !== 'AbortError') {
             return finish(formatCompanionActionReceipt(progress.results, { summaryFailed: true }));
         }

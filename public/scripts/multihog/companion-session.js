@@ -2,11 +2,34 @@ import { getChatIdentity } from '../chat-state-client.js';
 import { getActiveCompanionGeneration, getUtilityGeneration, startUtilityGeneration,
     retryUtilityGeneration, abortUtilityGeneration } from './utility-generation-client.js';
 
+function followPreview(runId, onPreview, onDisconnect) {
+    if (typeof EventSource !== 'function') return;
+    const source = new EventSource(`/api/multihog/utility/${encodeURIComponent(runId)}/preview`);
+    let frame = null;
+    let content;
+    source.addEventListener('companion:preview', event => {
+        content = JSON.parse(event.data);
+        frame ??= requestAnimationFrame(() => {
+            frame = null;
+            onPreview(content);
+        });
+    });
+    source.onerror = () => {
+        if (frame !== null) cancelAnimationFrame(frame);
+        frame = null;
+        onDisconnect();
+    };
+    return () => {
+        source.close();
+        if (frame !== null) cancelAnimationFrame(frame);
+    };
+}
+
 /** A detachable viewer only. Closing or navigating never cancels the durable run. */
 export function createCompanionSession({ identity = getChatIdentity, discover = getActiveCompanionGeneration,
     read = getUtilityGeneration, start = startUtilityGeneration, retry = retryUtilityGeneration,
     cancel = abortUtilityGeneration, capture, getHistory, refresh, adoptGeneration = async () => {},
-    options = () => ({}), view = {}, pollMs = 500 } = {}) {
+    options = () => ({}), view = {}, pollMs = 500, follow = followPreview } = {}) {
     let active = null;
     let preparing = false;
     const owns = session => active === session && (session.temporary
@@ -14,14 +37,21 @@ export function createCompanionSession({ identity = getChatIdentity, discover = 
         : (identity().state === 'loaded' && identity().chatId === session.chatId));
     function detach() {
         if (active?.timer) clearTimeout(active.timer);
+        if (active) stopPreview(active);
         active = null;
     }
-    function display(session) { if (owns(session)) view.onStatus?.(session.run, session.error); }
+    function stopPreview(session) {
+        session.stopPreview?.();
+        session.stopPreview = null;
+        session.preview = undefined;
+    }
+    function display(session) { if (owns(session)) view.onStatus?.(session.run, session.error, session.preview); }
     async function update(session, run) {
         if (!owns(session)) return;
         if (run?.id === session.run?.id && Number(run?.updatedAt || 0) < Number(session.run?.updatedAt || 0)) return;
         session.run = run; session.error = null;
         if (run && ['succeeded', 'cancelled', 'failed'].includes(run.status)) {
+            stopPreview(session);
             await refresh(session.chatId, ...(session.temporary ? [{ stage: 'terminal', temporary: true, run }] : []));
             if (!owns(session)) return;
             if (run.output?.generationRunId) await adoptGeneration(run.output.generationRunId, session.chatId);
@@ -29,6 +59,13 @@ export function createCompanionSession({ identity = getChatIdentity, discover = 
         if (!owns(session)) return;
         display(session);
         if (run && ['queued', 'running', 'waiting_retry'].includes(run.status)) {
+            if (!session.stopPreview && view.onPreview) {
+                session.stopPreview = follow(run.id, content => {
+                    if (!owns(session) || session.error) return;
+                    session.preview = content;
+                    view.onPreview(content);
+                }, () => { session.preview = undefined; });
+            }
             session.timer = setTimeout(() => { session.timer = null; void poll(session); }, pollMs);
         }
     }
@@ -40,7 +77,7 @@ export function createCompanionSession({ identity = getChatIdentity, discover = 
         try {
             const run = await read(runId, options());
             if (session.version === version) await update(session, run);
-        } catch (error) { if (owns(session) && session.version === version) { session.error = error; display(session); } }
+        } catch (error) { if (owns(session) && session.version === version) { stopPreview(session); session.error = error; display(session); } }
     }
     async function open() {
         detach();
@@ -103,6 +140,7 @@ export function createCompanionSession({ identity = getChatIdentity, discover = 
         session.acting = true;
         session.version = (session.version || 0) + 1;
         if (session.timer) clearTimeout(session.timer);
+        stopPreview(session);
         try {
             if (action === 'retry') await retry(session.run.id, options());
             else if (action === 'cancel') await cancel(session.run.id, options());

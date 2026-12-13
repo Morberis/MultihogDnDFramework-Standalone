@@ -15,7 +15,7 @@ import { readStateComponent, commitGlobalValues, commitCampaignValues, refreshDa
 const MAX_TRANSCRIPT_MESSAGES = 100;
 const MAX_TRANSCRIPT_BYTES = 512 * 1024;
 
-const SHELL_VERSION = '9';
+const SHELL_VERSION = '10';
 const DETACHED_CHAT_KEY = 'rpg_tracker_adventure_companion_detached';
 const DETACHED_CHAT_GEO_KEY = 'rpg_tracker_geometry_adventure_companion';
 const CHAT_OPEN_KEY = 'rpg_tracker_adventure_companion_open';
@@ -560,13 +560,7 @@ function ensureChatShell(panel) {
         </div>
         <div class="rt-tutorial-messages" id="rt-tutorial-messages" role="log" aria-live="polite">
             <div class="rt-tutorial-transcript" id="rt-tutorial-transcript"></div>
-            <div class="companion-thinking-indicator hidden" id="companion-thinking-container" role="status" aria-live="polite">
-                <div class="companion-thinking-dots" aria-hidden="true">
-                    <span class="dot"></span>
-                    <span class="dot"></span>
-                    <span class="dot"></span>
-                </div>
-                <span class="companion-thinking-text">Adventure Companion is thinking...</span>
+            <div class="companion-stream-controls hidden" id="companion-stream-controls">
                 <button type="button" class="companion-cancel-btn" id="companion-cancel-btn" title="Cancel generation">
                     <svg class="cancel-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -575,7 +569,7 @@ function ensureChatShell(panel) {
                     <span>Cancel</span>
                 </button>
             </div>
-            <div class="companion-thinking-indicator is-error hidden" id="companion-error-container" role="alert"></div>
+            <div class="companion-status-indicator is-error hidden" id="companion-error-container" role="alert"></div>
         </div>
         <div class="rt-tutorial-composer">
             <textarea class="rt-tutorial-input" id="rt-tutorial-input" rows="2" placeholder=""></textarea>
@@ -660,6 +654,35 @@ function renderTranscript({ preserveScroll = false } = {}) {
     syncTranscriptControlStates();
 }
 
+function renderStreamingReply(text) {
+    const content = String(text || '').replace(/<companion_action\b[\s\S]*?(?:<\/companion_action\s*>|$)/gi, '');
+    const box = getMessageEl();
+    const target = box?.querySelector('#rt-tutorial-transcript');
+    if (!box || !target) return;
+    let message = target.querySelector('#rt-companion-streaming-reply');
+    if (!content) {
+        message?.remove();
+        return;
+    }
+    if (!message) {
+        message = document.createElement('div');
+        message.id = 'rt-companion-streaming-reply';
+        message.className = 'rt-tutorial-msg rt-tutorial-msg-bot rt-tutorial-msg-streaming';
+        const label = document.createElement('div');
+        label.className = 'rt-tutorial-msg-label';
+        label.textContent = botLabel();
+        const body = document.createElement('div');
+        body.className = 'rt-tutorial-msg-body';
+        message.append(label, body);
+        target.appendChild(message);
+    }
+    const body = message.querySelector('.rt-tutorial-msg-body');
+    if (!body || body.dataset.streamedText === content) return;
+    body.dataset.streamedText = content;
+    body.innerHTML = formatBotHtml(content);
+    box.scrollTop = box.scrollHeight;
+}
+
 /** Mobile keyboards obscure most of the CHAT panel, so only autofocus on desktop. */
 function shouldAutoFocusChatInput() {
     return !(typeof window !== 'undefined'
@@ -708,7 +731,7 @@ function setBusy(busy) {
     const root = chatUiRoot();
     if (!root) return;
     if (!busy) {
-        root.querySelector('#companion-thinking-container')?.classList?.add('hidden');
+        root.querySelector('#companion-stream-controls')?.classList?.add('hidden');
         root.querySelector('#companion-error-container')?.classList?.add('hidden');
     }
     const input = root?.querySelector('#rt-tutorial-input');
@@ -1150,18 +1173,17 @@ function session() {
             renderTranscript();
         },
         adoptGeneration: observeQueuedGeneration,
-        view: { onStatus(run, error) {
+        view: { onPreview: renderStreamingReply, onStatus(run, error, preview) {
             const pending = !!(run && !['succeeded', 'cancelled'].includes(run.status));
             const isFailed = !error && run?.status === 'failed';
             const isWorking = pending && !isFailed && !error;
             setBusy(pending || !!error);
             const root = chatUiRoot();
             if (!root) return;
-            const thinking = root.querySelector('#companion-thinking-container');
+            const controls = root.querySelector('#companion-stream-controls');
             const errorBox = root.querySelector('#companion-error-container');
-            thinking?.classList?.toggle('hidden', !isWorking);
-            const box = getMessageEl();
-            if (isWorking && box) box.scrollTop = box.scrollHeight;
+            controls?.classList?.toggle('hidden', !isWorking);
+            renderStreamingReply(isWorking ? preview ?? run?.stream?.content : '');
             if (!errorBox) return;
             if (!error && !isFailed) {
                 errorBox.classList?.add('hidden');
@@ -1174,7 +1196,7 @@ function session() {
                 if (errorBox.dataset) errorBox.dataset.rtErrorKey = renderKey;
                 errorBox.replaceChildren?.();
                 const text = document.createElement('span');
-                text.className = 'companion-thinking-text';
+                text.className = 'companion-status-text';
                 text.textContent = message;
                 errorBox.appendChild(text);
                 for (const action of actions) {

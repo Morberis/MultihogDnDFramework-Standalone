@@ -9,9 +9,9 @@ test('reveals a durable batch over several frames without splitting Unicode code
     const render = jest.fn();
     const text = '🙂'.repeat(22);
     display.show('run', text, '', render);
+    expect(render).toHaveBeenLastCalledWith('🙂');
+    jest.advanceTimersByTime(17);
     expect(render).toHaveBeenLastCalledWith('🙂🙂');
-    jest.advanceTimersByTime(80);
-    expect(render).toHaveBeenLastCalledWith('🙂'.repeat(6));
     jest.runAllTimers();
     expect(render).toHaveBeenLastCalledWith(text);
 });
