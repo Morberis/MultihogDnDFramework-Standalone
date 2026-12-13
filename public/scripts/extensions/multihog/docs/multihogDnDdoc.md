@@ -12,6 +12,8 @@ When **Tutorial Mode** is enabled, this document is injected into every Adventur
 
 The Adventure Companion's CHAT view can be detached into a draggable, resizable floating panel with the **⧉** control on desktop. On mobile it always uses the full-height floating presentation, with no detach or reattach control. Its header keeps the same collapse/expand arrow used by the main tracker, so the player can minimize CHAT without leaving it. Reattaching moves the same live conversation back into the State Tracker panel, and closing CHAT reattaches it automatically.
 
+Companion replies stream into the chat as they are generated, with a **Cancel** control while work is running. If a run fails, the Companion offers **Retry** or **Cancel**; if the connection to a running job is lost, it offers **Reconnect**. Closing CHAT or navigating away detaches the view and does not cancel the underlying work.
+
 Adventure Companion has its own **Connection Settings** drawer and can use Main API, a Connection **Profile**, or dedicated Ollama/OpenAI endpoints independently from State Tracker. The same drawer mirrors all CHAT options: Tutorial Mode, story lookback count / All, Lorebook Agent lore injection, State Tracker memo injection, and current site map injection.
 
 The **Adventure Companion can perform exactly four actions** when ordinary conversational language shows clear intent — and nothing else:
@@ -150,6 +152,12 @@ Character-sheet generation sends the model only the active tracker-module instru
 - **Character Creator** lets you build your character step by step with explicit presets, fields (name, gender, age, orientation, species, ethnicity, genre, level or `N/A — No Levels`, gear tier, Time & Date, class, traits, abilities, background, appearance), and **Create Player Card in Lorebook Agent (Recommended)**.
 - **Other Ways to Begin** gives you a compact drawer for **Level**, **Genre**, **Gear Tier**, **Time & Date**, **Use Combat & Skill Scaling Guide**, custom instructions, **Roll Name** (or enter a name), and **Create Player Card in Lorebook Agent (Recommended)** before clicking **Create Character**.
 - You can also paste an existing sheet directly into **Raw View** on the tracker. If formatting doesn't match what the UI expects, use the tracker's **💬** button and ask the model to fix it.
+
+### Bringing in SillyTavern cards and worlds
+
+The **NPC/PC Manager** can import SillyTavern character-card PNG or JSON files, plus Persona Management backup JSON/personas. Choose **Adapt to Multihog card sections** to map the source into the selected Multihog NPC or PC sections, or **Import verbatim as one lore block** to retain its original text. Card PNGs include their portrait; a separate portrait can also be chosen. These imports create a Multihog library card and do not restore SillyTavern's removed Persona or Character Card systems.
+
+In **Create or Import World** (from the Lorebook Agent/World tools), you can start a campaign world from pasted setting text, a SillyTavern character card, or one or more SillyTavern World Info books. Add optional instructions and choose the source-token chunk size. Books are processed one at a time; each completed chunk is saved as it finishes, so follow progress in the Lorebook Agent terminal. This creates campaign lore entries; it does not make the imported World Info books writable authorities.
 
 The Character Creator random-name button uses the combined cross-genre name library without genre filtering. Random **Other Ways to Begin** and **Instant Action** name generators use the matching genre pool.
 
@@ -511,6 +519,8 @@ Multihog campaign lorebooks are stored separately from standalone **World Info**
 
 LA is aware of keyword activations inside one container (Multihog scanner and/or native keyword activation, depending on settings).
 
+The **Multihog Lore Editor** also supports direct campaign-lore maintenance: add an entry to an editable campaign book, edit its title, text, keywords, or entity fields, and delete an entry. Use **Edit World Skeleton** for the separate skeleton editor; it can edit existing premises or create/delete one manually without running World Architect. These controls affect the current campaign's Multihog lore and skeleton.
+
 ### How it runs
 
 - Default cadence: every **N** counting generations (commonly 1–3; default often 3).
@@ -609,6 +619,8 @@ Inside a hosted room-scale map, the Location footer includes the exact current m
 
 Every BUILDING starts with a private first-entry population gate. When the completed GM footer first names that BUILDING, the normal Map Updater call runs even if its cadence is not due, uses the recent narration plus district/building facts, adds suitable contained assets (or records that it is intentionally empty), and clears the gate atomically. A GM-authored rumor may seed a contained asset as `SUSPECTED` without consuming first entry. Map Evolution can populate a never-entered BUILDING off-screen and clears the same gate when it does. BUILDING never gains rooms, geometry, connections, or its own peer map through this process.
 
+With **Manage Entities / Assets** enabled in the shared map inspector, you can add, edit, move, or remove assets. Edits include supported occupancy fields such as name, kind, count, status/knowledge, and lasting details. This is for correcting map occupancy; it does not edit room geometry or routes. A failed save can be retried or reloaded from the inspector.
+
 Killed creatures stay on the map as `DESTROYED` / `DEAD` in the room where they fell, with `cause`, `actor`, and `changed_at` when the writer supplied them. Location chronicles are history; `[MAP]` is current occupancy. Taken loot is the weaker case (it left the room, but identity should remain). Asset `detail` is a lasting occupancy note (who remains, who was destroyed), not the current combat beat — mid-round targeting, poses, HP, and temporary conditions stay in the combat tracker. Cause/actor/since are why it became true, who did it, and when. The State Tracker `[ LIVE ]` arrows roll that occupancy back with the memo snapshot.
 
 ### When the map is active
@@ -681,7 +693,9 @@ Enable the Quests module (and optionally Deadlines / Frustration) in settings. A
 
 ## CYOA Mode
 
-When enabled in narrator configuration, the GM ends turns with numbered courses of action (often with emojis). Multihog turns those into clickable chat buttons. Style, slots, and presets live under CYOA settings. Cartridge export can include CYOA config.
+When enabled in narrator configuration, the GM ends turns with numbered courses of action (often with emojis). Multihog turns those into clickable chat buttons. **CYOA Mode Settings** supports narrative-decided choice counts or custom choice slots, reusable presets (including import/export), clickable choices, and optional choice-history trimming in AI context. Appearance options control colors and formatting. Cartridge export can include CYOA config.
+
+**Use DC in choices** controls whether each proposed choice shows its Difficulty Class. When enabled, the narrator commits to the DC before seeing the next RNG Queue batch. When disabled, it omits DCs and can resolve a check with `RollTheDice` after the player selects a choice. The setting is under CYOA Mode Settings; the Companion cannot change it.
 
 **Pre-Seeded Only** RNG is the recommended pairing with CYOA Mode. This is because the rolls are embedded in the choices, for example DC 17. The GM is forced to commit to a roll prior to seeing the next pre-rolled RNG batch. It cannot engage in sycophancy to the player by fitting the DC to the roll it knows beforehand, which is theoretically possible otherwise. CYOA mode closes this door completely, just like RollTheDice calls close it outside of CYOA mode.
 
