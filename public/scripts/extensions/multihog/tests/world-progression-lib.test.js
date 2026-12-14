@@ -73,7 +73,7 @@ describe('location-centric World Progression', () => {
         const entries = Object.values(books).flatMap(book => Object.values(book.entries));
         const renamed = { Misleading_World: { entries: Object.fromEntries(entries.map((entry, index) => [index, entry])) } };
         const result = buildWorldProgressionLocationDossiers(renamed, { sites });
-        expect(result.dossiers.map(row => row.name)).toEqual(['Glassmere', 'Morrowfen']);
+        expect(result.dossiers.map(row => row.name)).toEqual(['Glassmere', 'Morrowfen', 'Old Barrow']);
         expect(result.dossiers.find(row => row.name === 'Morrowfen').text).toContain('Captain Ilyra');
         expect(result.globalContext).toContain('Sun Court');
         expect(JSON.stringify(result)).not.toContain('Historical report.');
@@ -92,9 +92,31 @@ describe('location-centric World Progression', () => {
         expect(morrowfen.text).not.toContain('obsolete NPC seed');
         expect(morrowfen.text).not.toContain('Unrealized Envoy');
         expect(morrowfen.hasNarrativeLore).toBe(true);
-        expect(result.dossiers.map(dossier => dossier.name)).not.toContain('Old Barrow');
+        expect(result.dossiers.find(dossier => dossier.name === 'Old Barrow').text).toContain('An isolated burial hill.');
         expect(result.globalContext).toContain('Sun Court');
         expect(result.globalContext).not.toContain('Remote Hermit');
+    });
+
+    it('keeps an unmapped seed in rotation as live lore takes over, with sub-locations folded into its dossier', () => {
+        const lore = { Mixed: { entries: {
+            1: { comment: 'LOCATION: Old Barrow', content: 'Day zero.', extensions: { rpgCategory: 'LOC', rpgSkeleton: true } },
+            2: { comment: 'Old Barrow :: East Gate', content: 'Graves border the gate.', extensions: { rpgCategory: 'LOC' } },
+            3: { comment: 'Old Barrow', content: 'A new road reaches the burial hill.', extensions: { rpgCategory: 'LOC' } },
+            4: { comment: 'LOCATION: Glass Lake', content: 'A lake to the north.', extensions: { rpgCategory: 'LOC', rpgSkeleton: true } },
+            5: { comment: 'Glass Lake', content: 'A faction named after the lake.', extensions: { rpgCategory: 'FAC' } },
+        } } };
+        const { dossiers } = buildWorldProgressionLocationDossiers(lore);
+        expect(dossiers.map(row => row.name)).toEqual(['Glass Lake', 'Old Barrow']);
+        expect(dossiers[0].text).toContain('A lake to the north.');
+        expect(dossiers[1].text).toContain('A new road reaches the burial hill.');
+        expect(dossiers[1].text).toContain('- Old Barrow :: East Gate: Graves border the gate.');
+        expect(dossiers[1].text).not.toContain('Day zero.');
+        const lastAdvanced = { 'old barrow': 'Day 1, 08:00' };
+        expect(selectWorldProgressionLocations(dossiers, { count: 1, lastAdvanced })[0].name).toBe('Glass Lake');
+        expect(selectWorldProgressionLocations(dossiers, { count: 1, lastAdvanced, currentLocation: 'Old Barrow :: East Gate' })[0].name)
+            .toBe('Old Barrow');
+        expect(buildWorldProgressionLocationDossiers(lore, { exclusionList: 'old barrow' }).dossiers.map(row => row.name))
+            .toEqual(['Glass Lake']);
     });
 
     it('rotates oldest-unadvanced locations first and only randomizes equal cohorts', () => {
@@ -104,7 +126,7 @@ describe('location-centric World Progression', () => {
             lastAdvanced: { morrowfen: 'Day 3, 08:00', glassmere: 'Day 2, 08:00' },
             randomize: false,
         });
-        expect(selected.map(dossier => dossier.name)).toEqual(['Glassmere', 'Morrowfen']);
+        expect(selected.map(dossier => dossier.name)).toEqual(['Old Barrow', 'Glassmere']);
 
         const stamped = stampLocationAdvancement({}, ['Morrowfen', 'Old Barrow'], 'Day 4, 08:00');
         expect(stamped).toEqual({ morrowfen: 'Day 4, 08:00', 'old barrow': 'Day 4, 08:00' });

@@ -5,11 +5,12 @@
  * and wider currents are its only simulation subjects. Hidden [MAP] data never
  * crosses this boundary.
  */
-import { normalizeDungeonLabel, normalizeMapSiteKind, pickActiveSiteForLocation, stripDungeonMapSection } from './dungeon-reality.js';
+import { getSiteRootFromLocation, normalizeDungeonLabel, normalizeMapSiteKind, pickActiveSiteForLocation, stripDungeonMapSection } from './dungeon-reality.js';
 import { parseInWorldTime } from './memo-processor.js';
 import { isSkeletonEntry, isWorldReportEntry } from './src/state/lore-entry-role.js';
 
 export const WORLD_REPORT_METADATA_KEY = 'rpgWorldProgression';
+const SKELETON_LABEL_PREFIX = /^(?:LOCATION|FACTION|CONFLICT):\s*/i;
 
 function clone(value) {
     return JSON.parse(JSON.stringify(value));
@@ -78,8 +79,8 @@ export function resolveWorldProgressionRoot(site, sites) {
 }
 
 /**
- * Build dossiers for scoped map roots from readable campaign lore. Map
- * documents provide hierarchy and asset identity, never prompt content.
+ * Build dossiers for scoped map roots and top-level skeleton locations from
+ * readable campaign lore. Map documents provide hierarchy and asset identity.
  *
  * @returns {{ dossiers: Array<{name:string, aliases:string[], text:string, hasNarrativeLore:boolean}>, globalContext:string }}
  */
@@ -103,7 +104,7 @@ export function buildWorldProgressionLocationDossiers(archiveBooks, {
             // Legacy named-individual seeds belong to the retired entity-level
             // skeleton design. Preserve them on disk, but never expose them to WP.
             if (skeleton && category === 'NPC') continue;
-            const label = entryLabel(entry);
+            const label = skeleton ? entryLabel(entry).replace(SKELETON_LABEL_PREFIX, '').trim() : entryLabel(entry);
             const content = stripDungeonMapSection(String(entry?.content || '')).trim();
             if (!label || !content) continue;
             const keys = entryKeys(entry);
@@ -114,7 +115,7 @@ export function buildWorldProgressionLocationDossiers(archiveBooks, {
                 keys,
                 content,
                 skeleton,
-                npc: !skeleton && category === 'NPC',
+                category,
                 global: ['FAC', 'EVENT'].includes(category),
             };
             if (category === 'LOC') locationRecords.push(record);
@@ -128,43 +129,58 @@ export function buildWorldProgressionLocationDossiers(archiveBooks, {
     const materializedLabels = new Set(
         [...locationRecords, ...contextualRecords]
             .filter(record => !record.skeleton)
-            .map(record => normalizeDungeonLabel(record.label))
-            .filter(Boolean),
+            .map(record => `${record.category}:${normalizeDungeonLabel(record.label)}`),
     );
     const isSupersededSkeleton = record => record.skeleton
-        && materializedLabels.has(normalizeDungeonLabel(record.label));
+        && materializedLabels.has(`${record.category}:${normalizeDungeonLabel(record.label)}`);
+
+    // Keep a seed's rotation slot when ordinary lore takes over its dossier.
+    const seedRoots = new Set(locationRecords.filter(record => record.skeleton && !record.label.includes('::'))
+        .map(record => normalizeDungeonLabel(record.label)));
 
     const rootBySite = new Map(sites.map(site => [site, resolveWorldProgressionRoot(site, sites)]));
     const byEntry = new Map(sites.map(site => [site.entryId, site]));
     const byRoot = new Map();
     const assetOwners = new Map();
+    const addRoot = name => {
+        const key = normalizeDungeonLabel(name);
+        if (!key || byRoot.has(key) || labelIsExcluded(name, [], excludedTerms)) return;
+        byRoot.set(key, {
+            name,
+            locationRecords: [],
+            childRecords: [],
+            contextualRecords: [],
+            aliases: new Set([name]),
+            hasNarrativeLore: false,
+        });
+    };
     for (const [site, root] of rootBySite) {
-        if (site === root && !labelIsExcluded(site.siteRoot, [], excludedTerms)) {
-            byRoot.set(normalizeDungeonLabel(site.siteRoot), {
-                name: site.siteRoot,
-                locationRecords: [],
-                childRecords: [],
-                contextualRecords: [],
-                aliases: new Set([site.siteRoot]),
-                hasNarrativeLore: false,
-            });
-        }
+        if (site === root) addRoot(site.siteRoot);
         for (const asset of site.document?.assets || []) {
             const key = normalizeDungeonLabel(asset.name);
             if (!assetOwners.has(key)) assetOwners.set(key, new Set());
             assetOwners.get(key).add(root);
         }
     }
-    for (const record of locationRecords.filter(record => !isSupersededSkeleton(record))) {
+    const assignments = locationRecords.filter(record => !isSupersededSkeleton(record)).map(record => {
         const labelKey = normalizeDungeonLabel(record.label);
         const site = byEntry.get(record.uid) || sites.find(candidate => normalizeDungeonLabel(candidate.siteRoot) === labelKey);
         const owners = assetOwners.get(labelKey);
         const root = site ? rootBySite.get(site) : owners?.size === 1 ? [...owners][0] : null;
         const labelRoot = !site && pickActiveSiteForLocation(sites, record.label);
-        const key = normalizeDungeonLabel((root || rootBySite.get(labelRoot))?.siteRoot);
+        if (site || owners || labelRoot) {
+            const key = normalizeDungeonLabel((root || rootBySite.get(labelRoot))?.siteRoot);
+            return { record, key, rootRecord: site ? site === root : labelKey === key };
+        }
+        const segments = record.label.split(/\s*::\s*/);
+        const key = normalizeDungeonLabel(segments[0]);
+        const rootRecord = segments.length === 1;
+        if (rootRecord && seedRoots.has(key)) addRoot(record.label);
+        return { record, key, rootRecord };
+    });
+    for (const { record, key, rootRecord } of assignments) {
         const dossier = byRoot.get(key);
         if (!dossier) continue;
-        const rootRecord = site ? site === root : labelKey === key;
         if (labelIsExcluded(record.label, record.keys, excludedTerms)) {
             if (rootRecord) byRoot.delete(key);
             continue;
@@ -254,8 +270,10 @@ export function selectWorldProgressionLocations(dossiers, {
 } = {}) {
     const limit = Math.max(1, Math.min(12, Number(count) || 3));
     const available = new Map((dossiers || []).map(dossier => [normalizeDungeonLabel(dossier.name), dossier]));
-    const active = resolveWorldProgressionRoot(pickActiveSiteForLocation(sites, currentLocation), sites);
-    const activeKey = normalizeDungeonLabel(active?.siteRoot);
+    const activeSite = pickActiveSiteForLocation(sites, currentLocation);
+    const active = resolveWorldProgressionRoot(activeSite, sites);
+    const activeKey = activeSite ? normalizeDungeonLabel(active?.siteRoot)
+        : [currentLocation, getSiteRootFromLocation(currentLocation)].map(normalizeDungeonLabel).find(key => available.has(key));
     const current = available.get(activeKey);
     available.delete(activeKey);
     const rows = [...available.values()].map(dossier => ({

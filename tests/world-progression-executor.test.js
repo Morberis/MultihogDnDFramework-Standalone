@@ -10,6 +10,7 @@ import { LorebookRepository } from '../src/lorebooks/repository.js';
 import { MultihogRepository } from '../src/multihog/repository.js';
 import { GenerationCoordinator } from '../src/multihog/generation-coordinator.js';
 import { executeWorldProgressionJob } from '../src/multihog/world-progression-executor.js';
+import { createSkeletonOperation } from '../src/multihog/world-skeleton.js';
 import { pendingEvolutionReports, scopedEvolutionReports } from '../src/multihog/evolution-memory.js';
 import { maintainRecoveryBases } from '../src/app-state/backup.js';
 import { recoverUserStateDatabase } from '../src/user-state/recovery.js';
@@ -125,6 +126,33 @@ describe('World Progression inspected completion', () => {
         expect(inn.hostEntryId).toBe(maps.find(site => site.label === 'Canal Town').entryId);
         const pressures = pendingEvolutionReports(scopedEvolutionReports(lore, chat.chatId), {}, inn, maps);
         expect(pressures.at(-1).excerpt).toBe(report);
+    });
+    test('a campaign with only skeleton locations still gets location sections and wider-world context', async () => {
+        const [ward] = lore.listMaps({ scopeId: chat.chatId });
+        const premises = [
+            { category: 'LOC', label: 'Cedar Ridge', content: 'The dam powers the settlement.' },
+            { category: 'LOC', label: 'Port Alcott', content: 'Water is rationed.' },
+            { category: 'FAC', label: 'Trade League', content: 'The league controls the coastal supply lines.' },
+            { category: 'EVENT', label: 'Dam dispute', content: 'The towns compete over dam access.' },
+        ];
+        lore.commitEntries({ scopeId: chat.chatId, mutationId: 'macro-seeds', operations: [
+            { op: 'removeMap', id: ward.entryId }, ...premises.map(premise => createSkeletonOperation('Macro Premises', premise)),
+        ] });
+        expect(lore.listMaps({ scopeId: chat.chatId })).toEqual([]);
+        const report = '## Cedar Ridge\nRepairs slow.\n\n## Port Alcott\nWater prices rise.\n\n## Wider Currents\nTraffic shifts to the coast.';
+        let prompt;
+        await execute(provider(request => { prompt = request.messages[1].content; }, report));
+        const [designations, context] = prompt.split('## LOCATION DOSSIERS');
+        expect(designations.trim().split('\n').slice(1).sort()).toEqual(['- Cedar Ridge', '- Port Alcott']);
+        const [dossiers, wider] = context.split('## WIDER-WORLD CONTEXT');
+        expect(dossiers).toContain('The dam powers the settlement.');
+        expect(dossiers).toContain('Water is rationed.');
+        expect(wider).toContain('### Trade League');
+        expect(wider).toContain('### Dam dispute');
+        const [stored] = lore.readEntries([reports().at(-1).id]);
+        expect(stored.entry.extensions.rpgWorldProgression.selectedLocations.slice().sort()).toEqual(['Cedar Ridge', 'Port Alcott']);
+        expect(Object.keys(state.getComponent('campaign', chat.chatId, 'scheduler').value.worldProgressionLocationLastAdvanced).sort())
+            .toEqual(['cedar ridge', 'port alcott']);
     });
     test('a future explicit due time suppresses an otherwise due automatic report without rewriting Last Generated', async () => {
         field('worldProgressionNextDueAtMinutes', 10000);
