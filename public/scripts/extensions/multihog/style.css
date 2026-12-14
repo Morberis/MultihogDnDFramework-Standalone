@@ -4452,6 +4452,11 @@
 }
 
 /* Detached Panels */
+/* Narrator Configuration inherits the top bar's stacking context. */
+body:has(> #rpg-tracker-agent.rt-detached-panel) #top-settings-holder:has(#right-nav-panel.openDrawer) {
+    z-index: 5001;
+}
+
 .rt-detached-panel {
     position: fixed !important;
     z-index: 5000 !important;
