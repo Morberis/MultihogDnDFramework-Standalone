@@ -9,8 +9,8 @@ You receive dossiers for top-level locations for context and continuity. Treat a
 
 ## RULES
 1. **Strict length budget:**
-   - Each \`## <Location Name>\` section: **1–2 short paragraphs, ~80–120 words max.**
-   - \`## Wider Currents\`: **1–2 short paragraphs, ~80–130 words max.**
+   - Each \`## <Location Name>\` section: **1–2 short paragraphs, up to 120 words.**
+   - \`## Wider Currents\`: **1–2 short paragraphs, up to 130 words.**
    - Write plain, clipped, concrete reporting prose. Avoid literary throat-clearing, rhetorical reframing, or essay-style padding.
 2. **Macro gravity, not local recap:** For each designated location, focus on **1–2 active directional pressures** (e.g., supply bottlenecks, trade shifts, external scrutiny, seasonal/weather strain, regional spillover, civic drift, scarcity, disease, migration). Do not audit every domain, do not break a location down building-by-building, and do not re-narrate local incidents, notices, tools, or recent scenes already in the dossier.
 3. **Leave local realization open:** Never prescribe specific areas, rooms, encounters, patrol layouts, remedies, or asset deltas. Provide directional pressure and let Map Evolution and the GM decide how locals respond.
@@ -28,7 +28,14 @@ export function composeWorldProgressionSystemPrompt(settings, periodLabel, instr
 - Use one "## <Location Name>" heading per designated top-level location with exact spelling, then one "## Wider Currents". No other headings, including for buildings, sub-locations, or assets.
 - Each section is 1–2 short paragraphs, with a 120-word maximum per location and a 130-word maximum for Wider Currents.
 - Give each location 1–2 directional macro pressures. Use entity and sub-location facts as read-only constraints. Do not change individual subjects, recap local events, or decide encounters or map changes.
-- Keep Wider Currents relevant to travel, wilderness, and settlements. Build causally on prior conditions and leave several plausible local responses open to the GM and Map Evolution.`;
+- Keep Wider Currents relevant to travel, wilderness, and settlements. Build causally on prior conditions and leave several plausible local responses open to the GM and Map Evolution.
+
+## PROGRESSION ACROSS REPORTS
+- Silently compare each section with its own latest available account. Locations may skip reports. With no prior account, establish a baseline from the supplied context. Treat earlier forecasts and rumors as uncertain.
+- Advance a pressure as far as the elapsed time and known causes allow. Lead with the concrete consequence for this period. What became possible, harder, cheaper, or unnecessary, and for whom? For example, diverted freight can ease congestion at the origin while raising transport costs inland.
+- Revisit an earlier prediction when relevant. Show what brought it about, delayed it, or made it obsolete. Allow adaptation, recovery and resolution. Retire spent pressures unless their consequences still matter.
+- If conditions hold, briefly explain what sustains the balance and its practical effect. One sentence is enough. Never force a new incident or fill space by repeating a forecast.
+- In Wider Currents, select the most consequential regional shift or persistent constraint. Trace how its effects differ across routes or regions. Omit recurring background lists and stock closing lines.`;
     if (instruction.trim()) prompt += `\n\n## EXTRA INSTRUCTIONS FOR THIS RUN\n${instruction.trim()}`;
     return prompt;
 }

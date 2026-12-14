@@ -228,8 +228,8 @@ A colder trade wind reverses the prior season's migration pattern.`;
     });
 
     it('sets budgets and restricts headings in both the default and custom-prompt runtime contract', () => {
-        expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('1–2 short paragraphs, ~80–120 words max.');
-        expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('1–2 short paragraphs, ~80–130 words max.');
+        expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('1–2 short paragraphs, up to 120 words.');
+        expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('1–2 short paragraphs, up to 130 words.');
         expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('Never create headings for sub-locations, buildings, or map assets.');
         expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('## Wider Currents');
         const runtime = composeWorldProgressionSystemPrompt({ worldProgressionSystemPrompt: 'Custom {periodLabel}' }, 'Day 2');
@@ -237,6 +237,14 @@ A colder trade wind reverses the prior season's migration pattern.`;
         expect(runtime).toContain('120-word maximum');
         expect(runtime).toContain('130-word maximum');
         expect(runtime).toContain('No other headings, including for buildings, sub-locations, or assets.');
+    });
+
+    it('keeps progression guidance for rotating locations and quiet periods with custom prompts', () => {
+        const prompt = composeWorldProgressionSystemPrompt({ worldProgressionSystemPrompt: 'Write tersely.' }, 'Day 3');
+        expect(prompt).toContain('each section with its own latest available account');
+        expect(prompt).toContain('Treat earlier forecasts and rumors as uncertain');
+        expect(prompt).toContain('One sentence is enough');
+        expect(prompt).toContain('effects differ across routes or regions');
     });
 
     it('removes eager fan-out and entity pools from runtime wiring', () => {
