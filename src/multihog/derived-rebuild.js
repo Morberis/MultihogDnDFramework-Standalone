@@ -33,18 +33,27 @@ export function rebuildProfile(database, chatId) {
 }
 
 /** Reverse deleted turns from newest to oldest in the chat commit's transaction. */
-export function rewindDerivedTimeline(database, { chatId, ordinal, now }) {
+export function rewindDerivedTimeline(database, { chatId, ordinal, now, deletion }) {
     const selected = database.prepare(`SELECT s.variant_id, m.message_id FROM chat_messages m
         JOIN multihog_variant_selection s ON s.message_id = m.message_id
         WHERE m.chat_id = ? AND m.ordinal >= ? AND coalesce(json_extract(m.payload_json, '$.is_user'), 0) = 0
         AND coalesce(json_extract(m.payload_json, '$.is_system'), 0) = 0
         AND coalesce(json_extract(m.payload_json, '$.extra.is_tool_intermediary'), 0) = 0 ORDER BY m.ordinal DESC`).all(chatId, ordinal);
     const result = { componentRevisions: {}, loreChanged: false };
+    // Collect conflicts in the same transaction as the proposed rewind. Throwing
+    // rolls the entire preview back. A retry must reproduce the reviewed values.
+    const conflicts = new Map();
     for (const row of selected) {
+        const review = deletion && {
+            kept: details => conflicts.has(JSON.stringify(details)),
+            keep(details, value) {
+                conflicts.set(JSON.stringify(details), { details, messageId: row.message_id, digest: checksum(JSON.stringify(value)) });
+            },
+        };
         let reverted;
         try {
             reverted = applyVariantDerivedState(database, {
-                chatId, outgoingVariantId: row.variant_id, incomingVariantId: null, allowAlreadyReverted: true, now,
+                chatId, outgoingVariantId: row.variant_id, incomingVariantId: null, allowAlreadyReverted: true, now, review,
             });
         } catch (error) {
             if (error.code !== 'VARIANT_EFFECT_CONFLICT') throw error;
@@ -58,6 +67,16 @@ export function rewindDerivedTimeline(database, { chatId, ordinal, now }) {
         }
         Object.assign(result.componentRevisions, reverted.componentRevisions);
         result.loreChanged ||= reverted.loreChanged;
+    }
+    if (conflicts.size) {
+        const items = [...conflicts.values()];
+        const token = checksum(JSON.stringify([chatId, deletion.revision, ordinal, items]));
+        const fields = items.map(({ details }) => details.entryId ? `lore entry ${details.entryId}`
+            : `${details.component || 'lore scope'}.${details.path}`);
+        if (deletion.confirmation !== token) {
+            throw new ChatStateError(`Cannot rewind ${fields[0]} because it differs from the recorded turn state.`,
+                'CHAT_REWIND_CONFLICT', 409, { ...items[0].details, messageId: items[0].messageId, fields, token });
+        }
     }
     database.prepare(`UPDATE multihog_variant_effect_sets SET invalidated_at = ?, updated_at = ? WHERE variant_id IN (
         SELECT v.id FROM multihog_message_variants v JOIN chat_messages m ON m.message_id = v.message_id

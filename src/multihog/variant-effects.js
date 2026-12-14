@@ -469,6 +469,32 @@ function rewindActivationKeys(actual, after, before, protectedKeys = new Set()) 
     return before.present || reverted.size ? { present: true, value: [...reverted] } : { present: false };
 }
 
+// A tracker turn records the whole memo even when it only advances the clock.
+// Reverse exact line replacements only. Never guess alignment or resolve an overlap.
+function rewindMemoLines(actual, after, before) {
+    if (![actual, after, before].every(item => item?.present && typeof item.value === 'string')) return null;
+    const [live, recorded, prior] = [actual, after, before].map(item => item.value.split('\n'));
+    if (live.length !== recorded.length) return null;
+    // The turn itself may have inserted or removed lines. Carry later edits
+    // back only through lines that have an unambiguous counterpart.
+    const positions = lines => {
+        const index = new Map();
+        lines.forEach((line, i) => index.set(line, index.has(line) ? -1 : i));
+        return index;
+    };
+    const from = positions(recorded);
+    const to = positions(prior);
+    let previous = -1;
+    for (let i = 0; i < live.length; i++) {
+        if (live[i] === recorded[i]) continue;
+        const destination = to.get(recorded[i]);
+        if (from.get(recorded[i]) !== i || destination === undefined || destination <= previous) return null;
+        prior[destination] = live[i];
+        previous = destination;
+    }
+    return { present: true, value: prior.join('\n') };
+}
+
 function ensureBook(database, name, now) {
     let book = database.prepare('SELECT id FROM lorebooks WHERE name = ? COLLATE NOCASE').get(name);
     if (!book) {
@@ -569,7 +595,7 @@ function writeComponent(database, chatId, component, value, now) {
  * Check the outgoing variant's derived rows and write the incoming variant's
  * rows. Caller supplies the open transaction.
  */
-export function applyVariantDerivedState(database, { chatId, outgoingVariantId, incomingVariantId, allowAlreadyReverted = false, now = Date.now() }) {
+export function applyVariantDerivedState(database, { chatId, outgoingVariantId, incomingVariantId, allowAlreadyReverted = false, review, now = Date.now() }) {
     const outgoing = parseEffect(readEffectRow(database, outgoingVariantId));
     const incoming = incomingVariantId ? parseEffect(readEffectRow(database, incomingVariantId)) : emptyEffect();
     if (!outgoing && !incomingVariantId) return { componentRevisions: {}, loreChanged: false };
@@ -591,27 +617,40 @@ export function applyVariantDerivedState(database, { chatId, outgoingVariantId, 
         const memoChange = outgoingFields.currentMemo;
         const memoMatchesTurn = allowAlreadyReverted && !incomingVariantId && component === 'tracker' && memoChange
             && [memoChange.before, memoChange.after].some(recorded => sameLeaf(leaf(current.value, 'currentMemo'), recorded));
-        let changed = false;
+        const changes = [];
         for (const path of paths) {
+            // Older effects can address both a parent and its individual keys.
+            // Protect the entire reviewed field across all older turns.
+            const root = path.split('.')[0];
+            if (review?.kept({ component, path: root })) continue;
             const outgoingField = outgoingFields[path];
             const incomingField = incomingFields[path];
             const expected = outgoingField ? outgoingField.after : incomingField.before;
             const actual = leaf(current.value, path);
             const relationshipTarget = relationshipTargets && Object.hasOwn(relationshipTargets, path) ? relationshipTargets[path] : null;
-            const target = relationshipTarget || targetFor(outgoingField, incomingField);
+            const memoTarget = allowAlreadyReverted && !incomingVariantId && component === 'tracker'
+                && path === 'currentMemo' && !memoMatchesTurn && rewindMemoLines(actual, expected, outgoingField.before);
+            const target = memoTarget || relationshipTarget || targetFor(outgoingField, incomingField);
             // Older effects distinguish an absent quest list from the empty list Tracker history restores.
             const emptyQuests = component === 'tracker' && path === 'quests'
                 && [actual, target].every(item => !item.present || (Array.isArray(item.value) && item.value.length === 0));
             const matchesTarget = sameLeaf(actual, target) || (allowAlreadyReverted && !incomingVariantId && emptyQuests);
             // Both Undo and Redo restore a recorded memo while clearing the displayed delta.
             const clearedDelta = memoMatchesTurn && path === 'lastDelta' && actual.value === '';
-            if (!relationshipTarget && !clearedDelta && (!allowAlreadyReverted || !matchesTarget)) assertLeaf(actual, expected, { component, path });
-            if (!matchesTarget) {
-                assignPath(next, path, target);
-                changed = true;
+            if (!memoTarget && !relationshipTarget && !clearedDelta && (!allowAlreadyReverted || !matchesTarget)) {
+                if (review && !sameLeaf(actual, expected)) {
+                    review.keep({ component, path: root }, leaf(current.value, root));
+                    continue;
+                }
+                assertLeaf(actual, expected, { component, path });
             }
+            if (!matchesTarget) changes.push({ root, path, target });
         }
-        if (changed) componentTargets.set(component, next);
+        for (const { root, path, target } of changes) {
+            if (review?.kept({ component, path: root })) continue;
+            assignPath(next, path, target);
+            componentTargets.set(component, next);
+        }
     }
     let loreChanged = false;
     const outgoingLore = outgoing?.lore;
@@ -634,6 +673,7 @@ export function applyVariantDerivedState(database, { chatId, outgoingVariantId, 
         const retainedPins = new Set(Array.isArray(pinsAfterRewind) ? pinsAfterRewind : []);
         let scopeChanged = false;
         for (const key of keys) {
+            if (review?.kept({ scopeId, path: key })) continue;
             const outgoingField = outgoingFields[key];
             const incomingField = incomingFields[key];
             const expected = outgoingField ? outgoingField.after : incomingField.before;
@@ -645,6 +685,10 @@ export function applyVariantDerivedState(database, { chatId, outgoingVariantId, 
                 && [actual, expected, target].every(item => !item.present || (Array.isArray(item.value) && item.value.every(id => typeof id === 'string')))) {
                 target = rewindActivationKeys(actual, expected, target, key === 'keywordActivatedKeys' ? undefined : retainedPins);
             } else if (!allowAlreadyReverted || !sameLeaf(actual, target)) {
+                if (review && key !== 'pinnedRouterKeys' && !sameLeaf(actual, expected)) {
+                    review.keep({ scopeId, path: key }, actual);
+                    continue;
+                }
                 assertLeaf(actual, expected, { scopeId, path: key });
             }
             if (!sameLeaf(actual, target)) {
@@ -657,7 +701,7 @@ export function applyVariantDerivedState(database, { chatId, outgoingVariantId, 
             ...Object.keys(outgoingLore?.entries || {}),
             ...Object.keys(incomingLore?.entries || {}),
         ]);
-        const entryChanges = [...entryIds].map(id => {
+        const entryChanges = [...entryIds].filter(entryId => !review?.kept({ entryId })).map(id => {
             const outgoingField = outgoingLore?.entries?.[id];
             const incomingField = incomingLore?.entries?.[id];
             return { id,
@@ -678,6 +722,10 @@ export function applyVariantDerivedState(database, { chatId, outgoingVariantId, 
                     change.target = merged;
                     continue;
                 }
+                if (review) {
+                    review.keep({ entryId: id }, entryIdentity(actual));
+                    continue;
+                }
                 throw new ChatStateError('Derived lore no longer matches the selected swipe. Reload before switching.',
                     'VARIANT_EFFECT_CONFLICT', 409, { entryId: id });
             }
@@ -689,8 +737,9 @@ export function applyVariantDerivedState(database, { chatId, outgoingVariantId, 
                 revision = scope_state.revision + 1, updated_at = excluded.updated_at`).run(scopeId, stateJson, now);
             loreChanged = true;
         }
-        const deletes = entryChanges.filter(item => !item.target);
-        const writes = orderSnapshotsForRestore(entryChanges.filter(item => item.target).map(item => item.target));
+        const accepted = entryChanges.filter(item => !review?.kept({ entryId: item.id }));
+        const deletes = accepted.filter(item => !item.target);
+        const writes = orderSnapshotsForRestore(accepted.filter(item => item.target).map(item => item.target));
         for (const item of deletes) {
             if (applyEntry(database, scopeId, item.id, null, now)) loreChanged = true;
         }

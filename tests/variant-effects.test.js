@@ -721,6 +721,35 @@ describe('variant-owned derived state', () => {
             .toBeUndefined();
     });
 
+    test.each([
+        ['Uses: 0/1\nTime: 2', true],
+        ['Uses: 0/1\nTime: 3', false],
+        ['New line\nUses: 1/1\nTime: 2', false],
+    ])('tail rewind preserves independent tracker edits and rejects ambiguous changes (%s)', (live, safe) => {
+        let identity = chat;
+        for (const time of [1, 2]) {
+            identity = chats.commitChat({
+                chatId: chat.chatId, expectedRevision: identity.revision, loadToken: identity.loadToken,
+                mutationId: 'append-' + time, operations: [{ type: 'message.append', payload: { mes: 'Reply ' + time } }],
+            });
+            const messageId = chats.getChat(chat.chatId).messages.at(-1).message_id;
+            const variantId = chats.listMessageVariants({ chatId: chat.chatId, messageId }).selectedVariantId;
+            commitField('tracker', 'currentMemo', 'Uses: 1/1\nTime: ' + time, {
+                variantId, mutationId: 'turn-' + time, revision: time - 1,
+            });
+        }
+        commitField('tracker', 'currentMemo', live, { mutationId: 'edit', revision: 2 });
+        const remove = () => chats.commitChat({
+            chatId: chat.chatId, expectedRevision: identity.revision, loadToken: identity.loadToken,
+            mutationId: 'delete-tail', operations: [{ type: 'message.delete', messageId: chats.getChat(chat.chatId).messages.at(-1).message_id }],
+        });
+        if (safe) remove();
+        else expect(remove).toThrow(expect.objectContaining({ code: 'CHAT_REWIND_CONFLICT' }));
+        expect(chats.getChat(chat.chatId).messages).toHaveLength(safe ? 1 : 2);
+        expect(multihog.getComponent('campaign', chat.chatId, 'tracker').value.currentMemo)
+            .toBe(safe ? 'Uses: 0/1\nTime: 1' : live);
+    });
+
     test.each(['undo', 'redo', 'manual edit'])('tail deletion after Tracker history handles %s', outcome => {
         let identity = chat;
         const append = (text, isUser = false) => {
@@ -772,6 +801,15 @@ describe('variant-owned derived state', () => {
             }));
             expect(chats.getChat(chat.chatId).messages).toHaveLength(4);
             expect(multihog.getComponent('campaign', chat.chatId, 'tracker').value.currentMemo).toBe('Second memo');
+            try {
+                chats.commitChat(request);
+            } catch (error) {
+                expect(error.details.fields).toContain('tracker.currentMemo');
+                request.operations[0].keepRewindConflicts = error.details.token;
+            }
+            chats.commitChat({ ...request, mutationId: 'keep-independent-edit' });
+            expect(chats.getChat(chat.chatId).messages).toEqual([greeting]);
+            expect(multihog.getComponent('campaign', chat.chatId, 'tracker').value.currentMemo).toBe('Independent memo edit');
         } else {
             chats.commitChat(request);
             expect(chats.getChat(chat.chatId).messages).toEqual([greeting]);
@@ -823,6 +861,28 @@ describe('variant-owned derived state', () => {
         } else {
             expect(() => chats.commitChat(request)).toThrow(expect.objectContaining({ code: 'CHAT_REWIND_CONFLICT' }));
             expect(chats.getChat(chat.chatId).messages).toEqual([greeting, reply]);
+            expect(readEntrySnapshot(chats.database, id).map).toEqual(liveMap);
+            let token;
+            try {
+                chats.commitChat(request);
+            } catch (error) {
+                expect(error.details.fields).toEqual(['lore entry ' + id]);
+                token = error.details.token;
+            }
+            expect(token).toBeTruthy();
+            request.operations[0].keepRewindConflicts = token;
+            elder.detail = 'Changed during review';
+            writeMap('another-edit', liveMap.document, liveMap.operationIds);
+            try {
+                chats.commitChat({ ...request, mutationId: 'stale-review' });
+                throw new Error('Stale review succeeded');
+            } catch (error) {
+                expect(error.code).toBe('CHAT_REWIND_CONFLICT');
+                expect(error.details.token).not.toBe(token);
+                request.operations[0].keepRewindConflicts = error.details.token;
+            }
+            chats.commitChat({ ...request, mutationId: 'confirmed-review' });
+            expect(chats.getChat(chat.chatId).messages).toEqual([greeting]);
             expect(readEntrySnapshot(chats.database, id).map).toEqual(liveMap);
         }
     });

@@ -941,7 +941,9 @@ export class ChatStateRepository {
             const hasEffects = this.#hasVariantEffects(id);
             const rewindOrdinal = hasEffects ? this.#tailRewindOrdinal(id, operations) : null;
             const derived = rewindOrdinal === null ? { componentRevisions: {}, loreChanged: false }
-                : rewindDerivedTimeline(this.database, { chatId: id, ordinal: rewindOrdinal, now });
+                : rewindDerivedTimeline(this.database, { chatId: id, ordinal: rewindOrdinal, now,
+                    deletion: operations.length === 1 && operations[0].type === 'snapshot.replace'
+                        ? { revision: expectedRevision, confirmation: operations[0].keepRewindConflicts } : null });
             for (const operation of operations) {
                 switch (operation?.type) {
                     case 'metadata.replace': {

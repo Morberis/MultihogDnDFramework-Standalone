@@ -81,7 +81,7 @@ test('closing a loaded chat hands an unloaded identity to the welcome screen', a
     expect(appStateClient.completeChatChange).toHaveBeenCalledWith(undefined);
 });
 
-function tailDeletionFixture() {
+function tailDeletionFixture(confirm = false) {
     const identity = setLoadedChatIdentity({ chatId: 'campaign', revision: 3, loadToken: 'revision-three' });
     const signal = getChatViewSignal();
     const chat = [{ message_id: 'greeting', mes: 'Greeting' }, { message_id: 'reply', mes: 'Reply' }];
@@ -93,6 +93,7 @@ function tailDeletionFixture() {
     const error = jest.fn();
     const external = {
         chat, chat_metadata: chatMetadata, getChatIdentity, saveSqliteChatSnapshot,
+        callGenericPopup: async () => confirm, POPUP_RESULT: { AFFIRMATIVE: true }, POPUP_TYPE: { CONFIRM: 1 }, escapeHtml: String,
         waitUntilCondition: async () => {}, DEFAULT_SAVE_EDIT_TIMEOUT: 0, activeServerRunId: null,
         getRequestHeaders: () => ({}), cancelDebouncedChatSave: jest.fn(), updateViewMessageIds: jest.fn(), saveTokenCache: jest.fn(),
         chatElement: { 0: { scrollHeight: 20 }, find: () => element, scrollTop: jest.fn() },
@@ -140,6 +141,22 @@ test('confirming deletion from the first message explicitly authorizes an empty 
     });
     expect(f.chat).toHaveLength(0);
     expect(f.emit).toHaveBeenCalledWith('deleted', 0);
+});
+
+test.each([true, false])('rewind review retries only after approval (%s)', async confirm => {
+    const f = tailDeletionFixture(confirm);
+    global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: false, status: 409, json: async () => ({ code: 'CHAT_REWIND_CONFLICT', details: { fields: ['tracker.currentMemo'], token: 'review' } }),
+    }).mockResolvedValueOnce({ ok: true, json: async () => ({ chatId: f.identity.chatId, revision: 4, loadToken: 'revision-four' }) });
+    await f.removeTail();
+    expect(f.error).not.toHaveBeenCalled();
+    expect(f.chat).toHaveLength(confirm ? 1 : 2);
+    expect(global.fetch).toHaveBeenCalledTimes(confirm ? 2 : 1);
+    if (confirm) {
+        const [first, retry] = global.fetch.mock.calls.map(([, options]) => JSON.parse(options.body));
+        expect(retry.mutationId).not.toBe(first.mutationId);
+        expect(retry).toEqual({ ...first, mutationId: retry.mutationId, keepRewindConflicts: 'review' });
+    }
 });
 
 test('a campaign rewind conflict leaves the visible chat and its loaded revision available', async () => {

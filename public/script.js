@@ -1686,10 +1686,19 @@ async function deleteChatTail(firstDeletedIndex, signal) {
         if (!isTemporary) {
             isChatSaving = true;
             try {
-                await saveSqliteChatSnapshot({
+                const saved = await saveSqliteChatSnapshot({
                     messages: chat.slice(0, firstDeletedIndex), metadata: { ...chat_metadata, tainted: true },
                     headers: getRequestHeaders(), signal, allowClear: firstDeletedIndex === 0,
+                    reviewRewind: async fields => {
+                        const list = fields.map(field => `<li>${escapeHtml(field)}</li>`).join('');
+                        const confirmed = await callGenericPopup(
+                            `<h3>${t`Keep conflicting campaign data?`}</h3><ul>${list}</ul>`
+                            + t`Deleting these messages will keep the listed fields and entries as they were when rewind reached the conflict. They may still include effects of deleted turns. Other changes will rewind.`,
+                            POPUP_TYPE.CONFIRM, null, { okButton: t`Delete messages`, cancelButton: t`Cancel`, defaultResult: POPUP_RESULT.NEGATIVE });
+                        return confirmed === POPUP_RESULT.AFFIRMATIVE && !activeServerRunId && chat[firstDeletedIndex] === firstDeletedMessage;
+                    },
                 });
+                if (saved?.cancelled) return;
             } finally {
                 isChatSaving = false;
             }
