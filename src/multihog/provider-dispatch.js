@@ -183,7 +183,7 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
     const body = {
         model,
         messages,
-        stream: stream == null ? config.stream !== false : Boolean(stream),
+        stream: stream == null ? true : Boolean(stream),
     };
     if (config.temperature != null) body.temperature = Number(config.temperature);
     if (config.max_tokens != null && Number.isFinite(Number(config.max_tokens)) && Number(config.max_tokens) > 0) {

@@ -496,7 +496,7 @@ describe('server-owned Map Updater execution', () => {
         });
         const request = occupancyRequest(capture);
         expect(request.profile.config.model).toBe('test/model');
-        expect(request.profile.config.stream).toBe(false);
+        expect(request.profile.config.stream).toBe(true);
         expect(JSON.stringify(request.messages)).toContain(SITE);
         expect(JSON.stringify(request.messages)).not.toContain(SECRET);
         const ossuary = mapDocument().areas.find(area => area.id === 'ossuary');

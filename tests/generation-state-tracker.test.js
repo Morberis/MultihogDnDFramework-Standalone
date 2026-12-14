@@ -169,7 +169,7 @@ describe('server-owned State Tracker execution', () => {
         expect(multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER).value.currentMemo)
             .toContain('Day 1, 08:15');
         expect(JSON.stringify(capture.last.messages)).not.toContain(SECRET);
-        expect(capture.last.profile.config.stream).toBe(false);
+        expect(capture.last.profile.config.stream).toBe(true);
     });
 
     test('commits the defeated-combat display archive with its memo and retains it after restart', async () => {

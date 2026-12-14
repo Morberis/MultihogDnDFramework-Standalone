@@ -66,6 +66,8 @@ describe('extensions discover', () => {
         expect(names).not.toContain('multihog');
         expect(names).toContain('third-party/multihog');
         expect(names).toContain('summaryception');
+        expect(names).not.toContain('expressions');
+        expect(names).not.toContain('memory');
         expect(names).not.toContain('third-party/Extension-Summaryception');
     });
 });

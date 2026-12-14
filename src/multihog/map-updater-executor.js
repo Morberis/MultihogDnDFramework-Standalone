@@ -328,7 +328,7 @@ async function runOccupancyPass({
     });
     const profile = {
         ...asObject(run.profile),
-        config: { ...asObject(run.profile?.config), stream: false },
+        config: { ...asObject(run.profile?.config), stream: true },
     };
     let lastIssues = [];
     let lastOutput = '';

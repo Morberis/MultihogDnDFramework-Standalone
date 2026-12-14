@@ -2,7 +2,7 @@ import { describe, expect, test } from '@jest/globals';
 import { requestWorldText } from '../src/multihog/world-model-request.js';
 
 const base = () => ({ job: { id: 'job', kind: 'world-progression' }, run: { id: 'run' },
-    profile: { provider: 'openai', config: { model: 'model', stream: true } }, secrets: { apiKey: 'private-fixture-key' },
+    profile: { provider: 'openai', config: { model: 'model', stream: false } }, secrets: { apiKey: 'private-fixture-key' },
     messages: [{ role: 'user', content: 'Committed world context.' }] });
 describe('bounded world prose transport', () => {
     test('requires provider completion and does not mutate the frozen profile', async () => {
@@ -10,7 +10,7 @@ describe('bounded world prose transport', () => {
         expect(await requestWorldText({ ...input, provider: { async *dispatch(value) {
             request = value; yield { type: 'delta', text: ' A complete report. ' }; yield { type: 'done' };
         } } })).toBe('A complete report.');
-        expect(request.profile.config.stream).toBe(false); expect(input.profile.config.stream).toBe(true);
+        expect(request.profile.config.stream).toBe(true); expect(input.profile.config.stream).toBe(false);
         await expect(requestWorldText({ ...input, provider: { async *dispatch() { yield { type: 'delta', text: 'Partial report.' }; } } }))
             .rejects.toMatchObject({ code: 'WORLD_PROGRESSION_INCOMPLETE' });
     });

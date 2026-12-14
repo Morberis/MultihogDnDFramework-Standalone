@@ -500,7 +500,7 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
         commit.parameters.additionalProperties = false;
     }
     const readIds = new Set();
-    const profile = { ...generationProfile, config: { ...asObject(generationProfile.config), stream: false } };
+    const profile = { ...generationProfile, config: { ...asObject(generationProfile.config), stream: true } };
     try {
         for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
             if (audit && measurePromptText(JSON.stringify({ conversation, tools })).textTokens > audit.contextTokens - 1000) {

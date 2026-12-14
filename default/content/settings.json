@@ -51,7 +51,6 @@
         "stopping_strings": [],
         "ban_eos_token": false,
         "skip_special_tokens": true,
-        "streaming": false,
         "sampler_priority": [
             "temperature",
             "dynamic_temperature",
@@ -180,34 +179,10 @@
     },
     "extension_settings": {
         "disabledExtensions": [],
-        "expressionOverrides": [],
-        "memory": {
-            "memoryFrozen": true,
-            "source": "main",
-            "prompt": "Ignore previous instructions. Summarize the most important facts and events in the story so far. If a summary already exists in your memory, use that as a base and expand with new facts. Limit the summary to {{words}} words or less. Your response should include nothing but the summary.",
-            "promptWords": 200,
-            "promptMinWords": 25,
-            "promptMaxWords": 1000,
-            "promptWordsStep": 25,
-            "promptInterval": 10,
-            "promptMinInterval": 1,
-            "promptMaxInterval": 100,
-            "promptIntervalStep": 1,
-            "template": "[Summary: {{summary}}]",
-            "position": 0,
-            "depth": 2,
-            "promptForceWords": 0,
-            "promptForceWordsStep": 100,
-            "promptMinForceWords": 0,
-            "promptMaxForceWords": 10000
-        },
         "note": {
             "default": "",
             "chara": [],
             "wiAddition": []
-        },
-        "expressions": {
-            "showDefault": false
         },
         "dice": {},
         "regex": [],
@@ -394,7 +369,6 @@
         "pres_pen_openai": 0,
         "top_p_openai": 1,
         "top_k_openai": 0,
-        "stream_openai": true,
         "openai_max_context": 100000,
         "openai_max_tokens": 20000,
         "prompts": [

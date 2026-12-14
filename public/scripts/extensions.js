@@ -127,26 +127,10 @@ export function renderExtensionTemplateAsync(extensionName, templateId, template
 export const extension_settings = {
     notifyUpdates: false,
     disabledExtensions: [],
-    expressionOverrides: [],
-    memory: {},
     note: {
         default: '',
         chara: [],
         wiAddition: [],
-    },
-    expressions: {
-        /** @type {number} see `EXPRESSION_API` */
-        api: undefined,
-        /** @type {string[]} */
-        custom: [],
-        showDefault: false,
-        /** @type {string} */
-        fallback_expression: undefined,
-        /** @type {string} */
-        llmPrompt: undefined,
-        allowMultiple: true,
-        rerollIfSame: false,
-        promptType: 'raw',
     },
     connectionManager: {
         selectedProfile: '',
@@ -1603,13 +1587,7 @@ export function applyExtensionSettings(savedSettings) {
     delete extension_settings.apiKey;
     delete extension_settings.autoConnect;
 
-    const { memory, tts } = extension_settings;
-    if (memory?.source === 'extras') {
-        memory.source = 'main';
-        // Let the user opt in before sending automatic summaries to the main API.
-        memory.memoryFrozen = true;
-    }
-
+    const { tts } = extension_settings;
     if (tts?.Edge) {
         delete tts.Edge.provider;
     }

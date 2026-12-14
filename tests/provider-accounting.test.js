@@ -72,6 +72,12 @@ test('only documented OpenAI streaming requests opt into usage trailers', () => 
     expect(buildProviderRequest({ ...request, profile: { ...request.profile, provider: 'openrouter' } }).body.stream_options).toBeUndefined();
 });
 
+test('streams by default even if a saved profile disabled it', () => {
+    const request = input();
+    request.profile.config.stream = false;
+    expect(buildProviderRequest(request).body.stream).toBe(true);
+});
+
 test.each([true, false])('captures reported usage without adding output events (stream=%s)', async stream => {
     const records = [];
     const response = stream ? new Response(frame(stop) + frame({ choices: [], usage }) + 'data: [DONE]\n\n')

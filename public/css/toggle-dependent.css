@@ -359,14 +359,6 @@ body.no-blur #send_form {
     background-color: var(--SmartThemeBlurTintColor) !important;
 }
 
-#expression-image.default,
-#expression-holder:has(.default) {
-    height: 120px;
-    margin-top: 0;
-    top: 50px;
-    justify-content: center;
-}
-
 /*No Text Shadows Mode*/
 
 body.noShadows * {

@@ -156,7 +156,7 @@ export async function executeStateTrackerJob({
         : composeStateTrackerMessages(repository, chats, run);
     const profile = {
         ...generationProfile,
-        config: { ...asObject(generationProfile.config), stream: false },
+        config: { ...asObject(generationProfile.config), stream: true },
     };
     let text = '';
     try {

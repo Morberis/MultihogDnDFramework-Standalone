@@ -222,7 +222,7 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
     const generationProfile = generationProfileFor(run, MAP_EVOLUTION_JOB_KIND);
     resolveProviderEndpoint(generationProfile);
     const secrets = resolveGenerationSecrets(directories, generationProfile.secretRefs, { readSecret });
-    const profile = { ...generationProfile, config: { ...asObject(generationProfile.config), stream: false } };
+    const profile = { ...generationProfile, config: { ...asObject(generationProfile.config), stream: true } };
     const results = [];
     const reports = scopedEvolutionReports(lore, scopeId);
     const digest = [];

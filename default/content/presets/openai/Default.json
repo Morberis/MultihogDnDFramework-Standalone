@@ -34,7 +34,6 @@
     "openai_max_tokens": 20000,
     "reverse_proxy": "",
     "proxy_password": "",
-    "stream_openai": true,
     "prompts": [
         {
             "name": "Main Prompt",

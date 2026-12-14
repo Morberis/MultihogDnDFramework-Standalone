@@ -3909,12 +3909,11 @@ export function parseMesExamples(examplesStr, isInstruct) {
 export function isStreamingEnabled() {
     return (
         (main_api == 'openai' &&
-            oai_settings.stream_openai &&
             !(oai_settings.chat_completion_source == chat_completion_sources.OPENAI && ['o1-2024-12-17', 'o1'].includes(oai_settings.openai_model))
         )
-        || (main_api == 'kobold' && kai_settings.streaming_kobold && kai_flags.can_use_streaming)
-        || (main_api == 'novel' && nai_settings.streaming_novel)
-        || (main_api == 'textgenerationwebui' && textgen_settings.streaming));
+        || (main_api == 'kobold' && kai_flags.can_use_streaming)
+        || main_api == 'novel'
+        || main_api == 'textgenerationwebui');
 }
 
 function showStopButton() {
@@ -4337,12 +4336,6 @@ export async function Generate(type = 'normal', { automatic_trigger, force_name2
     const isInstruct = power_user.instruct.enabled && main_api !== 'openai';
 
     await eventSource.emit(event_types.GENERATION_AFTER_COMMANDS, type, { automatic_trigger, force_name2, quiet_prompt, quietToLoud, skipWIAN, force_chid, signal, quietImage }, dryRun);
-
-    if (main_api == 'kobold' && kai_settings.streaming_kobold && !kai_flags.can_use_streaming) {
-        toastr.error(t`Streaming is enabled, but the version of Kobold used does not support token streaming.`, undefined, { timeOut: 10000, preventDuplicates: true });
-        unblockGeneration(type);
-        return Promise.resolve();
-    }
 
     if (isHordeGenerationNotAllowed()) {
         unblockGeneration(type);
@@ -7211,7 +7204,6 @@ export function changeMainAPI(api = null) {
     //console.log(selectedVal);
     const apiElements = {
         'koboldhorde': {
-            apiStreaming: $('#NULL_SELECTOR'),
             apiSettings: $('#kobold_api-settings'),
             apiConnector: $('#kobold_horde'),
             apiPresets: $('#kobold_api-presets'),
@@ -7220,7 +7212,6 @@ export function changeMainAPI(api = null) {
             amountGenElem: $('#amount_gen_block'),
         },
         'kobold': {
-            apiStreaming: $('#streaming_kobold_block'),
             apiSettings: $('#kobold_api-settings'),
             apiConnector: $('#kobold_api'),
             apiPresets: $('#kobold_api-presets'),
@@ -7229,7 +7220,6 @@ export function changeMainAPI(api = null) {
             amountGenElem: $('#amount_gen_block'),
         },
         'textgenerationwebui': {
-            apiStreaming: $('#streaming_textgenerationwebui_block'),
             apiSettings: $('#textgenerationwebui_api-settings'),
             apiConnector: $('#textgenerationwebui_api'),
             apiPresets: $('#textgenerationwebui_api-presets'),
@@ -7238,7 +7228,6 @@ export function changeMainAPI(api = null) {
             amountGenElem: $('#amount_gen_block'),
         },
         'novel': {
-            apiStreaming: $('#streaming_novel_block'),
             apiSettings: $('#novel_api-settings'),
             apiConnector: $('#novel_api'),
             apiPresets: $('#novel_api-presets'),
@@ -7247,7 +7236,6 @@ export function changeMainAPI(api = null) {
             amountGenElem: $('#amount_gen_block'),
         },
         'openai': {
-            apiStreaming: $('#NULL_SELECTOR'),
             apiSettings: $('#openai_settings'),
             apiConnector: $('#openai_api'),
             apiPresets: $('#openai_api-presets'),
@@ -7270,14 +7258,12 @@ export function changeMainAPI(api = null) {
         apiObj.apiConnector.css('display', 'none');
         apiObj.apiRanges.css('display', 'none');
         apiObj.apiPresets.css('display', 'none');
-        apiObj.apiStreaming.css('display', 'none');
     }
 
     //then, find and enable the active item.
     //This is split out of the loop so that different apis can share settings divs
     let activeItem = apiElements[selectedVal];
 
-    activeItem.apiStreaming.css('display', 'block');
     activeItem.apiSettings.css('display', 'block');
     activeItem.apiConnector.css('display', 'block');
     activeItem.apiRanges.css('display', 'block');

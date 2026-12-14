@@ -52,7 +52,6 @@ export const nai_settings = {
     min_length: 1,
     model_novel: 'clio-v1',
     preset_settings_novel: 'Talker-Chat-Clio',
-    streaming_novel: false,
     preamble: default_preamble,
     prefix: '',
     banned_tokens: '',
@@ -252,7 +251,6 @@ export function loadNovelSettings(data, settings) {
     nai_settings.phrase_rep_pen = settings.phrase_rep_pen;
     nai_settings.mirostat_lr = settings.mirostat_lr;
     nai_settings.mirostat_tau = settings.mirostat_tau;
-    nai_settings.streaming_novel = !!settings.streaming_novel;
     nai_settings.preamble = settings.preamble || default_preamble;
     nai_settings.prefix = settings.prefix;
     nai_settings.banned_tokens = settings.banned_tokens || '';
@@ -309,7 +307,6 @@ function loadNovelSettingsUi(ui_settings) {
     $('#math1_quad_entropy_scale_counter_novel').val(Number(ui_settings.math1_quad_entropy_scale).toFixed(2));
     $(`#settings_preset_novel option[value=${novelai_setting_names[nai_settings.preset_settings_novel]}]`).prop('selected', true);
 
-    $('#streaming_novel').prop('checked', ui_settings.streaming_novel);
     sortItemsByOrder(ui_settings.order);
     displayLogitBias(ui_settings.logit_bias, BIAS_KEY);
 }
@@ -738,7 +735,7 @@ function tryParseStreamingError(response, decoded) {
 }
 
 export async function generateNovelWithStreaming(generate_data, signal) {
-    generate_data.streaming = nai_settings.streaming_novel;
+    generate_data.streaming = true;
 
     const response = await fetch('/api/novelai/generate', {
         headers: getRequestHeaders(),
@@ -832,12 +829,6 @@ export function initNovelAISettings() {
         loadNovelPreset(preset);
         saveSettingsDebounced();
         await eventSource.emit(event_types.PRESET_CHANGED, { apiId: 'novel', name: nai_settings.preset_settings_novel });
-    });
-
-    $('#streaming_novel').on('input', function () {
-        const value = !!$(this).prop('checked');
-        nai_settings.streaming_novel = value;
-        saveSettingsDebounced();
     });
 
     $('#model_novel_select').on('change', function () {

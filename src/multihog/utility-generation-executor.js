@@ -56,7 +56,7 @@ export async function executeUtilityGeneration({
         secrets,
         messages: run.messages,
         tools: run.tools,
-        stream: policy.providerStreaming !== false,
+        stream: true,
         signal,
         responseFormat,
     };

@@ -426,14 +426,6 @@
         flex-basis: max(calc(100% / 3 - 10px), 190px);
     }
 
-    .expression-holder {
-        display: none;
-    }
-
-    #expression-wrapper {
-        visibility: hidden;
-    }
-
     .scrollableInner {
         overflow-y: auto;
         overflow-x: hidden;

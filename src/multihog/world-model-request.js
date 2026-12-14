@@ -8,7 +8,7 @@ export async function requestWorldText({ provider, job, run, profile, secrets, m
     let text;
     try {
         text = await collectModelText(provider, { purpose, runId: run.id, jobId: job.id, secrets, messages,
-            profile: { ...profile, config: { ...profile.config, stream: false } } }, { errorPrefix });
+            profile: { ...profile, config: { ...profile.config, stream: true } } }, { errorPrefix });
     } catch (error) {
         throw new MultihogStateError(redactSecrets(error.message, secrets), error.code || `${errorPrefix}_FAILED`,
             error.status || 502, redactSecrets(error.details, secrets));

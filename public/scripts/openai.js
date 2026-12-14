@@ -309,7 +309,6 @@ export const settingsToUpdate = {
     openai_max_context: ['#openai_max_context', 'openai_max_context', false, false],
     openai_max_tokens: ['#openai_max_tokens', 'openai_max_tokens', false, false],
     reverse_proxy: ['#openai_reverse_proxy', 'reverse_proxy', false, true],
-    stream_openai: ['#stream_toggle', 'stream_openai', true, false],
     prompts: ['', 'prompts', false, false],
     prompt_order: ['', 'prompt_order', false, false],
     scenario_format: ['', 'scenario_format', false, false],
@@ -342,7 +341,6 @@ const default_settings = {
     min_p_openai: 0,
     top_a_openai: 0,
     repetition_penalty_openai: 1,
-    stream_openai: false,
     openai_max_context: 100_000,
     openai_max_tokens: 20_000,
     ...chatCompletionDefaultPrompts,
@@ -2385,7 +2383,7 @@ export async function createGenerationParameters(settings, model, type, messages
 
     const isO1 = gptSources.includes(settings.chat_completion_source) && ['o1-2024-12-17', 'o1'].includes(model);
     const isWorkersAIJsonMode = settings.chat_completion_source === chat_completion_sources.WORKERS_AI && jsonSchema;
-    const stream = settings.stream_openai && type !== 'quiet' && !isO1 && !isWorkersAIJsonMode;
+    const stream = type !== 'quiet' && !isO1 && !isWorkersAIJsonMode;
 
     const generate_data = {
         'type': type,
@@ -5149,11 +5147,6 @@ export function initOpenAI() {
         calculateOpenRouterCost();
         calculateElectronHubCost();
         calculateChutesCost();
-        saveSettingsDebounced();
-    });
-
-    $('#stream_toggle').on('change', function () {
-        oai_settings.stream_openai = !!$('#stream_toggle').prop('checked');
         saveSettingsDebounced();
     });
 

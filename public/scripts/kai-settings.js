@@ -32,7 +32,6 @@ export const kai_settings = {
     typical: 1,
     tfs: 1,
     rep_pen_slope: 0.9,
-    streaming_kobold: false,
     sampler_order: [0, 1, 2, 3, 4, 5, 6],
     mirostat: 0,
     mirostat_tau: 5.0,
@@ -145,10 +144,6 @@ function loadKoboldSettingsFromPreset(preset) {
         $(slider.counterId).val(formattedValue);
     }
 
-    if (Object.hasOwn(preset, 'streaming_kobold')) {
-        kai_settings.streaming_kobold = preset.streaming_kobold;
-        $('#streaming_kobold').prop('checked', kai_settings.streaming_kobold);
-    }
     if (Object.hasOwn(preset, 'use_default_badwordsids')) {
         kai_settings.use_default_badwordsids = preset.use_default_badwordsids;
         $('#use_default_badwordsids').prop('checked', kai_settings.use_default_badwordsids);
@@ -189,7 +184,7 @@ export function getKoboldGenerationData(finalPrompt, settings, maxLength, maxCon
         use_world_info: false,
         singleline: false,
         stop_sequence: (kai_flags.can_use_stop_sequence || isHorde) ? getStoppingStrings(isImpersonate, isContinue) : undefined,
-        streaming: kai_settings.streaming_kobold && kai_flags.can_use_streaming && type !== 'quiet',
+        streaming: !isHorde && kai_flags.can_use_streaming && type !== 'quiet',
         can_abort: kai_flags.can_use_streaming,
         mirostat: (kai_flags.can_use_mirostat || isHorde) ? kai_settings.mirostat : undefined,
         mirostat_tau: (kai_flags.can_use_mirostat || isHorde) ? kai_settings.mirostat_tau : undefined,
@@ -469,12 +464,6 @@ export function initKoboldSettings() {
             saveSettingsDebounced();
             getStatusKobold();
         }
-    });
-
-    $('#streaming_kobold').on('input', function () {
-        const value = !!$(this).prop('checked');
-        kai_settings.streaming_kobold = value;
-        saveSettingsDebounced();
     });
 
     $('#use_default_badwordsids').on('input', function () {

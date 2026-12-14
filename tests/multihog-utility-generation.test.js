@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 import { AppStateRepository } from '../src/app-state/repository.js';
 import { ChatStateRepository } from '../src/chat-state/repository.js';
@@ -74,12 +74,14 @@ describe('server-owned utility generation', () => {
 
     test('utility dispatch records final request metrics and provider usage through its durable lease', async () => {
         const queued = multihog.queueUtilityRun(request({ policy: { providerStreaming: false } }));
-        const provider = createProviderDispatcher({ fetchImpl: async () => Response.json({ choices: [{ message: { content: 'Result.' }, finish_reason: 'stop' }],
-            usage: { prompt_tokens: 20, completion_tokens: 4, total_tokens: 24 } }) });
+        const fetchImpl = jest.fn(async () => Response.json({ choices: [{ message: { content: 'Result.' }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 20, completion_tokens: 4, total_tokens: 24 } }));
+        const provider = createProviderDispatcher({ fetchImpl });
         const worker = new GenerationCoordinator(multihog, { chats, directories, provider, readSecret: () => 'secret-value' });
         await worker.waitForIdle();
         const run = multihog.getUtilityRun(queued.runId);
         expect(run.status).toBe('succeeded');
+        expect(JSON.parse(fetchImpl.mock.calls[0][1].body).stream).toBe(true);
         expect(run.providerAccounting).toHaveLength(1);
         expect(run.providerAccounting[0]).toMatchObject({ jobId: null, status: 'completed', usageStatus: 'reported', usage: { totalTokens: 24 } });
         expect(JSON.stringify(run.providerAccounting)).not.toContain('secret-value');
