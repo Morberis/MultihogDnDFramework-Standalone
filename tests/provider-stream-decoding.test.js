@@ -1,5 +1,6 @@
 import { expect, jest, test } from '@jest/globals';
 import { stripVTControlCharacters } from 'node:util';
+import { applyCompletionPreset, buildGenerationProfileDraft } from '../public/scripts/generation-client.js';
 import { buildProviderRequest, createProviderDispatcher, formatProviderRequestTrace, providerRequestTrace, PROVIDER_CHAT_URLS, resolveGenerationSecrets } from '../src/multihog/provider-dispatch.js';
 
 const requestInput = () => ({ profile: { provider: 'openai', config: { model: 'test' } },
@@ -69,6 +70,30 @@ test('provider requests repair legacy SillyTavern reasoning values', () => {
         secrets: { apiKey: 'secret' }, messages: [],
     });
     expect(minimum.body.reasoning).toEqual({ effort: 'minimal', exclude: true });
+});
+
+test('Custom dispatch forwards Maximum reasoning from the connection and agent presets', async () => {
+    const profile = buildGenerationProfileDraft({ mainApi: 'openai', chatCompletionSettings: {
+        chat_completion_source: 'custom', custom_model: 'Qwen4-35B-A3B-Unbound v1.4',
+        custom_url: 'http://127.0.0.1:8080/v1', reasoning_effort: 'max', show_thoughts: false,
+    } });
+    const automatic = applyCompletionPreset(profile.config, { reasoning_effort: 'auto' });
+    const agentPreset = applyCompletionPreset(automatic, { reasoning_effort: 'max' });
+    const fetchImpl = jest.fn(async () => new Response('data: {"choices":[{"delta":{"content":"Ready."},"finish_reason":"stop"}]}\n\n'));
+    const dispatcher = createProviderDispatcher({ fetchImpl });
+    const request = { stream: true, messages: requestInput().messages, secrets: {} };
+
+    for (const [purpose, config] of [['narrator', profile.config], ['world-progression', agentPreset]]) {
+        const events = await Array.fromAsync(dispatcher.dispatch({ ...request, purpose, profile: { ...profile, config } }));
+        expect(events).toContainEqual({ type: 'delta', text: 'Ready.' });
+        const [url, init] = fetchImpl.mock.lastCall;
+        expect(url).toBe('http://127.0.0.1:8080/v1/chat/completions');
+        const body = JSON.parse(init.body);
+        expect(body).toMatchObject({ reasoning_effort: 'max' });
+        expect(body).not.toHaveProperty('reasoning');
+    }
+    expect(buildProviderRequest({ ...request, profile: { ...profile, config: automatic } }).body)
+        .not.toHaveProperty('reasoning_effort');
 });
 
 test('provider console traces contain the exact body but redact secrets and authenticated URLs', () => {

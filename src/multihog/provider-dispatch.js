@@ -163,6 +163,7 @@ export function resolveProviderEndpoint(profile) {
 
 export function buildProviderRequest({ profile, secrets = {}, messages, tools = [], stream, responseFormat }) {
     const snapshot = asObject(profile);
+    const provider = String(snapshot.provider || '').toLowerCase();
     const config = asObject(snapshot.config);
     const url = resolveProviderEndpoint(snapshot);
     const model = String(config.model || '').trim();
@@ -173,10 +174,10 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
         'Content-Type': 'application/json',
         ...asObject(config.headers),
     };
-    if (String(snapshot.provider || '').toLowerCase() === 'openrouter') {
+    if (provider === 'openrouter') {
         Object.assign(headers, OPENROUTER_HEADERS);
     }
-    if (String(snapshot.provider || '').toLowerCase() !== 'custom'
+    if (provider !== 'custom'
         && !String(headers.Authorization || '').replace(/^Bearer\s+/i, '').trim()) {
         throw new MultihogStateError('Generation profile is missing an API key reference.', 'PROVIDER_SECRET_MISSING', 409);
     }
@@ -195,15 +196,17 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
     for (const key of ['presence_penalty', 'frequency_penalty', 'top_p', 'top_k', 'min_p', 'top_a', 'repetition_penalty']) {
         if (config[key] != null && Number.isFinite(Number(config[key]))) body[key] = Number(config[key]);
     }
-    if (String(snapshot.provider || '').toLowerCase() === 'openrouter') {
-        const reasoning = normalizeProviderReasoning(config.reasoning);
+    const reasoning = normalizeProviderReasoning(config.reasoning);
+    if (provider === 'openrouter') {
         body.reasoning = Object.keys(reasoning).length
             ? reasoning
             : { exclude: config.includeReasoning !== true };
+    } else if (provider === 'custom' && reasoning.effort) {
+        body.reasoning_effort = reasoning.effort;
     }
     const requestTools = tools.length ? tools : (Array.isArray(config.tools) ? config.tools : []);
     if (requestTools.length) body.tools = requestTools;
-    if (body.stream && String(snapshot.provider || '').toLowerCase() === 'openai') body.stream_options = { include_usage: true };
+    if (body.stream && provider === 'openai') body.stream_options = { include_usage: true };
     return {
         url,
         headers,
