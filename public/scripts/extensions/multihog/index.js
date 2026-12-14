@@ -1211,6 +1211,10 @@ export const multihogReady = (async function init() {
         $('#rpg_tracker_btn_game_system_wizard').on('click', () => openGameSystemWizard());
         $('#rpg_tracker_btn_manage_game_systems').on('click', () => openManageGameSystems());
         $('#rpg_tracker_btn_control_room').on('click', () => openSystemPromptControlRoom());
+        $('#multihog_open_control_room_from_prompt_viewer').on('click', function (event) {
+            event.preventDefault();
+            openSystemPromptControlRoom();
+        });
 
         // ── Game Cartridges (save/load/export/import full configuration) ──
         // Heavy logic lives in game-cartridges.js; this is a thin binding only.
