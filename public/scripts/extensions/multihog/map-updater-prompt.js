@@ -12,7 +12,7 @@ OUTPUT CONTRACT
 - operations: 1 to 24 items. Each operation should include evidence; if omitted it is CONFIRMED.
 - Every operation MUST include cause: a concise in-world reason. Occupancy detail is the current fact; cause is why it became true.
 - DEAD or DESTROYED also requires actor: "party" when the party did it, otherwise the named killer (asset id or short name). Do not leave a corpse without killed-by.
-- thread_status is optional: open (default), resolved, or transformed.
+- Set thread_status explicitly. Use resolved for completed observations, visits, introductions and purchases with no outstanding consequence. Use open for concrete unfinished business (state what remains in cause), transformed when it continues in a different form. Preserve existing unresolved pressure on the same subject when updating it.
 - chronicles are optional. Omit them for hidden/off-screen changes.
 
 DURABLE vs TRANSIENT

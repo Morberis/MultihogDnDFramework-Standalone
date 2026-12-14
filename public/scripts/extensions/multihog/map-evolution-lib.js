@@ -262,6 +262,20 @@ function parseFiredMinutes(label) {
     return mins != null && Number.isFinite(mins) && mins >= 0 ? mins : -1;
 }
 
+// Clock landmarks are independent of seasonal daylight and campaign calendars.
+export function evolutionClockLandmarks({ lastEvolved, elapsedMinutes }) {
+    if (!Number.isSafeInteger(elapsedMinutes) || elapsedMinutes <= 0 || elapsedMinutes > 1440
+        || !/\d{1,2}:\d{2}/.test(lastEvolved)) return '';
+    const start = parseFiredMinutes(lastEvolved) % 1440;
+    if (start < 0) return '';
+    const points = [];
+    for (let at = start + 720 - start % 720; at < start + elapsedMinutes; at += 720) {
+        const label = at % 1440 === 0 ? 'Midnight' : 'Noon';
+        points.push(`${label} falls ${at - start} minutes after the start, with ${start + elapsedMinutes - at} minutes left.`);
+    }
+    return points.join(' ');
+}
+
 export function formatEvolutionElapsedMinutes(totalMinutes) {
     if (!Number.isFinite(totalMinutes) || totalMinutes < 0) return 'Unknown';
     const total = Math.floor(totalMinutes);
@@ -279,14 +293,54 @@ export function formatEvolutionElapsedMinutes(totalMinutes) {
 export const MAX_MAP_EVOLUTION_BACKLOG_ENTRIES = 20;
 export const MAP_EVOLUTION_BACKLOG_PROMPT_ENTRIES = 10;
 
+/** Match only this site's recent Evolution transactions. A multi-hop trip counts once.
+ * Quiet passes age out repetition. Missing or compressed history supplies no votes.
+ */
+export function evolutionAttentionHint(backlog, threads) {
+    const windowSize = 6;
+    const minimum = 5;
+    const recent = new Set();
+    let remaining = windowSize;
+    for (const entry of (backlog?.entries || []).slice(-windowSize).reverse()) {
+        if (entry.kind === 'commit' && entry.operationId) recent.add(entry.operationId);
+        remaining -= entry.kind === 'quiet' ? (entry.passes || 1) : 1;
+        if (remaining <= 0) break;
+    }
+    if (remaining > 0 || recent.size < minimum) return '';
+
+    const appearances = new Map();
+    for (const { id, subjectId, compressed } of threads?.entries || []) {
+        if (compressed || !subjectId || !id) continue;
+        // threadsFromMapTransaction appends :index to an ID that can itself contain colons.
+        const transactionId = /^(.+):\d+$/.exec(id)?.[1];
+        if (!recent.has(transactionId)) continue;
+        if (!appearances.has(subjectId)) appearances.set(subjectId, new Set());
+        appearances.get(subjectId).add(transactionId);
+    }
+    const frequent = [...appearances].filter(([, ids]) => ids.size >= minimum)
+        .sort((a, b) => b[1].size - a[1].size).slice(0, 3)
+        .map(([subject, ids]) => `${subject} (${ids.size}/${windowSize})`);
+    if (!frequent.length) return '';
+    return `Recent focus by tick: ${frequent.join(', ')}. Seek a fresh development among other eligible areas, inhabitants and processes. Let established routines run in the background. Still handle due events, real consequences and necessary state changes.`;
+}
+
+const MAX_DEBUG_ROLLS = 30;
+
 function normalizeEvolutionBacklogEntry(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
     const kind = value.kind === 'commit' ? 'commit' : value.kind === 'quiet' ? 'quiet' : '';
     if (!kind) return null;
     const elapsedValue = Number(value.elapsedMinutes);
     const passesValue = Number(value.passes);
+    const rolls = Array.isArray(value.rolls) ? value.rolls.slice(-MAX_DEBUG_ROLLS)
+        .filter(row => Number.isFinite(row?.chance) && Number.isFinite(row?.roll))
+        .map(row => ({
+            at: String(row.at || '').slice(0, 100), chance: row.chance, roll: row.roll,
+            ...(row.category && { category: String(row.category).slice(0, 80), direction: String(row.direction || '').slice(0, 400) }),
+        })) : [];
     return {
         kind,
+        ...(rolls.length && { rolls }),
         at: String(value.at || '').trim() || 'Unknown',
         elapsedMinutes: Number.isFinite(elapsedValue) && elapsedValue >= 0 ? Math.floor(elapsedValue) : -1,
         passes: Math.max(1, Math.min(1000000, Math.floor(Number.isFinite(passesValue) ? passesValue : 1))),
@@ -327,6 +381,13 @@ export function appendEvolutionBacklogEntry(backlogBySite, siteRoot, entry, {
         && prior.some(item => item.kind === 'commit' && item.operationId === normalized.operationId)) {
         next[key] = prior.slice(-boundedLimit);
         return next;
+    }
+    // Keep a single bounded debug trace on the newest entry, independent of quiet
+    // coalescing and the shorter story backlog. Prompt formatting omits this field.
+    const latest = prior.at(-1);
+    if (latest?.rolls) {
+        normalized.rolls = [...latest.rolls, ...(normalized.rolls || [])].slice(-MAX_DEBUG_ROLLS);
+        delete latest.rolls;
     }
     if (normalized.kind === 'quiet' && normalized.elapsedMinutes >= 0
         && prior.at(-1)?.kind === 'quiet' && prior.at(-1).elapsedMinutes >= 0) {
@@ -408,8 +469,7 @@ export function describeEvolutionBacklog(backlogBySite, siteRoot, currentElapsed
         if (entry.elapsedMinutes >= 0) {
             quietMinutes += entry.elapsedMinutes;
             quietHasKnown = true;
-        }
-        else quietHasUnknown = true;
+        } else quietHasUnknown = true;
     }
 
     return {
@@ -642,6 +702,7 @@ export function pickSitesForEvolutionTick(sites, {
 
 export const MAX_MAP_EVOLUTION_THREADS = 400;
 export const MAP_EVOLUTION_THREAD_PROMPT_ENTRIES = 400;
+export const MAX_EVOLUTION_DIGEST_CHARS = 5000;
 export const MAP_THREAD_STATUSES = ['open', 'resolved', 'transformed'];
 export const DEFAULT_MAP_EVOLUTION_COMPRESS_THRESHOLD = 10000;
 /** GM/narrator briefing: token ceiling for complete material commits. ~4 chars/token. */
@@ -664,7 +725,7 @@ export function normalizeEvolutionThread(value) {
         subjectId: String(value.subjectId || value.subject_id || '').trim().slice(0, 120),
         actor: String(value.actor || '').trim().slice(0, 120),
         cause: cause.slice(0, 240),
-        summary: String(value.summary || '').trim().slice(0, 600) || cause.slice(0, 240),
+        summary: String(value.summary || '').trim().slice(0, value.compressed ? MAX_EVOLUTION_DIGEST_CHARS : 600) || cause.slice(0, 240),
         compressed: !!value.compressed,
     };
 }
@@ -766,7 +827,8 @@ export function describeEvolutionThreads(threadsBySite, siteRoot, {
 }
 
 export function formatEvolutionThreadLine(entry) {
-    const status = entry?.compressed ? 'DIGEST' : String(entry?.status || 'open').toUpperCase();
+    if (entry?.compressed) return `- ${entry.at || 'Unknown'} — DIGEST: ${entry.summary || entry.cause || ''}`;
+    const status = String(entry?.status || 'open').toUpperCase();
     const actor = entry?.actor ? ` by ${entry.actor}` : '';
     return `- ${entry?.at || 'Unknown'} — ${status} ${entry?.subjectId || entry?.op || 'event'}${actor}: ${entry?.cause || ''}`;
 }
@@ -1096,7 +1158,7 @@ export function applyCompressedThreadDigests(threadsBySite, siteRoot, digests) {
             subjectId: '',
             actor: '',
             cause: summary.slice(0, 240),
-            summary: summary.slice(0, 600),
+            summary,
             compressed: true,
         });
     }).filter(Boolean).slice(0, 6);

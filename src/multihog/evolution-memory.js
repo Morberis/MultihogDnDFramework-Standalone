@@ -1,7 +1,7 @@
 import {
     applyCompressedThreadDigests, buildReportOutcomeStamps, estimateMapHistoryTokens,
     formatClosedThreadsForCompression, formatEvolutionThreadLine, normalizeMapEvolutionCompressThreshold,
-    partitionCompressibleThreads, storedEvolutionThreads,
+    MAX_EVOLUTION_DIGEST_CHARS, partitionCompressibleThreads, storedEvolutionThreads,
 } from '../../public/scripts/extensions/multihog/map-evolution-lib.js';
 import { DEFAULT_MAP_EVOLUTION_COMPRESS_SYSTEM_PROMPT } from '../../public/scripts/extensions/multihog/map-evolution-compress-prompt.js';
 import { parseMapArchitectResponse } from '../../public/scripts/extensions/multihog/map-architect-parser.js';
@@ -47,6 +47,8 @@ export async function compressEvolutionThreads({ settings, siteRoot, siteId, req
     if (settings.mapEvolutionCompressEnabled === false || closed.length < 2 || tokens < threshold) return null;
     const openText = open.map(entry => formatEvolutionThreadLine({ ...entry, status: 'open', compressed: false })).join('\n');
     const system = String(settings.mapEvolutionCompressSystemPrompt || DEFAULT_MAP_EVOLUTION_COMPRESS_SYSTEM_PROMPT);
+    // At the default threshold, aim for about 1,250 tokens across all summaries.
+    const budget = Math.min(MAX_EVOLUTION_DIGEST_CHARS, Math.max(800, Math.floor(threshold / 2)));
     let error = '';
     for (let attempt = 0; attempt < 2; attempt++) {
         const raw = await collectText({ ...request, purpose: 'map-evolution-compress',
@@ -55,14 +57,20 @@ export async function compressEvolutionThreads({ settings, siteRoot, siteId, req
             messages: [{ role: 'system', content: system + (attempt ? `\nPrevious digest JSON was invalid: ${error}` : '') },
                 { role: 'user', content: `SITE: ${siteRoot}\n\nOPEN THREADS — keep these verbatim.\n${openText || '(none)'}
 \nCLOSED / RESOLVED / TRANSFORMED EVENTS AND PRIOR DIGESTS — only compress this pool (${tokens} estimated tokens; threshold ${threshold}):
-${closedText}\n\nReturn JSON only.` }] });
+${closedText}\n\nUse 1–4 complete summaries totaling at most ${budget} characters. Preserve lasting changes, unresolved implications, named actors and exact deadlines before routine details. Keep separate obligations distinct. Preserve known settlements, remaining balances and custody of pledges without guessing missing amounts. Return JSON only.` }] });
         const parsed = parseMapArchitectResponse(raw);
         const value = parsed.value;
         const rows = Array.isArray(value?.digests) ? value.digests : Array.isArray(value) ? value
             : typeof value?.summary === 'string' ? [value] : [];
         const digests = rows.map(row => typeof row === 'string' ? { at: 'Compressed history', summary: row }
             : { at: String(row?.at || row?.span || '').trim(), summary: String(row?.summary || row?.cause || '').trim() })
-            .filter(row => row.summary).slice(0, 6);
+            .filter(row => row.summary);
+        if (digests.length > 4 || digests.reduce((sum, row) => sum + row.summary.length, 0) > budget) {
+            // Never replace history with fragments or discard the end of a long arc.
+            if (attempt) return null;
+            error = `Rewrite more concisely within 4 summaries and ${budget} characters total.`;
+            continue;
+        }
         if (digests.length) return applyCompressedThreadDigests(settings.mapEvolutionThreadsBySite, siteId, digests);
         error = parsed.error || 'No valid digests.';
     }

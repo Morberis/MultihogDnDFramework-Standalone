@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { selectEvolutionCurveball } from '../../public/scripts/extensions/multihog/map-evolution-curveballs.js';
 import { generationSettings } from './generation-settings.js';
 import { MULTIHOG_COMPONENTS, campaignComponentForKey } from '../../public/scripts/multihog/schema-registry.js';
 import { getJobGenerationRun } from './derived-rebuild.js';
@@ -229,10 +231,17 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
     try {
         for (const site of selection.due) {
             const key = site.entryId;
-            const lastLabel = fired[key] || '';
+            // A first sandbox tick has an explicit start even without a prior site watermark.
+            const lastLabel = fired[key] || (manual?.timeAdvance ? memoTime(documents.tracker.value) : '');
             const pressures = manual?.instruction ? [] : pendingEvolutionReports(reports, settings, site, sites);
             const trigger = site.entryId === exitSite?.entryId ? 'site_exit' : 'interval';
             const prompt = promptFor(site, settings, messages, currentLocation, currentTime, lastLabel, manual, pressures, digest.join('\n'), trigger);
+            // A retry of this generation must see the same opportunity, even after a worker restart.
+            const elapsed = prompt.options.timeWindow.elapsedMinutes;
+            const seed = createHash('sha256').update(JSON.stringify([run.id, key])).digest();
+            const curveball = manual?.instruction ? null : selectEvolutionCurveball(elapsed,
+                seed.readUInt32BE(0) / 2 ** 32, seed.readUInt32BE(4) / 2 ** 32);
+            prompt.options.curveball = curveball;
             const request = { purpose: MAP_EVOLUTION_JOB_KIND, runId: run.id, jobId: job.id, profile, secrets };
             let userPrompt = `EVOLVE THIS MAP\n${initialUserPrompt(prompt.options)}`;
             let transaction, committed, rawOutcomes;
@@ -248,8 +257,8 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
                 if (transaction) delete transaction.report_outcomes;
                 committed = !transaction ? { ok: false, errors: [{ code: 'MAP_EVOLUTION_INVALID_RESPONSE', path: '$', hint: parsed.error || 'Invalid JSON.' }] }
                     : isEvolutionNoop(transaction) ? { ok: true, alreadyApplied: false }
-                    : prepareDungeonMapTransaction({ lore, context: contextFor(site, currentLocation), transaction,
-                        currentTime, frozenAreaIds: prompt.bubble.frozenAreaIds });
+                        : prepareDungeonMapTransaction({ lore, context: contextFor(site, currentLocation), transaction,
+                            currentTime, frozenAreaIds: prompt.bubble.frozenAreaIds });
                 if (committed.ok) break;
                 const error = committed.errors?.[0];
                 if (committed.retryable === false || attempt === 2) throw new MultihogStateError(error?.hint || 'Map Evolution transaction was rejected.',
@@ -259,7 +268,6 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
             }
             loreOperations.push(...(committed.operations || []));
             Object.assign(expectedBookRevisions, committed.expectedBookRevisions || {});
-            const elapsed = describeEvolutionTimeWindow(lastLabel, currentTime).elapsedMinutes;
             fired = stampEvolutionLastFired(fired, [site.entryId], currentTime);
             if (Number.isSafeInteger(nextDue[key]) && currentMinutes >= nextDue[key]) {
                 delete nextDue[key];
@@ -268,6 +276,7 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
             const backlog = appendEvolutionBacklogEntry(settings.mapEvolutionBacklogBySite, site.entryId, {
                 kind: isEvolutionNoop(transaction) ? 'quiet' : 'commit', at: currentTime,
                 elapsedMinutes: elapsed, operationId: committed.operationId || '',
+                ...(curveball && { rolls: [{ at: currentTime, ...curveball }] }),
                 summary: summarizeEvolutionDigest(site.siteRoot, transaction)
                     || 'No material map change was committed.',
             });
@@ -306,6 +315,6 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
     return complete(repository, job, { changed: results.some(result => result.changed), sites: results,
         ...(manual?.timeAdvance ? { timeLabel: manual.timeAdvance.timeLabel } : {}),
         baselinedSites: selection.baseline.map(site => site.siteRoot) }, writes,
-        loreOperations.length ? { operations: loreOperations, expectedBookRevisions,
-            expectedScopeRevision: lore.getScopeState(scopeId).revision } : null, lore);
+    loreOperations.length ? { operations: loreOperations, expectedBookRevisions,
+        expectedScopeRevision: lore.getScopeState(scopeId).revision } : null, lore);
 }

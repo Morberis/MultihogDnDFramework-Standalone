@@ -1,9 +1,15 @@
 /** Pure Map Evolution prompt composition shared by server-owned jobs. */
 import { formatDungeonMapForEvolution, normalizeMapSiteKind } from './dungeon-reality.js';
-import { formatEvolutionThreadLine, formatEvolutionElapsedMinutes, stripEvolutionDigestSitePrefix } from './map-evolution-lib.js';
+import { evolutionAttentionHint, evolutionClockLandmarks, formatEvolutionThreadLine, formatEvolutionElapsedMinutes, stripEvolutionDigestSitePrefix } from './map-evolution-lib.js';
 
 export const EVOLUTION_AUTHORITY_CONTRACT = `AUTONOMOUS EVOLUTION RULES
 Apply these rules if earlier wording or examples conflict.
+
+CREATE EVENTS IN THE CURRENT WINDOW
+- Your job is to make the world change on its own. Invent plausible new local causes and let them produce concrete consequences now, starting on the first pass. The map supplies the people, places, resources and limits. You supply what happens next.
+- A blank history, quiet checkpoints, no open threads or no World Reports leave you free to initiate events. Never wait for a prior incident or preserve a pristine baseline. You may start a disagreement today without claiming an old feud.
+- Favor action when several outcomes fit. Choose the one that changes future choices, costs, access, possessions or the physical environment. Allow successes, losses, surprises and conflicting plans. In a busy location, advance multiple independent developments when time permits.
+- First decide what unfolds, then compare the outcome with the map. The material-change test applies to the resulting operations. Respect the elapsed window, established facts, access, schedules, threat level, frozen areas and player agency.
 
 ASSET STATE
 - For living actors, use ALERT while braced for an imminent threat, keeping watch, guarding, or tracking an intruder or predator.
@@ -14,14 +20,34 @@ ASSET STATE
 MATERIAL CHANGES
 - Emit zero operations for an entity or area with no material change. Check physical condition, location, activity, threat posture, and possessions. Ignore routine continuation.
 - Record each beat once on the primary changed subject, including a new object or changed area. Add a second operation only when that subject's own state, location, count, physical condition, or possessions independently changed. Describe its own change. Do not echo an event on unchanged actors, hazards, or geometry.
-- Use noop when there is no material change or valid thread closure, even after a long gap. Keep report_outcomes for every supplied report ID.
+- Reserve noop for windows where no plausible material development or valid closure fits. Keep report_outcomes for every supplied report ID.
 
 ELAPSED WINDOW
 - Use Last Evolved through current time. Manual and site-exit triggers do not imply a full interval. If the window is unclear, do not assume that it includes an actor's active hours.
 - Night-only actors and hazards act only during night in the window. Day-only actors and hazards act only during daylight in the window. No theft, attack, movement, or other escalation while dormant. Skip their unfinished threads until they can act.
 - An active observer may discover established older damage once if it adds a missing map fact. Do not invent or advance the older event. Backlog can explain a change now. It cannot grant an earlier action window.
+- Count a recurring event once across tick boundaries. Dusk and the following dawn belong to the same night. Only the daylight portion of a mixed window is available for daylight work. Omit uncertain ordinals.
+- Use campaign day numbers or dates. Name a weekday only if established for that date. Keep existing deadlines fixed. The window is a time budget. An event partway through leaves time for later actions.
+- Allow short journeys and their errands to finish in the same window when plausible. Use consecutive MOVE_ASSET operations for each required OPEN link. Stop midway only for a concrete reason such as distance, delay or an obstacle. Never bypass frozen areas.
+- Compare the current map to the END of this window. A shift that starts and ends inside it needs no posture update if the actor ends where and how they started. Keep actual moves, changed duties, lasting effects and due durations.
+
+LOCAL INITIATIVE
+- Recent play establishes facts. Outside protected areas, inhabitants can settle disputes, miss opportunities or change arrangements without the party. Never decide for the party or move a protected subject indirectly.
+- Consider eligible actors and processes beyond the most recent storyline. Follow their own motives, limits and competing obligations. Successful solutions can free attention for other priorities. Leave settled matters alone.
+- Account for competing demands on the same worker, materials or transport. When capacity is limited, let someone choose what waits. Consider other inhabitants' priorities when one actor's business concludes.
+- Before repeating a familiar solution, consider how acquired resources, agreements, new infrastructure and upkeep costs change available choices. Preserve lasting terms in detail. Allow actors to decline or save an opportunity.
+- Skip routine maintenance and repeated confirmations that something still works. Write cause as a short account of the concrete trigger and result. Omit elapsed-window narration ("the twelve hours ran out"), route boilerplate and uneventful recaps. Include timing only when it matters to the cause.
+
+OBLIGATIONS AND GOODS
+- Ordinary interchangeable output stays in the worker's or store's detail when relevant. Avoid a new asset per batch or day. Give goods separate identity when they matter independently, e.g. a disputed shipment, abandoned cargo or a unique find.
+- For a tracked OBJECT or LOOT carried by a CREATURE or GROUP, set location to the carrier ID on creation or MOVE_ASSET to that ID on pickup. Moving the carrier moves its contents. Do not copy each leg onto the cargo. Record transfer, consumption or sale on the existing item and keep custody consistent.
+- Reconcile each obligation separately against current facts and prior payments. In detail record the remaining balance or settlement, any deadline and what is still held. In cause distinguish a payment, a pledge and its release. Credit each payment once. Never infer fresh arrears from a routine round or collect again to resolve ambiguous history.
+- Track separately movable goods individually when their custody diverges. For a bundle, keep its ID for the retained part, update its name and detail with SET_ASSET and reuse or add only the separated item at its actual location. Preserve ownership facts and avoid duplicates.
 
 CAUSAL THREADS
+- Set thread_status explicitly. Only the latest entry per subject carries its open thread forward. For open, fit both the immediate cause and what remains at stake into 240 characters, even after a move or shift change. Example: "The courier stopped to rest. The sealed appeal must reach the council by noon."
+- A completed task can leave a problem open. When transforming a thread, identify the continuing pressure on its successor if one exists. Never invent operations to supply a successor.
+- Ordinary employment, a return journey home or the possibility of more work alone are resolved. An unfinished repair remains open until completed or superseded. After completion, resolve it even if the worker has resumed a trade.
 - thread_status values are open (unfinished), resolved (ended), and transformed (continues in a new form). Omitted thread_status defaults to open. Set resolved or transformed explicitly.
 - Review the latest open thread per subject. Resolve finished observations, restored baseline, and plots with no remaining causal momentum. Age alone does not close live tension. Passive sightseeing creates no new open thread.
 - Close on the same subject. Use a material operation if one fits. For closure alone outside the frozen area, use SET_ASSET with no state or detail changes, SET_AREA with geometry_append:[], or SET_CONNECTION with the existing direction, state, and detail plus bidirectional:false. Include cause, evidence "EVOLVED", and thread_status "resolved". Preserve established injury and kill facts. Do not invent a physical change to close a thread.
@@ -29,7 +55,7 @@ CAUSAL THREADS
 
 function formatWorldReportPressures(reports) {
     if (!Array.isArray(reports) || reports.length === 0) {
-        return '(No unconsumed World Report pressure applies to this location.)';
+        return '(Local actors and conditions can drive this pass independently.)';
     }
     return reports.map(report =>
         `### ${report.periodLabel || 'World Report'} [report_id: ${report.reportId}]\n${report.excerpt}`,
@@ -41,7 +67,7 @@ function formatEvolutionThreads(threads) {
     const recentLines = (threads.entries || []).map(entry => formatEvolutionThreadLine(entry));
     const open = openLines.length
         ? openLines.join('\n')
-        : '(No open causal threads are retained for this site.)';
+        : '(No open threads. Look for a new local cause.)';
     const recent = recentLines.length
         ? recentLines.join('\n')
         : '(No attributed map changes are retained as threads yet.)';
@@ -85,7 +111,7 @@ function kindPolicy(kind) {
         return 'SETTLEMENT: evolve districts, BUILDING assets, props, and occupants through civic life or unrest. CreateAreaMap owns peer-map promotion.';
     }
     if (kind === 'INTERIOR') {
-        return 'INTERIOR: evolve ordinary room-scale occupancy, schedules, projects, access, and wear conservatively. Do not manufacture dungeon danger; respect NONE/LOW threat and established purpose.';
+        return 'INTERIOR: evolve room-scale occupancy, projects, access and wear. At NONE/LOW threat, use nonviolent developments consistent with the established purpose.';
     }
     return 'DUNGEON: allow plausible restock, local projects, and arrivals with access. Co-located groups may cooperate. Keep play-established deaths and destruction.';
 }
@@ -114,7 +140,7 @@ ${recentStory || '(None — lookback is 0 or chat is empty.)'}
 This block may be empty. When present, it is global recent play — not pre-filtered to this site. Apply only facts that belong to THIS map: occupants who left, went elsewhere, joined the party away from here, died off-map, or other contradictions with CURRENT MAP. Ignore unrelated events on other maps. Map Updater runs only on the party's current map; Map Evolution runs on every due map and must reconcile stale ACTIVE occupancy when play says someone is gone. Do not restage events in the frozen bubble. When empty, evolve from the map, time window, backlog, threads, and World Reports only.`;
 }
 
-export function initialUserPrompt({ site, trigger, worldReports, digest, bubble, currentLocation, partyIsHere, onSitePreset = 'dynamic', timeWindow, backlog, threads, directInstruction = '', recentStory = '' }) {
+export function initialUserPrompt({ site, trigger, worldReports, digest, bubble, currentLocation, partyIsHere, onSitePreset = 'dynamic', timeWindow, backlog, threads, directInstruction = '', recentStory = '', curveball }) {
     const kind = normalizeMapSiteKind(site.document?.kind);
     const bubbleLine = bubble.area
         ? `${bubble.area.id} (${bubble.area.name})${bubble.combatActive ? ' — combat is active' : ''}`
@@ -142,6 +168,11 @@ ${formatRecentStoryBlock(recentStory)}
 ${formatDirectInstructionBlock(instruction)}
 Output only the required JSON object. Apply only the direct instruction. Prefer {"noop":true} when the instruction cannot be applied safely.`;
     }
+    const activeWindow = timeWindow.elapsedMinutes > 0;
+    const substantial = activeWindow && (timeWindow.elapsedMinutes >= 360 || backlog.quietMinutes >= 720);
+    const initiative = substantial && kind === 'SETTLEMENT'
+        ? 'Aim for at least one consequential local event this pass. Consider two different districts or groups and let both advance if plausible. Give residents a decision with a real effect, even on a peaceful day.'
+        : 'Initiate or advance a concrete local development wherever this window and the site allow.';
     return `${triggerHeadline(trigger)}
 Exact site root: ${site.siteRoot}
 Kind: ${kind}
@@ -151,6 +182,7 @@ ${kindPolicy(kind)}
 Last Evolved for this site: ${timeWindow.lastEvolved}
 Current in-world time: ${timeWindow.currentTime}
 Elapsed since Last Evolved: ${timeWindow.elapsed}
+${evolutionClockLandmarks(timeWindow)}
 New actions must fit this window and the actor's active hours. Skip actors and hazards outside their active hours.
 ${detailPolicy ? `\n${detailPolicy}\n` : '\n'}## ACCUMULATED EVOLUTION BACKLOG (THIS SITE)
 ${formatEvolutionBacklog(backlog, site.siteRoot)}
@@ -181,11 +213,19 @@ These reports are directional prose, not explicit deltas. Decide the best concre
 
 ## PRIOR EVOLUTION THIS PERIOD
 ${digestBlock}
+${evolutionAttentionHint(backlog, threads)}
+${curveball?.direction ? `
+## CURVEBALL FOR THIS WINDOW — ${curveball.category}
+${curveball.direction}
+All time, access, player protection and report rules still apply. If this particular direction lacks a prerequisite, drop only the suggestion and originate a different local event in this window. Never mention the roll in map facts or causes.
+` : ''}
 
-Output only the required JSON object. Include report_outcomes when World Report pressures are supplied: [{"report_id":"exact supplied id","status":"materialized|already_realized_by_play|considered"}]. Without a material change or valid closure, use {"noop":true}.`;
+## DECISION FOR THIS PASS
+${initiative}
+Output only the required JSON object. Include report_outcomes when World Report pressures are supplied: [{"report_id":"exact supplied id","status":"materialized|already_realized_by_play|considered"}]. Use {"noop":true} only if no valid change or closure fits. When in doubt between stasis and a plausible change, choose change.`;
 }
 
-export function correctionPrompt({ site, trigger, worldReports, digest, bubble, currentLocation, partyIsHere, onSitePreset = 'dynamic', timeWindow, backlog, threads, priorOutput, errors, attempt, directInstruction = '', recentStory = '' }) {
+export function correctionPrompt({ site, priorOutput, errors, attempt, ...options }) {
     return `CORRECTION PASS ${attempt}
 Your previous map evolution was rejected. Return a complete corrected JSON object, not a patch. Reuse the same operation_id unless the error says to mint a new one.
 
@@ -199,6 +239,6 @@ Field reminder: Every operation needs cause. DEAD/DESTROYED also needs actor ("p
 PREVIOUS OUTPUT
 ${priorOutput}
 
-${initialUserPrompt({ site, trigger, worldReports, digest, bubble, currentLocation, partyIsHere, onSitePreset, timeWindow, backlog, threads, directInstruction, recentStory })}`;
+${initialUserPrompt({ site, ...options })}`;
 }
 

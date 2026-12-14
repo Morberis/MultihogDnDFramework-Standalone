@@ -176,6 +176,11 @@ describe('durable manual Map Evolution', () => {
             .toContain('02:00 PM');
         expect(state.getGenerationRun(queued.runId).jobs[0].output.timeLabel).toContain('02:00 PM');
         expect(captures).toHaveLength(2);
+        expect(captures[0].messages).toEqual(captures[1].messages);
+        const trace = state.getComponent('campaign', chat.chatId, 'map').value.mapEvolutionBacklogBySite[siteId].at(-1).rolls;
+        expect(trace).toHaveLength(1);
+        expect(trace[0].chance).toBeCloseTo(-Math.expm1(-8 / 96), 10);
+        expect(captures[0].messages[1].content.includes('CURVEBALL FOR THIS WINDOW')).toBe(Boolean(trace[0].category));
     });
 
     test('simulation rejects a changed tracker without overwriting a hand edit', async () => {
@@ -353,15 +358,16 @@ describe('durable manual Map Evolution', () => {
 
     test('invalid map output receives bounded corrections without committing a partial pass', async () => {
         const queued = chats.queueEvolutionTask(request({ instruction: 'Add a notice.' }));
-        let calls = 0;
+        const prompts = [];
         await new GenerationCoordinator(state, { chats, lore, directories, readSecret: () => 'fixture-secret',
             provider: { async *dispatch(input) {
-                calls++;
-                if (calls === 2) expect(input.messages[1].content).toContain('CORRECTION PASS 1');
+                prompts.push(input.messages[1].content);
                 expect(JSON.stringify(lore.getMap(siteId).document)).not.toContain('A ration notice.');
-                yield { type: 'delta', text: calls === 1 ? 'Invalid JSON.' : JSON.stringify(transaction) };
+                yield { type: 'delta', text: prompts.length === 1 ? 'Invalid JSON.' : JSON.stringify(transaction) };
             } } }).waitForIdle();
-        expect(calls).toBe(2);
+        expect(prompts).toHaveLength(2);
+        expect(prompts[1]).toContain('CORRECTION PASS 1');
+        expect(prompts.join('')).not.toContain('CURVEBALL FOR THIS WINDOW');
         expect(state.getGenerationRun(queued.runId).status).toBe('finalized');
         expect(JSON.stringify(lore.getMap(siteId).document)).toContain('A ration notice.');
     });
@@ -394,18 +400,19 @@ describe('durable manual Map Evolution', () => {
             } } } } }, { scopeId: chat.chatId });
         const queued = chats.queueEvolutionTask(request());
         const purposes = [];
+        const prompts = [];
         await new GenerationCoordinator(state, { chats, lore, directories, readSecret: () => 'fixture-secret',
             provider: { async *dispatch(input) {
                 purposes.push(input.purpose);
                 const compress = input.purpose === 'map-evolution-compress';
-                if (!compress) {
-                    expect(input.messages[1].content).toContain('New rationing pressure.');
-                    expect(input.messages[1].content).toContain('The gate is still barred.');
-                } else expect(input.messages[1].content).toContain('OPEN THREADS — keep these verbatim');
+                prompts.push(input.messages[1].content);
                 yield { type: 'delta', text: JSON.stringify(compress ? { digests: [{ at: 'Day 1', summary: 'Patrols settled.' }] }
                     : { ...transaction, report_outcomes: [{ report_id: 'world-pressure-1', status: 'materialized' }] }) };
             } } }).waitForIdle();
         expect(purposes).toEqual(['map-evolution', 'map-evolution-compress']);
+        expect(prompts[0]).toContain('New rationing pressure.');
+        expect(prompts[0]).toContain('The gate is still barred.');
+        expect(prompts[1]).toContain('OPEN THREADS — keep these verbatim');
         expect(state.getGenerationRun(queued.runId).status).toBe('finalized');
         const memory = state.getComponent('campaign', chat.chatId, 'map').value;
         expect(memory.mapEvolutionThreadsBySite[siteId]).toEqual(expect.arrayContaining([

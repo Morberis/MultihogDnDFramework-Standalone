@@ -16,7 +16,7 @@ import {
     describeEvolutionSandbox,
     setCampaignTimeLabel,
 } from '../../../map-evolution-debug.js';
-import { collectEvolutionArcSubjects, describeEvolutionAssetArc, stripEvolutionDigestSitePrefix } from '../../../map-evolution-lib.js';
+import { collectEvolutionArcSubjects, describeEvolutionAssetArc, evolutionAttentionHint, stripEvolutionDigestSitePrefix } from '../../../map-evolution-lib.js';
 
 function escapeHtml(value) {
     return String(value || '')
@@ -86,11 +86,15 @@ function renderMemoryLedger(memory) {
     const mem = memory || {};
     const threadJson = prettyJson(mem.storedThreads || []);
     const backlogJson = prettyJson(mem.storedBacklog || []);
+    const rolls = mem.storedBacklog?.at(-1)?.rolls || [];
+    const rollText = rolls.map(row => `${row.at} — ${row.category || 'No curveball'} · roll ${(row.roll * 100).toFixed(2)}% · chance ${(row.chance * 100).toFixed(2)}%${row.direction ? '\n' + row.direction : ''}`).join('\n');
     const threadText = String(mem.threadText || '').trim() || '(No causal-thread text stored.)';
     const backlogText = String(mem.backlogText || '').trim() || '(No evolution backlog stored.)';
     return `
         <section class="rt-map-evo-debug-memory">
             <div class="rt-map-evo-debug-subtitle">Stored evolution memory</div>
+            ${rolls.length ? `<div class="rt-map-evo-debug-subtitle">Recent curveball rolls</div>
+            <pre class="rt-map-evo-debug-memory-pre" data-debug="curveball-rolls">${escapeHtml(rollText)}</pre>` : ''}
             <p class="rt-map-evo-debug-lead">This is the site ledger as stored. Closed events are what compression measures; DIGEST rows are compressor output; currently open threads stay verbatim.</p>
             <div class="rt-map-evo-debug-memory-grid">
                 <section>
@@ -277,6 +281,7 @@ export async function openMapEvolutionTestingGround({ siteId = '' } = {}) {
             label: `${site.siteRoot}${site.current ? ' (current)' : ''}`,
         }));
         const undoPass = sandbox.history?.find(row => !row.undone);
+        const hint = evolutionAttentionHint(sandbox.backlog, sandbox.threads);
         const redoPass = [...(sandbox.history || [])].reverse().find(row => row.undone);
         popup.innerHTML = `
             <div class="rt-map-evo-debug-title"><i class="fa-solid fa-flask"></i> Map Evolution Sandbox</div>
@@ -363,6 +368,8 @@ export async function openMapEvolutionTestingGround({ siteId = '' } = {}) {
                 </section>
             </div>
             ${renderAssetArc(sandbox, selectedArcId)}
+            ${hint ? `<div class="rt-map-evo-debug-subtitle">Next autonomous pass</div>
+                <p class="rt-map-evo-debug-lead" data-debug="attention-hint">${escapeHtml(hint)}</p>` : ''}
             ${renderMemoryLedger(sandbox.memory)}
         `;
         bind();

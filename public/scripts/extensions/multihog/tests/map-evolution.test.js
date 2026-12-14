@@ -4,9 +4,55 @@ import { DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT } from '../map-evolution-prompt.js'
 import { applyDungeonMapTransaction } from '../dungeon-reality.js';
 import { EVOLUTION_AUTHORITY_CONTRACT, initialUserPrompt, correctionPrompt } from '../map-evolution-prompt-builder.js';
 import { DEFAULT_MAP_UPDATER_SYSTEM_PROMPT } from '../map-updater-prompt.js';
+import { selectEvolutionCurveball } from '../map-evolution-curveballs.js';
 import { siteEvolutionDue as overrideDue, pickSitesForEvolutionTick as overridePick, summarizeMapEvolutionSchedule as overrideSummary } from '../map-evolution-lib.js';
 
 describe('explicit Evolution due times', () => {
+    it('uses equal survival odds across tick rates and selects one of seven directions', () => {
+        const chance = minutes => selectEvolutionCurveball(minutes, 0.99, 0).chance;
+        expect((1 - chance(480)) ** 3).toBeCloseTo((1 - chance(720)) ** 2, 12);
+        expect(chance(720)).toBeCloseTo(0.117503, 6);
+        for (const gap of [0, -1, NaN]) expect(selectEvolutionCurveball(gap, 0, 0)).toBeNull();
+        expect(selectEvolutionCurveball(720, 0.9, 0)).not.toHaveProperty('direction');
+        const counts = {};
+        for (let i = 0; i < 100; ++i) {
+            const { category } = selectEvolutionCurveball(720, 0, (i + 0.5) / 100);
+            counts[category] = (counts[category] || 0) + 1;
+        }
+        expect(Object.values(counts)).toEqual([25, 20, 20, 15, 10, 5, 5]);
+    });
+
+    it('keeps the selected direction intact in the debugger for every category', () => {
+        let history = {};
+        const selected = [0, 0.25, 0.45, 0.65, 0.8, 0.9, 0.95].map((choice, index) => ({
+            at: String(index), ...selectEvolutionCurveball(720, 0, choice),
+        }));
+        for (const roll of selected) {
+            history = appendEvolutionBacklogEntry(history, 'LOC:6', {
+                kind: 'quiet', elapsedMinutes: 720, at: roll.at, rolls: [roll],
+            });
+        }
+        const memory = describeEvolutionMemoryUsage({}, history, 'LOC:6');
+        expect(memory.storedBacklog.at(-1).rolls).toEqual(selected);
+        expect(selected[0].direction).toContain('if the dominant recent incident had never occurred');
+        expect(selected.at(-1).direction).toContain('SET_CONNECTION');
+        for (const roll of selected) expect(memory.backlogText).not.toContain(roll.direction);
+    });
+
+    it('retains the last 30 rolls once across backlog eviction and quiet passes', () => {
+        let history = {};
+        for (let i = 0; i < 40; ++i) {
+            history = appendEvolutionBacklogEntry(history, 'LOC:6', {
+                kind: i >= 35 ? 'quiet' : 'commit', elapsedMinutes: 720, at: String(i),
+                rolls: [{ at: String(i), ...selectEvolutionCurveball(720, 0, 0) }],
+            });
+        }
+        const memory = describeEvolutionMemoryUsage({}, history, 'LOC:6');
+        expect(memory.storedBacklog.at(-1).passes).toBe(5);
+        expect(memory.storedBacklog.at(-1).rolls).toHaveLength(30);
+        expect(memory.storedBacklog.filter(row => row.rolls)).toHaveLength(1);
+        expect(memory.backlogText).not.toContain('Independent development');
+    });
     it('supports midnight and early targets without a fabricated baseline', () => {
         expect(overrideDue(-1, 0, 8, 0)).toEqual({ due: true, baseline: false });
         expect(overrideDue(0, 30, 8, 15)).toEqual({ due: true, baseline: false });
@@ -43,6 +89,8 @@ import {
     describeEvolutionThreads,
     describeEvolutionTimeWindow,
     estimateMapHistoryTokens,
+    evolutionAttentionHint,
+    evolutionClockLandmarks,
     evolutionHistoryNeedsCompression,
     evolutionIntervalHoursForSettings,
     filterSitesByIds,
@@ -166,6 +214,10 @@ describe('Map Evolution', () => {
         expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('Night-only actors and hazards act only during night in the window');
         expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('Day-only actors and hazards act only during daylight in the window');
         expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('discover established older damage once');
+        expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('END of this window');
+        expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('what remains at stake into 240 characters');
+        expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('Credit each payment once');
+        expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('Name a weekday only if established for that date');
 
         const options = {
             site: tomb, trigger: 'interval', bubble: {},
@@ -176,12 +228,110 @@ describe('Map Evolution', () => {
         const prompt = initialUserPrompt(options);
         expect(prompt).toContain('Last Evolved for this site: Day 2, 08:00 AM');
         expect(prompt).toContain('Current in-world time: Day 2, 04:00 PM');
+        expect(prompt).toContain('Noon falls 240 minutes after the start, with 240 minutes left.');
         expect(prompt).toContain('this window and the actor\'s active hours');
         expect(prompt).toContain('OPEN threshold: The party examined the marker.');
         expect(prompt).toContain('Close completed observations and spent threads on the same subject with thread_status "resolved".');
-        expect(prompt).toContain('Without a material change or valid closure, use {"noop":true}.');
+        expect(prompt).toContain('When in doubt between stasis and a plausible change, choose change.');
         expect(correctionPrompt({ ...options, attempt: 2, priorOutput: '{}' })).toContain(prompt);
+        const curveball = selectEvolutionCurveball(480, 0, 0.42);
+        const injected = initialUserPrompt({ ...options, curveball });
+        expect(injected).toContain(curveball.direction);
+        expect(correctionPrompt({ ...options, curveball, attempt: 2, priorOutput: '{}' })).toContain(injected);
+        expect(initialUserPrompt({ ...options, curveball, directInstruction: 'Move the marker.' })).not.toContain(curveball.direction);
+        expect(prompt).not.toContain('CURVEBALL');
         expect(initialUserPrompt({ ...options, directInstruction: 'Move the marker.' })).not.toContain('OPEN CAUSAL THREADS');
+    });
+
+    it('starts fresh settlement events even when a historical curveball has no prior thread', () => {
+        const options = {
+            site: docks, trigger: 'manual', bubble: {}, worldReports: [], recentStory: '',
+            threads: describeEvolutionThreads({}, docks.entryId),
+            timeWindow: describeEvolutionTimeWindow('Day 1, 08:00 AM', 'Day 1, 08:00 PM'),
+            backlog: describeEvolutionBacklog({}, docks.entryId, 720),
+        };
+        const goal = 'Aim for at least one consequential local event';
+        expect(initialUserPrompt(options)).toContain(goal);
+        expect(EVOLUTION_AUTHORITY_CONTRACT).toContain('starting on the first pass');
+        const curveball = selectEvolutionCurveball(720, 0, 0.85);
+        const prompt = initialUserPrompt({ ...options, curveball });
+        expect(prompt).toContain('Historical resurgence');
+        expect(prompt).toContain('drop only the suggestion and originate a different local event');
+        expect(prompt).toContain(goal);
+        expect(correctionPrompt({ ...options, curveball, attempt: 1, priorOutput: '{}' })).toContain(prompt);
+        expect(initialUserPrompt({ ...options, curveball, directInstruction: 'Inspect the docks.' })).not.toContain(goal);
+        const short = { ...options, timeWindow: describeEvolutionTimeWindow('Day 1, 08:00', 'Day 1, 09:00'),
+            backlog: describeEvolutionBacklog({}, docks.entryId, 60) };
+        expect(initialUserPrompt(short)).not.toContain(goal);
+        const quiet = appendEvolutionBacklogEntry({}, docks.entryId, { kind: 'quiet', elapsedMinutes: 660 });
+        expect(initialUserPrompt({ ...short, backlog: describeEvolutionBacklog(quiet, docks.entryId, 60) })).toContain(goal);
+        expect(initialUserPrompt({ ...options, timeWindow: describeEvolutionTimeWindow('', 'Day 1, 08:00') })).not.toContain(goal);
+    });
+
+    it('counts recurring subjects once per pass and excludes unrelated and compressed history', () => {
+        let backlog = {};
+        let threads = {};
+        const options = (id = 'LOC:1') => ({
+            site: tomb, trigger: 'interval', bubble: {},
+            timeWindow: describeEvolutionTimeWindow('Day 4, 08:00 AM', 'Day 4, 08:00 PM'),
+            backlog: describeEvolutionBacklog(backlog, id, 720),
+            threads: describeEvolutionThreads(threads, id),
+        });
+        const hint = (o = options()) => evolutionAttentionHint(o.backlog, o.threads);
+        expect(hint()).toBe('');
+        for (let i = 0; i < 6; i++) {
+            const operationId = 'journey:' + i;
+            backlog = appendEvolutionBacklogEntry(backlog, 'LOC:1', { kind: 'commit', operationId, elapsedMinutes: 720 });
+            const operations = Array.from({ length: 3 }, () => ({
+                op: 'MOVE_ASSET', asset_id: i ? 'odran' : 'carrier', cause: 'Continued along the route.',
+            }));
+            threads = appendEvolutionThreads(threads, 'LOC:1', threadsFromMapTransaction({ operation_id: operationId, operations }));
+            if (i < 5) expect(hint()).toBe('');
+        }
+        expect(hint()).toContain('odran (5/6)');
+        expect(hint()).not.toContain('carrier');
+        expect(hint(options('LOC:2'))).toBe('');
+        const recent = options();
+        expect(initialUserPrompt(recent)).toContain(hint());
+        expect(correctionPrompt({ ...recent, attempt: 1, priorOutput: '{}' })).toContain(hint());
+        expect(initialUserPrompt({ ...recent, directInstruction: 'Move the marker.' })).not.toContain(hint());
+        const compressed = recent.threads.entries.map(row => ({ ...row, compressed: true }));
+        expect(evolutionAttentionHint(recent.backlog, { entries: compressed })).toBe('');
+        const unrelated = recent.threads.entries.map(row => ({ ...row, id: 'other:' + row.id }));
+        expect(evolutionAttentionHint(recent.backlog, { entries: unrelated })).toBe('');
+        backlog = appendEvolutionBacklogEntry(backlog, 'LOC:1', { kind: 'quiet', elapsedMinutes: 720 });
+        expect(hint()).toContain('odran (5/6)');
+        backlog = appendEvolutionBacklogEntry(backlog, 'LOC:1', { kind: 'quiet', elapsedMinutes: 720 });
+        expect(hint()).toBe('');
+    });
+
+    it('can release part of a pledge and carry it over two open links in one window', () => {
+        const map = {
+            version: 3, site: 'Quay',
+            areas: ['store', 'lane', 'quay'].map((id, i, ids) => ({
+                id, name: id, knowledge: 'VISITED', geometry: [],
+                connections: i < 2 ? [{ to: ids[i + 1], state: 'OPEN', detail: 'Footpath' }] : [],
+            })),
+            assets: [
+                { id: 'keeper', name: 'Keeper', kind: 'CREATURE', location: 'store', state: 'ACTIVE' },
+                { id: 'pledge', name: 'Pot and creel', kind: 'OBJECT', location: 'store', state: 'INTACT' },
+            ],
+        };
+        const result = applyDungeonMapTransaction(map, { operation_id: 'release-creel', operations: [
+            { op: 'SET_ASSET', asset_id: 'pledge', name: 'Pot', detail: 'Held for the remaining two coins.',
+                cause: 'Half paid. Two coins remain due.', thread_status: 'open' },
+            { op: 'ADD_ASSET', name: 'Creel', kind: 'OBJECT', location: 'keeper', state: 'INTACT',
+                origin: 'MAP_EVOLUTION', knowledge: 'UNREVEALED', detail: 'Returned to the keeper.', cause: 'Released on partial payment.' },
+            { op: 'MOVE_ASSET', asset_id: 'keeper', to: 'lane', cause: 'The keeper left the store.' },
+            { op: 'MOVE_ASSET', asset_id: 'keeper', to: 'quay', cause: 'The keeper reached the quay.' },
+        ].map(operation => ({ evidence: 'EVOLVED', ...operation })) });
+        expect(result.ok, JSON.stringify(result.errors)).toBe(true);
+        expect(result.document.assets).toHaveLength(3);
+        expect(result.document.assets).toEqual(expect.arrayContaining([
+            expect.objectContaining({ id: 'keeper', location: 'quay' }),
+            expect.objectContaining({ id: 'pledge', name: 'Pot', location: 'store' }),
+            expect.objectContaining({ name: 'Creel', location: 'keeper' }),
+        ]));
     });
 
     it('validates the autonomous examples and closes passive threads without changing occupancy or geometry', () => {
@@ -197,7 +347,7 @@ describe('Map Evolution', () => {
                 { id: 'marker', name: 'Marker', kind: 'OBJECT', location: 'gate', state: 'INTACT' },
             ],
         };
-        const [noop, defense, injury, closure] = DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT.split('\n')
+        const [defense, injury, closure, noop] = DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT.split('\n')
             .filter(line => line.startsWith('{')).map(line => JSON.parse(line));
         expect(noop).toEqual({ noop: true });
         const defenseResult = applyDungeonMapTransaction(map, defense);
@@ -348,6 +498,15 @@ describe('Map Evolution', () => {
         expect(siteEvolutionDue(8 * 60, 8 * 60 + 30, 0.5)).toEqual({ due: true, baseline: false });
         expect(siteEvolutionDue(8 * 60, 8 * 60 + 48 * 60, 0)).toEqual({ due: false, baseline: false });
         expect(siteEvolutionDue(null, 8 * 60, 0)).toEqual({ due: false, baseline: true });
+    });
+
+    it('anchors only interior clock boundaries without assuming daylight or weekdays', () => {
+        const landmarks = (start, end) => evolutionClockLandmarks(describeEvolutionTimeWindow(start, end));
+        expect(landmarks('Day 1, 08:00 AM', 'Day 1, 08:00 PM')).toBe('Noon falls 240 minutes after the start, with 480 minutes left.');
+        expect(landmarks('Day 1, 20:30', 'Day 2, 08:00')).toBe('Midnight falls 210 minutes after the start, with 480 minutes left.');
+        expect(landmarks('Day 1, 12:00', 'Day 2, 00:00')).toBe('');
+        expect(landmarks('', 'Day 2, 00:00')).toBe('');
+        expect(landmarks('Day 1, 12:00', 'Day 3, 00:00')).toBe('');
     });
 
     it('describes the model time window from this site\'s Last Evolved timestamp', () => {
@@ -568,6 +727,15 @@ describe('Map Evolution', () => {
         expect(described.open.map(entry => entry.subjectId).sort()).toEqual(['chapel-latch', 'restless-spirits']);
         expect(described.entries.filter(entry => entry.compressed)).toHaveLength(1);
         expect(described.entries.some(entry => entry.subjectId === 'vermin-pack')).toBe(false);
+    });
+
+    it('retains full digest endings in Evolution and subsequent compression', () => {
+        const summary = 'The gate held. '.repeat(60) + 'The owner still disputes the claim.';
+        const next = applyCompressedThreadDigests({}, 'LOC:6', [{ at: 'Day 1', summary }]);
+        const memory = describeEvolutionMemoryUsage(next, {}, 'LOC:6');
+        expect(memory.closedText).toContain('DIGEST: ' + summary);
+        expect(memory.threadText).toEqual(memory.closedText);
+        expect(memory.threadText).not.toContain('DIGEST DIGEST');
     });
 
     it('defaults the history-compression threshold to 10000 tokens', () => {
@@ -1070,17 +1238,17 @@ describe('Map Evolution', () => {
         const indexSource = readFileSync(new URL('../index.js', import.meta.url), 'utf8');
         const defaultsSource = readFileSync(new URL('../src/state/defaults.js', import.meta.url), 'utf8');
 
-        expect(evolution).not.toContain("trigger === 'world_progression'");
+        expect(evolution).not.toContain('trigger === \'world_progression\'');
         expect(evolution).toContain('Omitted thread_status defaults to open');
         expect(evolution).toContain('EVOLUTION TIME WINDOW (AUTHORITATIVE)');
         expect(evolution).toContain('LEVEL OF DETAIL — CURRENT MAP (TACTICAL AND FELT)');
         expect(evolution).toContain('Map Updater owns observed/current-area events');
-        expect(evolution).toContain("if (!partyIsHere || onSitePreset === 'standard') return '';");
-        expect(evolution).toContain("settings.mapEvolutionOnSitePreset === 'standard' ? 'standard' : 'dynamic'");
+        expect(evolution).toContain('if (!partyIsHere || onSitePreset === \'standard\') return \'\';');
+        expect(evolution).toContain('settings.mapEvolutionOnSitePreset === \'standard\' ? \'standard\' : \'dynamic\'');
         expect(evolution).not.toContain('LEVEL OF DETAIL — OTHER MAP');
         expect(evolution).not.toContain('Evolve this map at lower resolution');
         expect(evolution).toContain('ACCUMULATED EVOLUTION BACKLOG (THIS SITE)');
-        expect(executor).toContain("const lastLabel = fired[key] || '';");
+        expect(executor).toContain('const lastLabel = fired[key] || (manual?.timeAdvance ? memoTime(documents.tracker.value) : \'\');');
         expect(evolution).toContain('settings.mapEvolutionBacklogBySite');
         expect(executor).toContain('pendingEvolutionReports');
         expect(evolution).toContain('mapEvolutionWorldReportApplications');
@@ -1103,8 +1271,8 @@ describe('Map Evolution', () => {
         expect(evolution).toContain('buildReportOutcomeStamps');
         expect(executor).toContain('mapStateWrites(documents, stateOperations)');
         expect(evolution).toContain('export async function loadMappedEvolutionSite');
-        expect(evolution).toContain("from './map-evolution-lib.js'");
-        expect(evolution).not.toContain("from './map-updater.js'");
+        expect(evolution).toContain('from \'./map-evolution-lib.js\'');
+        expect(evolution).not.toContain('from \'./map-updater.js\'');
         expect(evolution).not.toContain('normalizeReportOutcomes');
 
         expect(updater).toContain('repository.completeJob');
@@ -1134,7 +1302,7 @@ describe('Map Evolution', () => {
         expect(defaultsSource).not.toContain('mapEvolutionConnectionSeeded');
         expect(defaultsSource).toContain('mapEvolutionOnSiteIntervalHours: 1');
         expect(defaultsSource).toContain('mapEvolutionOnSiteIntervalMinutes: 0');
-        expect(defaultsSource).toContain("mapEvolutionOnSitePreset: 'dynamic'");
+        expect(defaultsSource).toContain('mapEvolutionOnSitePreset: \'dynamic\'');
         expect(indexSource).toContain('bindNativeAgentConfiguration(document');
         expect(indexSource).not.toContain('settings.mapEvolutionOnSitePreset =');
         expect(settingsMarkup).toContain('<b>Per-map interval</b>');
@@ -1158,10 +1326,10 @@ describe('Map Evolution', () => {
         expect(settingsMarkup).toContain('<b style="font-size:0.9em; flex:1;">Mapped sites</b>');
         expect(settingsMarkup).toContain('<b>Run now</b> is the checkbox');
         expect(settingsMarkup).toContain('does not enable or disable a per-map timer');
-        expect(indexSource).not.toContain("$('#rpg_map_evolution_selected_row').toggle(scope === 'selected')");
+        expect(indexSource).not.toContain('$(\'#rpg_map_evolution_selected_row\').toggle(scope === \'selected\')');
         const nativeScheduleSource = readFileSync(new URL('../../../multihog/native-schedule-controls.js', import.meta.url), 'utf8');
-        expect(nativeScheduleSource).toContain("'#rpg_map_evolution_interval_selected_hint'");
-        expect(nativeScheduleSource).toContain("values.mapEvolutionTickScope === 'selected'");
+        expect(nativeScheduleSource).toContain('\'#rpg_map_evolution_interval_selected_hint\'');
+        expect(nativeScheduleSource).toContain('values.mapEvolutionTickScope === \'selected\'');
         expect(settingsMarkup).toMatch(/id="rpg_map_evolution_lookback"[^>]*max="100"/);
         expect(settingsMarkup).toMatch(/id="rpg_map_evolution_max_tokens"[^>]*max="32000"/);
         expect(settingsMarkup).toContain('id="rpg_map_evolution_compress_enabled"');
@@ -1220,7 +1388,7 @@ describe('Map Evolution', () => {
         expect(debug).not.toContain('restoreCampaignLocationsBook');
         expect(debug).toContain('changeEvolutionHistory');
         expect(debug).toContain('export async function debugClearEvolutionHistory');
-        expect(debug).toContain("origin: 'DEBUG_SANDBOX'");
+        expect(debug).toContain('origin: \'DEBUG_SANDBOX\'');
         expect(debug).toContain('commitEvolutionSandboxCommand');
         expect(debug).not.toContain('applyDungeonMapCommit');
         const sandboxServer = readFileSync(new URL('../../../../../src/multihog/evolution-sandbox.js', import.meta.url), 'utf8');
