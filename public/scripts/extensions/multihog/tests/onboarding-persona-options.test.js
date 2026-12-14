@@ -80,7 +80,8 @@ describe('onboarding Player Card options', () => {
         expect(html).toContain('rt-onboarding-open-summaryception');
         expect(html).toContain('id="rt-onboarding-open-worldprog"');
         expect(html).toContain('<span>Recommended Models</span>');
-        expect(html).toContain('Qwen4-35B-A3B');
+        expect(html).toContain('Model capabilities and pricing change often');
+        expect(html).not.toContain('Qwen4-35B-A3B');
         expect(html).toContain('id="rt-onboarding-open-ai-config"');
 
         // All documentation sections live in collapsed-by-default native <details> drawers

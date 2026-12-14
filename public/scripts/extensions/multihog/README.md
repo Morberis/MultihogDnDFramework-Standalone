@@ -1,11 +1,8 @@
-### This extension is now mostly feature-complete. Bug-fixing, balancing, adjusting, etc. continues. Pull requests are appreciated in case you find a bug. I want to get this into a good, solid final state.
-
----
-
-
 # Multihog D&D Framework
 
-*A highly customizable and modular RPG platform/simulation engine for SillyTavern.*
+This directory contains the Multihog framework integrated into the standalone SillyTavern fork. It is not installed as a separate third-party extension. For installation and updates, follow the repository-root [README](../../../README.md); for current feature behavior, see the [Adventure Companion manual](docs/multihogDnDdoc.md).
+
+*A highly customizable, simulation-focused RPG platform built on a modified SillyTavern fork.*
 
 Started off as a humble "RPG State Tracker" but has since expanded into a more ambitious game engine, simulation system, and modular RPG platform where you can even make your own RPGs with their own systems and game logic — and all of this can be done through AI prompting via numerous integrated AI wizards/tools.
 
@@ -53,13 +50,13 @@ Together they solve the four core problems of LLM tabletop RP: the AI forgetting
 - **Buff/debuff temporal decay**: via [TIME] delta tracking; statuses expire automatically over time based on time elapsed.
 - **CYOA Mode**: Offers you clickable choices for frictionless gameplay. Completely optional, of course.
 - **Auto model-switching**: The best models for the task.
-- **Party-benching system**: Send your squad on quests; they will automatically eventually return, and their success/failure depends on their aptitude and RNG.
+- **Party-benching system**: Send companions on timed off-screen tasks. A due return is resolved by a server-side roll; a critical failure can leave them away and overdue until they reunite with the party.
 - **Custom fields, AI theme wizard, reorderable sections**; track whatever you want beyond the stock fields and customize the visuals to your liking.
 - **Robust character creation options**: Specify detailed character information, a simple description, or just roll a completely random character.
 - **Save your RPGs as Game Cartridges**: A complete snapshot of your RPG configuration. Importing and exporting is supported for easy backups or even sharing.
 - **Homebrew-friendliness** and flexibility in general, supporting any genre.
-- **Autonomous Lorebook Agent** handles your lorebooks completely hands-free, with no configuration necessary.
-- **Talk to the models directly via (💬)**, making editing or adding things easy.
+- **Autonomous Lorebook Agent** maintains Multihog campaign lore in its own scope; view and edit it through the Multihog Lore Editor, separately from SillyTavern World Info.
+- **Send one-off agent instructions** in the relevant Terminal/Direct Prompt tab. The 💬 Direct Prompt remains available in the State Tracker.
 - **AI Portrait Generation and Real-Time Visualization Mode**: Portraits for everything, and a visualizer viewport.
 - **Character card importing** — import any existing character into the story as an NPC; AI will automatically adapt it to the story, regardless of setting/theme.
 - **Life/dating sim-style friendship/affection component**: Build friendships and romance.
@@ -80,17 +77,13 @@ Together they solve the four core problems of LLM tabletop RP: the AI forgetting
 
 ## Installation
 
-**The packaged releases will likely not be up to date. I recommend cloning the repo or taking the steps below.**
-
-1. Go to the SillyTavern extension menu.
-2. Click on "Install extension" at the top.
-3. Enter this repo's URL.
+Install and update Multihog as a standalone fork by following the repository-root [README](../../../README.md). Do not install this integrated directory through SillyTavern's third-party extension installer.
 
 ## Usage Guide
 
-1. **Initial Setup:** Use the archetype buttons on the empty tracker to roll a new character, or paste an existing sheet into the "Raw View" (if your sheet doesn't align with what the UI expects, ask the model via 💬 to fix the formatting). Create a character card for your "narrator," such as Simulation Engine that I use. You can also name it something like Game Master.
-2. **Auto-Tracking:** As you roleplay, the extension intelligently parses assistant responses. It detects losses of HP, new loot, or combat triggers, stitching together multi-part tool-call responses and running background passes to update the state.
-3. **Prompt Injection & Execution:** The State Memo and RNG Queue are injected seamlessly into your outgoing prompt to act as the "source of truth." For narrative actions, the framework dynamically catches and resolves the AI's `RollTheDice` tool calls.
+1. **Initial Setup:** Use the archetype buttons on the empty tracker to roll a new character, or paste an existing sheet into the "Raw View" (if your sheet doesn't align with what the UI expects, ask the State Tracker model through its 💬 Direct Prompt to fix the formatting). Configure the narrator in **Narrator Configuration**, or choose a saved narrator in **Narrator Library**.
+2. **Auto-Tracking:** As you roleplay, Multihog intelligently parses narrator responses. It detects losses of HP, new loot, or combat triggers, stitching together multi-part tool-call responses and running background passes to update the state.
+3. **Prompt Injection & Execution:** The State Memo and RNG Queue are injected into your outgoing prompt as the mechanical source of truth. For narrative actions, Multihog catches and resolves the narrator's `RollTheDice` tool calls.
 4. **World Progression Skeleton & Settings:** Optionally create a macro-only world skeleton of locations, factions, and conflicts. Locations become simulation subjects while factions and conflicts provide wider context; named NPCs are established through play and ordinary lore instead.
 
 ### Initial Setup Video Guide
@@ -107,9 +100,9 @@ https://www.youtube.com/watch?v=82Lt9pRYFS0
 
 ---
 
-## A Summarizer is Mandatory
+## Built-in Conversation Summarization
 
-- 🧠 **[Summaryception](https://github.com/Lodactio/Extension-Summaryception):** Get this or an equivalent one that can summarize and hide verbatim messages. The extension is intended to be used with one.
+- 🧠 **[Summaryception](https://github.com/Lodactio/Extension-Summaryception)** is bundled with Multihog. Configure it under **Extensions → Summaryception** to summarize older messages and keep recent turns verbatim. The Lorebook Agent separately records durable campaign lore; the two features complement each other.
 
 ---
 

@@ -56,14 +56,14 @@ Together they solve the four core problems of LLM tabletop RP: the AI forgetting
 - **Buff/debuff temporal decay**: via [TIME] delta tracking; statuses expire automatically over time based on time elapsed.
 - **CYOA Mode**: Offers you clickable choices for frictionless gameplay. Completely optional, of course.
 - **Auto model-switching**: The best models for the task.
-- **Party-benching system**: Send your squad on quests; they will automatically eventually return, and their success/failure depends on their aptitude and RNG.
+- **Party-benching system**: Send companions on timed off-screen tasks. A due return is resolved by a server-side roll; a critical failure can leave them away and overdue until they reunite with the party.
 - **Custom fields, AI theme wizard, reorderable sections**; track whatever you want beyond the stock fields and customize the visuals to your liking.
 - **Robust character creation options**: Specify detailed character information, a simple description, or just roll a completely random character.
 - **Effortlessly import SillyTavern data**, including World Info and Character Cards.
 - **Save your RPGs as Game Cartridges**: A complete snapshot of your RPG configuration. Importing and exporting is supported for easy backups or even sharing.
 - **Homebrew-friendliness** and flexibility in general, supporting any genre.
-- **Autonomous Lorebook Agent** handles your lorebooks completely hands-free, with no configuration necessary.
-- **Talk to the models directly via (💬)**, making editing or adding things easy.
+- **Autonomous Lorebook Agent** maintains Multihog campaign lore in its own scope; view and edit it through the Multihog Lore Editor, separately from SillyTavern World Info.
+- **Send one-off agent instructions** in the relevant Terminal/Direct Prompt tab. The 💬 Direct Prompt remains available in the State Tracker.
 - **AI Portrait Generation and Real-Time Visualization Mode**: Portraits for everything, and a visualizer viewport.
 - **Life/dating sim-style friendship/affection component**: Build friendships and romance.
 - **d100 support** for percentage-based systems/calculations.
@@ -122,9 +122,9 @@ https://www.youtube.com/watch?v=82Lt9pRYFS0
 
 ---
 
-## A Summarizer is Mandatory
+## Built-in Conversation Summarization
 
-- 🧠 **[Summaryception](https://github.com/Lodactio/Extension-Summaryception):** Bundled natively as a built-in extension under [`public/scripts/extensions/summaryception/`](public/scripts/extensions/summaryception/) to summarize and hide verbatim messages as intended by the framework.
+- 🧠 **[Summaryception](https://github.com/Lodactio/Extension-Summaryception)** is bundled as a built-in extension under [`public/scripts/extensions/summaryception/`](public/scripts/extensions/summaryception/). Configure it under **Extensions → Summaryception** to summarize older messages and keep recent turns verbatim. Multihog's Lorebook Agent separately records campaign lore; use both for complementary forms of long-term memory.
 
 ---
 

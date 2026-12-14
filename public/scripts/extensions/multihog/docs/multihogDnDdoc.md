@@ -1,6 +1,6 @@
 # Multihog D&D Framework
 
-Welcome to the standalone **Multihog D&D Framework** platform (a focused fork of SillyTavern, no longer a third-party extension) — a simulation-focused AI RPG platform that is highly modular and customizable. Your imagination is the ceiling.
+Welcome to **Multihog D&D Framework**, a SillyTavern-shaped fork focused on simulation-driven AI roleplay. Your imagination is the ceiling.
 
 This document is written so the Adventure Companion (or a new player) can explain **what the system is**, **how a turn actually runs**, and **how to use each major feature** without inventing behavior.
 
@@ -8,7 +8,7 @@ This document is written so the Adventure Companion (or a new player) can explai
 
 When **Tutorial Mode** is enabled, this document is injected into every Adventure Companion request as its source of truth for explaining the framework. Tutorial Mode does not create a separate bot or remove the Companion's other capabilities.
 
-**Platform awareness:** Multihog is now a **standalone fork of SillyTavern**, not an add-on extension. Do not tell the player to configure SillyTavern Personas, Character Cards, Text Completion, Group Chats, MovingUI, Impersonation, or the old top-bar "A" formatting button — those have been removed or replaced (see **Standalone Platform Changes** below). **Summaryception** is bundled natively as a built-in extension.
+**Platform awareness:** Multihog is still SillyTavern-shaped, but its simulation spine — State Tracker, Lorebook Agent, Persistent Maps, World Progression, and dice/RNG — is Multihog's own new system. Upstream features that do not serve this focus have been trimmed or replaced (see **What Changed from SillyTavern** below). For player character identity, direct users to Multihog's Player Card rather than SillyTavern Persona Management. Narrator cards still live in Narrator Configuration and Narrator Library, and existing SillyTavern character-card files can be imported. Text Completion, Group Chats, MovingUI, Impersonation, and the old top-bar "A" formatting button are not part of the current player workflow. **Summaryception** is bundled as a built-in extension.
 
 The Adventure Companion's CHAT view can be detached into a draggable, resizable floating panel with the **⧉** control on desktop. On mobile it always uses the full-height floating presentation, with no detach or reattach control. Its header keeps the same collapse/expand arrow used by the main tracker, so the player can minimize CHAT without leaving it. Reattaching moves the same live conversation back into the State Tracker panel, and closing CHAT reattaches it automatically.
 
@@ -50,18 +50,18 @@ It isn't a 1:1 D&D-faithful virtual tabletop engine. In fact, I don't even care 
 
 ---
 
-## Standalone Platform Changes (Fork Overview)
+## What Changed from SillyTavern
 
-Multihog D&D Framework is now a **standalone platform** forked from SillyTavern, rather than a standalone extension running on top of upstream SillyTavern. Every option on the platform is expected to carry its weight for Multihog; if it doesn't, it gets cut so first-time users aren't assaulted by a torrent of settings they will never need or understand.
+Multihog keeps SillyTavern's familiar shape while adding its own simulation spine — the State Tracker, Lorebook Agent, maps, World Progression, and dice/RNG. Upstream features that do not earn their place in this focused experience have been trimmed or replaced.
 
 - **Trimming Down AI Response Configuration & Removing Text Completion:** Most of SillyTavern's AI Response Configuration has been dismantled, leaving only the options that actually matter (such as Context Size, Max Response Length, Streaming, core samplers, Reasoning & Output, Web Search, and the **System Prompt Editor**). **Text Completion** has been removed completely — the platform is focused on **Chat Completion**. Note that this intentionally reduces compatibility with legacy SillyTavern presets made for upstream setups.
 - **Streamlined Top Bar & User Settings:** The top bar has been stripped of legacy clutter. The old **"A" button** (which held mostly Text Completion formatting settings) is gone, and its Chat Completion-relevant settings (**Chat Formatting**) have been moved into **User Settings**. Outdated or superfluous features — including **Group Chats**, **MovingUI**, **Impersonation**, the deprecated Extras API, and dead upstream dependencies — have been removed.
-- **Personas No More (PC Card System):** The SillyTavern Persona system has been removed in its entirety in favor of Multihog's own **PC Card** system. Your character's name and image are now derived from your **PC Card** in Lorebook Agent, or from the `[CHARACTER]` block in the State Tracker if there is no PC Card.
+- **Player Card replaces Persona for campaign PCs:** Campaign player identity comes from Multihog's **PC Card** in Lorebook Agent, or from the State Tracker `[CHARACTER]` block when there is no PC Card. Use **Narrator Configuration** and **Narrator Library** for narrator cards; import existing SillyTavern cards through the Multihog managers.
 - **Dedicated Multihog Lore Editor:** The **open-book button** (**Multihog Lore Editor**) in the top bar lets you edit Multihog's lore recorded by the Lorebook Agent as well as view and edit map data (in addition to viewing it through Lorebook Agent). SillyTavern **World Info** (the atlas/globe book icon) is still available and works as it always used to, but it is now completely separate from Multihog-recorded lore.
 - **Bulk Deletion in Chat History:** The **Manage chat files** ("Chat History") menu now includes a **Bulk Delete** button to select and delete multiple chats at once.
 - **Narrator Configuration:** Set the narrator’s name and picture, or open **Narrator Library** to switch narrators. Use **Choose Scenario** in an empty chat to select a reusable opening.
 
-For the latest dev blogs and update notes, see [GitHub Discussions](https://github.com/MultihogAurelius/MultihogDnDFramework-Standalone/discussions).
+The full development and release history is in [GitHub Releases](https://github.com/MultihogAurelius/SillyTavern-MultihogDnDFramework/releases). [GitHub Discussions](https://github.com/MultihogAurelius/MultihogDnDFramework-Standalone/discussions) contains selected post-fork development blogs, not the complete history.
 
 ---
 
@@ -70,43 +70,26 @@ For the latest dev blogs and update notes, see [GitHub Discussions](https://gith
 1. **The System Prompt** — the brain of the Game Master (GM) / Narrator; game logic lives here.
 2. **The State Tracker** — the mechanical “accountant”; keeps HP, inventory, time, combat, and more aligned with the story.
 3. **Hybrid RNG** — deterministic dice queues and/or commitment-based tool-call dice so the world has real physics instead of plot armor.
-4. **The Lorebook Agent** — the librarian; chronicles NPCs, locations, factions, events, and relationships for long-term memory.
+4. **The Lorebook Agent** — the librarian; chronicles NPCs, locations, factions, events, and relationships in Multihog campaign lore for long-term memory. Manage these campaign entries through the Multihog Lore Editor; SillyTavern World Info is separate.
 5. **World Progression** — macroscopic off-screen world simulation on an in-world time schedule.
 
 Together they address the four classic LLM-tabletop failures: forgotten inventory/spells, lost long-term context, inevitable player victory, and a static world outside the player’s bubble.
 
-Built-in context compression: **[Summaryception](https://github.com/Lodactio/Extension-Summaryception)** is **bundled natively as a built-in extension** on the standalone platform. It pairs with Lorebook Agent (rough arc from Summaryception; microscopic records from the agent) and hides full older messages from chat context so token costs stay low and the AI doesn't drown in raw history. Configure its model under **Extensions → Summaryception** (keeping roughly the last ~10 turns verbatim is plenty).
+Built-in context compression: **[Summaryception](https://github.com/Lodactio/Extension-Summaryception)** is bundled with Multihog. It pairs with Lorebook Agent (rough arc from Summaryception; detailed records from the agent) and hides full older messages from chat context so token costs stay low and the AI doesn't drown in raw history. Configure its model under **Extensions → Summaryception** (keeping roughly the last ~10 turns verbatim is plenty).
 
 ---
 
-## Recommended Models
+## Choosing Models
 
-These are recommendations, not rules.
+Model names, prices, availability, and tool support change often, so choose from your provider's current catalog based on what each job needs:
 
-**Onboarding baseline:** Anything at least as good as **Qwen4-35B-A3B** is sufficient to run Multihog well completely locally, provided you have the hardware. Beyond that, Flash-tier models (DeepSeek, Gemini, etc.) will do more than fine — just ensure you enable reasoning in the **AI Response Configuration** menu.
+- **Narrator / GM:** prioritize writing quality and enough context for the campaign. The model must support function calling if you use Hybrid RNG tool rolls or the `CreateAreaMap` tool opener. Pre-Seeded Only RNG and the text-command map opener do not require tool calls.
+- **State Tracker:** prioritize faithful structured updates and enough output budget for the memo. Local or smaller models are usable; enable **Full Review Mode** if they drop unchanged modules.
+- **Lorebook Agent and map agents:** use models that follow structured instructions reliably and support the tool interface used by those agents. A fast model keeps background work responsive.
+- **Adventure Companion:** choose a capable conversational model that can interpret indirect requests and reliably invoke its supported actions.
+- **Combat API Override:** if the main narrator is slow in combat, configure a faster model to take over while `[COMBAT]` is active.
 
-| Role | Suggestion | Notes |
-|------|------------|--------|
-| Narrator / GM | MiMo 2.5 Pro, Deepseek V4 Pro/latest Flash, GPT-5.6 Luna, or Qwen4-35B-A3B+ (local) | Needs **tool calling** if you use Hybrid RNG (tool-call mode). Enable reasoning in **AI Response Configuration**. |
-| State Tracker + Lorebook Agent | Gemini Flash-Lite/Flash, Deepseek V4 Flash 0731, or GPT-5.6 Luna | All are seriously inexpensive and promising; there is no firm recommendation yet. |
-| State Tracker (local / smaller) | Gemma, Mistral Small, Qwen, Llama, Phi, and similar | Usable, but enable **Full Review Mode** (State Tracker → Core Prompt). See below. |
-| Adventure Companion | Claude Sonnet 5 / Opus 5, GPT-5.6 Sol, or another model of similar capability | The Companion benefits from a strong general-purpose model for nuanced discussion, framework help, and reliable action handling. |
-| Combat narrator (optional) | Any faster model | Use **Combat API Override** so combat uses a faster model while `[COMBAT]` is active. |
-
-### More About Models
-
-For the narrator, I'd recommend trying at least the following:
-
-- MiMo 2.5 Pro
-- Deepseek V4 Pro and latest Flash
-- GPT-5.6 Luna, for its great cost-efficiency. Seems to be a decent model overall.
-- Qwen4-35B-A3B (or better) if running completely locally on your own hardware.
-
-*For the State Tracker and Lorebook Agent, I've been recommending the Gemini Flash-Lite and Flash models. However, now I'm not sure at all anymore. Deepseek V4 Flash 0731 recently came out and is very promising, and the same goes for GPT-5.6 Luna. These are seriously inexpensive models and seem to be heavy-hitters in terms of performance.*
-
-*Local / smaller State Tracker models (Gemma 4 and friends, Mistral Small, Qwen, Llama, Phi, etc.): turn on* ***Full Review Mode*** *in State Tracker & Modules (just below Enable State Tracker). The stock tracker asks for delta updates only; weaker models often drop unchanged-but-still-true modules. Full Review Mode replaces the Core Prompt so every pass dumps the complete verified state for every enabled module. Costs more tokens per run; far more reliable for local setups.*
-
-*If your model thinks too long in combat, enable* ***Combat API Override*** *in State Tracker settings — it auto-switches when the* *[COMBAT]* *tag is active in the tracker and switches back when combat ends.* ***This way you can have a faster model, so combat is faster.***
+There is no fixed model list that stays current for every provider or setup. Check current provider capabilities and pricing, then try the model with the specific Multihog job you want it to handle.
 
 ---
 
@@ -114,7 +97,7 @@ For the narrator, I'd recommend trying at least the following:
 
 ### Setup Guide (Onboarding)
 
-1. **Connect Your Narrator:** Open **API Connections** (plug icon in the top bar) and hook up a **Chat Completion** model (Text Completion has been removed). Default limits start at **40,000–100,000 context / 20,000 max response** — adjust to match what your model supports. Ensure reasoning is enabled in **AI Response Configuration** if your model uses it.
+1. **Connect Your Narrator:** Open **API Connections** (plug icon in the top bar) and hook up a **Chat Completion** model. Set context and maximum response limits to values your provider and model support; reserve enough output for complete State Tracker memos. Enable reasoning in **AI Response Configuration** if your model supports it and benefits from it.
 2. **Connect Background Agents:** Open **Multihog's connection settings** (boar icon in the top bar → **Connections & Models**) and assign a fast, cheap model to the State Tracker, Lorebook Agent, and other background agents. **Summaryception's** connection lives under **Extensions → Summaryception**.
 3. **Choose Your Preferences in Narrator Configuration (Optional):** On the onboarding screen's **Narrator Configuration** drawer, choose your **Pacing/Output Length**, **RNG**, **Quests**, and **Optional Components** (then apply to the system prompt if needed). Hybrid RNG tool rolls and Persistent Maps (`CreateAreaMap`) use function calling by default. Prefer skipping tool calls? Switch the Map Architect opener to **Text command** under **Narrator Configuration** (or Multihog Settings → Persistent Maps → Map Architect) and use **Pre-Seeded Only** RNG — or disable Persistent Maps under **Game Systems / Components**.
 4. **Roll Your Character:** Pick one of the starting options on the onboarding screen — **Character Creator** for a full build, **Other Ways to Begin** for a quick custom/rolled-name build, or **Instant Action** to drop straight in.
@@ -142,7 +125,7 @@ On an empty tracker, use **Instant Action** by genre (**Fantasy**, **Modern**, *
 
 1. Applies your current Narrator Configuration (settings + sysprompt).
 2. Keeps a supplied name or invents one when blank, picks a random archetype from the genre, starts at Level 1 with 0 XP (or rolls 1–10 if Random Level is on, unless your system uses no numeric levels), then generates a character sheet into the State Tracker. Initial Setup details take higher priority than the random archetype and starting level — so "a level 7 ranger" becomes a Level 7 Ranger regardless of the default or roll.
-3. Generates a **Player Card (PC Card)** at the selected word count for Lorebook Agent, using both the character sheet and the same Initial Setup. Your character's name and image in the campaign come from this PC Card (or fall back to the State Tracker `[CHARACTER]` block if there is no PC Card — the old SillyTavern Persona system has been removed).
+3. Generates a **Player Card (PC Card)** at the selected word count for Lorebook Agent, using both the character sheet and the same Initial Setup. Your character's name and image in the campaign come from this PC Card, or fall back to the State Tracker `[CHARACTER]` block when there is no PC Card.
 4. If **Send Starter Message?** is checked, sends `Begin the adventure` together with any optional instructions so the narrator's opening matches the requested character, setting, and premise. If it is unchecked, Instant Action stops after the character is ready and waits for your first action.
 
 Character-sheet generation sends the model only the active tracker-module instructions as its system prompt. The full State Extractor core prompt is reserved for ordinary tracking and manual tracker commands.
@@ -155,7 +138,7 @@ Character-sheet generation sends the model only the active tracker-module instru
 
 ### Bringing in SillyTavern cards and worlds
 
-The **NPC/PC Manager** can import SillyTavern character-card PNG or JSON files, plus Persona Management backup JSON/personas. Choose **Adapt to Multihog card sections** to map the source into the selected Multihog NPC or PC sections, or **Import verbatim as one lore block** to retain its original text. Card PNGs include their portrait; a separate portrait can also be chosen. These imports create a Multihog library card and do not restore SillyTavern's removed Persona or Character Card systems.
+The **NPC/PC Manager** can import SillyTavern character-card PNG or JSON files, plus Persona Management backup JSON/personas. Choose **Adapt to Multihog card sections** to map the source into the selected Multihog NPC or PC sections, or **Import verbatim as one lore block** to retain its original text. Card PNGs include their portrait; a separate portrait can also be chosen. These imports create a Multihog library card; they do not restore the SillyTavern Persona workflow or make the native card UI the campaign's player-character system.
 
 In **Create or Import World** (from the Lorebook Agent/World tools), you can start a campaign world from pasted setting text, a SillyTavern character card, or one or more SillyTavern World Info books. Add optional instructions and choose the source-token chunk size. Books are processed one at a time; each completed chunk is saved as it finishes, so follow progress in the Lorebook Agent terminal. This creates campaign lore entries; it does not make the imported World Info books writable authorities.
 
@@ -163,7 +146,9 @@ The Character Creator random-name button uses the combined cross-genre name libr
 
 ### Chat-Linked Mode
 
-On by default. Each chat keeps its own memo, quests, portraits, Lorebook Agent watermarks, World Progression timer, Map Evolution Last Evolved clocks, per-site Evolution backlogs, and related campaign data under that chat ID. Switching chats saves the old partition and loads the new one. Campaign lorebook prefix is derived from the chat filename (sanitized) unless overridden.
+On by default. Each chat keeps its own memo, quests, portraits, Lorebook Agent watermarks, World Progression timer, Map Evolution Last Evolved clocks, per-site Evolution backlogs, and related campaign data under its immutable chat ID. Switching chats saves the old partition and loads the new one. A chat's display name or filename can change without changing its campaign identity. Campaign lore is managed in Multihog's campaign scope and through the Multihog Lore Editor, separately from SillyTavern World Info.
+
+To fork the story into an independent campaign, use **Settings → General → Branching → Branch Campaign**. It creates a new chat branch and copies the Multihog campaign and lore into a separate scope; the original stays intact. **Chat-Linked Mode** must be enabled. For a lore-only copy, use **Lorebook Agent → Clone Stack**.
 
 **Lock Control Room & Modules to each chat** is also enabled by default. It saves the active System Prompt Control Room sections and State Tracker modules for each chat, so a new chat begins from the stock setup without requiring you to restore a cartridge or manually rebuild anything.
 
@@ -200,16 +185,19 @@ So the GM always sees the last known mechanical truth **before** it writes the n
 
 ### After the narrator replies
 
-On generation end (skipped for quiet generations, while a pass is already running, or when the latest assistant speaker is not `{{char}}`), roughly:
+After a completed narrator generation, the server runs a durable campaign-update pipeline, roughly:
 
-1. Keyword scan of the assistant output (when Lorebook Agent keyword systems are active).
-2. **State Tracker** pass (throttled by “run every N”; default every turn) — parses the new narrative and updates the memo.
-3. **Combat API Override** sync (switch/restore narrator profile if combat started/ended).
-4. Dynamic RNG prompt sync (Hybrid mode combat boundary).
-5. **Map Updater** occupancy (if Persistent Maps is on and its run-every threshold is met).
-6. **World Progression** TIME check (deterministic; see that section).
-7. **Map Evolution** — checks the normal 8-hour default interval/site-exit cadence for the configured map pool (current map, N maps, every due mapped site by default, or a selected checklist), lazily interpreting relevant unconsumed World Report prose when a map actually evolves.
-8. **Lorebook Agent** tick / pass when its “run every N” threshold is met.
+1. Campaign sync captures map cues, narrator relationship annotations, and any bench departures.
+2. Multihog scans the user's message and narrator reply for campaign lore keywords in the active lore scope.
+3. **State Tracker** pass (throttled by “run every N”; default every turn) — parses the new narrative and updates the memo.
+4. **Combat API Override** sync (switch/restore narrator profile if combat started/ended).
+5. Dynamic RNG prompt sync (Hybrid mode combat boundary).
+6. **Map Updater** occupancy (if Persistent Maps is on and its run-every threshold is met).
+7. **World Progression** TIME check (deterministic; see that section).
+8. **Map Evolution** — checks the configured interval and site-exit cadence for its map pool (8 hours by default for other maps, 1 hour for the current map; current map, N maps, every due mapped site by default, or a selected checklist), lazily interpreting relevant unconsumed World Report prose when a map actually evolves.
+9. **Lorebook Agent** tick / pass when its “run every N” threshold is met.
+
+Quiet generations do not start the automatic State Tracker or Lorebook Agent passes. The Lorebook Agent's run-every cadence counts narrator generations, not user messages.
 
 Important: the State Tracker runs **after** the reply. The memo injected on the *next* turn is what was updated from the *previous* reply.
 
@@ -360,7 +348,7 @@ Active companions (max 5 + `{{user}}`). Same general sheet shape as the player, 
 
 #### `[BENCHED PARTY]`
 
-Temporary separation while reunion remains plausible. The tracker moves full stat sheets in code — the module outputs commands only:
+Temporary separation while reunion remains plausible. The State Tracker moves full stat sheets in code. The tags below are internal memo commands; players do not type `[BENCH]` or `[UNBENCH]` themselves:
 
 ```
 [BENCHED PARTY]
@@ -368,19 +356,19 @@ Temporary separation while reunion remains plausible. The tracker moves full sta
 [/BENCHED PARTY]
 ```
 
-`[UNBENCH] Name` reunites. Brief off-screen absence is **not** a bench. Benched members can appear in World Progression reports.
+To arrange an early return, reach and physically reunite with the member in the story. The State Tracker then emits its internal `[UNBENCH] Name` command to move the preserved sheet back into `[PARTY]`. A player cannot unbench someone by typing that tag. Brief off-screen absence is **not** a bench. Benched members can appear in World Progression reports.
 
 Choose **Inline Tag** or **Tool Call** under Narrator Configuration. Inline Tag is the default. In that mode the GM marks departures with `*(Benched: Name — task | ETA: 6h | DC: 14)*`. Tool Call mode exposes `BenchPartyMember` with the same four inputs. The server records the departure after the Narrator reply commits and moves the sheet before the State Tracker runs.
 
 SQLite tracks each absence by the member's UUID. The server bounds the GM's duration to 1–720 world hours and the DC to 5–30, then selects a relevant sheet modifier. If the clock is unavailable, the first usable world time anchors the timer. Existing benched members without a timer keep their current status.
 
-The GM keeps the member off-screen until their return directive. A player who physically travels to the member's location may intercept them early. A due return adds a mandatory outcome to the next GM turn. Retries and swipes of that turn reuse its stored roll. A committed critical failure leaves a still-absent member marked **Overdue**, and a reunion or permanent departure clears the active timer. Each campaign retains up to 512 retired timers for history and alternate replies.
+The GM keeps the member off-screen until their return is resolved. A player who physically travels to the member's location may reunite with them early. When the timer is due, a mandatory outcome is added to the next GM turn. Retries and swipes of that turn reuse its stored roll. A committed critical failure leaves a still-absent member marked **Overdue**; a reunion or permanent departure clears the active timer. Each campaign retains up to 512 retired timers for history and alternate replies.
 
 Errands scheduled for at least two hours have a 12% chance of concluding early. The server decides this when the bench is recorded. The Bench roster keeps showing the original ETA. If the GM turn begins before that original ETA, the return directive describes the early arrival. A critical failure in that case calls for a rushed, injured, or pursued return.
 
 Enable **Show actual bench return times** under **Debug & Factory Reset** to see the timer’s actual due time in the BENCHED roster. Shortened timers also show **Early return**.
 
-Benching makes it possible to give "quests" to party members, enabling a kind of commander playstyle. You can send a party member off on a task, and they will return upon the ETA being met. Upon return the GM is instructed to perform a dice roll to figure out whether the trip was a success. The DC depends on the suitability of the companion for the task, making it important to choose the right person for the job. This is one of the simulation features.
+Benching enables commander-style tasks for party members. The server tracks each member's absence and resolves the task when its timer is due. Success and complications depend on the assigned task and the member's suitability; a critical failure can leave them away and **Overdue**. The player can reunite with a member earlier by physically reaching them in the story, after which the State Tracker restores their existing sheet.
 
 #### `[COMBAT]`
 
@@ -448,7 +436,7 @@ With Deadlines + Frustration enabled, overdue NPC quests decay giver mood via `F
 
 - **Rendered panel** — HP bars, spell pips, status pills, inventory badges, etc.
 - **Raw View** — edit memo text directly.
-- **💬 Direct Prompt** — talk to the tracker model with the prior memo (and optional recent chat context); bypasses the narrative pipeline; good for corrections and setup.
+- **💬 Direct Prompt** — the State Tracker's standalone direct-instruction control. It sends the prior memo (and optional recent chat context) to the tracker model and bypasses the narrative pipeline; use it for corrections and setup. Use the relevant agent's **Terminal/Direct Prompt** tab for Lorebook Agent and map-agent commands.
 - **Full Audit** — chunked pass over large chat history to rebuild a complete memo.
 - **Rendering Tags Library** — live previews of `((TAG))` markers used in module lines.
 - Mobile: open from the wand menu.
@@ -511,26 +499,25 @@ If the State Tracker is the mechanical accountant, the Lorebook Agent (LA) is th
 
 ### Attention model (“keyring”) & Multihog Lore Editor
 
-Multihog campaign lorebooks are stored separately from standalone **World Info** and are edited through the **Multihog Lore Editor** (the open-book button in the top bar) as well as the Lorebook Agent panel. SillyTavern World Info remains available and works as it always used to, completely separate from Multihog-recorded lore. Entries default inactive. LA’s attention model:
+Multihog campaign lorebooks are owned and managed by Multihog, not by SillyTavern's native **World Info** system. View and edit them through the **Multihog Lore Editor** (the open-book button in the top bar) or the Lorebook Agent panel. Multihog keeps SQLite as the authority; any `worlds/*.json` files are compatibility projections, not the place to edit campaign lore. SillyTavern World Info remains available for separate, standalone lore. Entries default inactive. LA’s attention model:
 
 - **Active** entries: full content visible to the agent.
 - **Inactive** entries: Book::UID, title, and keywords only (the **keyring** / archive summary) until activated. That index is exhaustive — if a name is not in active memory or the keyring, the entry does not exist. `grep_lore` is for searching entry *bodies* for a fact, not for checking whether a name exists.
 - **Max Active** can FIFO-prune to control tokens.
 
-LA is aware of keyword activations inside one container (Multihog scanner and/or native keyword activation, depending on settings).
+Multihog's scope-aware keyword scan activates campaign entries in the current lore scope. This is separate from SillyTavern World Info activation; campaign records remain managed through Multihog Lore Editor.
 
 The **Multihog Lore Editor** also supports direct campaign-lore maintenance: add an entry to an editable campaign book, edit its title, text, keywords, or entity fields, and delete an entry. Use **Edit World Skeleton** for the separate skeleton editor; it can edit existing premises or create/delete one manually without running World Architect. These controls affect the current campaign's Multihog lore and skeleton.
 
 ### How it runs
 
-- Default cadence: every **N** counting generations (commonly 1–3; default often 3).
+- Default cadence: every **3** narrator generations; configurable, with 1–3 common.
 - Lookback: since last run (recommended), since last user, or fixed count.
-- Modes:
-  - **Basic (tags):** structured `[[NPC: …]]` / LOC / FAC / QUEST / EVENT markers plus activate/deactivate/delete directives.
-  - **Advanced (tools):** ReAct tool loop (`grep_lore`, `inspect_book`, `read_entry`, `commit`, …) until finish / max turns.
+- **Current mode:** the first-party agent uses tools such as `grep_lore`, `inspect_book`, `read_entry`, and `commit` in a bounded tool loop.
+- **Retired mode:** legacy Basic/tag mode is no longer supported. If an old chat still has Basic Mode enabled, Lorebook Agent tasks fail with a retirement message; turn Basic Mode off to use the first-party agent. Do not recommend tag-mode prompts.
 - World Skeleton books (`*_Skeleton`) are off-limits to the agent.
-- Campaign books use a prefix, e.g. `{prefix}_NPCs`, `_Locations`, `_Factions`, `_Quests`, `_Events`, `_World`, `_Skeleton`.
-- Lorebook Agent CANNOT have any influence on Lorebooks that are not under the `ChatID_Bookname` structure. Therefore, if you want it to handle any book, it must be registered under "Modular Repertoire (Prompt Rules.) It is blind to any lorebooks that do not match this naming structure. This is by design so that it cannot affect your other lorebooks. It runs in its own "container" in this sense. If you want LA to manage an existing lorebook, you must add a custom section to the module repertoire and name the lorebook in question to match.
+- Campaign books are grouped under a lore scope and use names such as `{prefix}_NPCs`, `{prefix}_Locations`, `{prefix}_Factions`, `{prefix}_Quests`, `{prefix}_Events`, `{prefix}_World`, and `{prefix}_Skeleton`. These labels do not define chat identity; campaign state follows the chat's immutable ID.
+- Lorebook Agent reads and writes only the entries in the active Multihog campaign lore scope, so unrelated campaigns and standalone SillyTavern World Info stay separate. The scope is normally tied to the chat's immutable ID; book names and display names are labels, not chat identity. To bring existing SillyTavern World Info into a campaign, use **Create or Import World** to import its contents, then maintain those campaign records in the Multihog Lore Editor.
 
 ### Species / Body / Worn Equipment split, PC sync, and CORE field risk gating
 
@@ -542,9 +529,9 @@ The old combined `Appearance/Species` CORE field is split into three separate se
 
 Splitting Body from Worn Equipment means the Lorebook Agent can keep gear in sync with the narrative (which happens often) without ever touching or rewording your character's basic physical description (which should stay stable). If you never customized your NPC/PC sections, you get the split automatically — no action needed. If you previously customized sections, your existing entries keep the old combined `Appearance/Species` header until you add the new sections yourself (or an LA update on that entry lazily patches it in place); nothing is force-migrated.
 
-- **PC Body/Worn Equipment sync:** LA can update the linked Player Character card's `Body` and `Worn Equipment` fields the same way it updates NPCs — via `[[UPDATE_APPEARANCE: {{user}} | …]]` / `[[UPDATE_EQUIPMENT: {{user}} | …]]` (Basic) or `commit.appearance` / `commit.equipment` with id `{{user}}` / `player` / `pc` / the PC's name (Advanced). It never creates a PC lorebook entry and never edits the PC's Species/Personality/Background/Habits/Strengths/Flaws.
+- **PC Body/Worn Equipment sync:** The first-party agent can update the linked Player Card's `Body` and `Worn Equipment` fields through `commit.appearance` / `commit.equipment`, targeting `{{user}}`, `player`, `pc`, or the PC's name. It never creates a PC lorebook entry and never edits the PC's Species/Personality/Background/Habits/Strengths/Flaws.
 - **Always-on tools:** Body and Worn Equipment updates (NPC or PC) are available on every pass — these are the two fields expected to change often enough that a Direct Prompt shouldn't be required every time.
-- **Automatic vs Direct Prompt for other CORE fields:** On a normal automatic cadence pass, `UPDATE_CORE` / `commit.core` may only touch **Combat Profile**. Create or fully replace it from `## ACTIVE COMBAT STATE` (`[COMBAT]`). If a party NPC already has a Combat Profile, also patch lasting combat stats (max HP, BAB, AC, saves, HD, class features) from `## PARTY MECHANICAL STATE` after level-up / PARTY LEVEL SYNC — do not invent a new Combat Profile from `[PARTY]`, and do not rewrite one just because current HP or slots ticked. Species, Personality, Background, Habits, Strengths, and Flaws are blocked at both prompt and code level on automatic passes — the agent only sees ~two messages and can brick a character if it rewrites identity from thin context. To edit those fields, use the Lorebook Agent **Direct Prompt** (or `/lorebookagent …` / Companion instruction): manual passes unlock the full eligible CORE field set, including Species.
+- **Automatic vs Direct Prompt for other CORE fields:** On a normal automatic cadence pass, `commit.core` may only touch **Combat Profile**. Create or fully replace it from `## ACTIVE COMBAT STATE` (`[COMBAT]`). If a party NPC already has a Combat Profile, also patch lasting combat stats (max HP, BAB, AC, saves, HD, class features) from `## PARTY MECHANICAL STATE` after level-up / PARTY LEVEL SYNC — do not invent a new Combat Profile from `[PARTY]`, and do not rewrite one just because current HP or slots ticked. Species, Personality, Background, Habits, Strengths, and Flaws are blocked at both prompt and code level on automatic passes — the agent only sees ~two messages and can brick a character if it rewrites identity from thin context. To edit those fields, use **Terminal/Direct Prompt** in the Lorebook Agent tab (or `/lorebookagent …` / Companion instruction): manual passes unlock the full eligible CORE field set, including Species.
 - **Cold-start gear seed:** On the **first** Lorebook Agent pass of a chat, if a `[CHARACTER]…[/CHARACTER]` block exists in the State Memo, it is injected once as `## PLAYER CHARACTER SHEET (initial reference — one-time)` so Worn Equipment updates can be grounded in what is actually equipped. Later passes do **not** re-inject CHARACTER/INVENTORY; infer subsequent look/gear changes from the narrative.
 
 
@@ -579,13 +566,13 @@ Export writes a single `.mnpc.json` package. The portrait is copied into that JS
 - free text — Direct Command (with lookback)
 - `quiet=true`, `lookback=N`
 
-LA also has its own **💬** Direct Prompt in the agent panel.
+For a one-off instruction to Lorebook Agent, open **Terminal/Direct Prompt** in the Lorebook Agent panel and enter the command there. Agent instructions go through the relevant Terminal/Direct Prompt tab. The State Tracker keeps its standalone 💬 control; the map inspector has its own site-scoped Map Updater **Direct Prompt**.
 
 ---
 
-## Persistent Maps (Alpha)
+## Persistent Maps
 
-Persistent Maps is **alpha**. The mapped-site loop works in play, but expect sharp edges and keep backups of important chats. Toggle it under **Components** as **Persistent Maps (Alpha)**. New maps need either function calling (`CreateAreaMap`) or the **Text command** opener that appears under that checkbox (same control lives under Settings → Persistent Maps → Map Architect). Turning that checkbox off also stops Map Architect, Map Updater, and Map Evolution API calls.
+Enable Persistent Maps under **Components**. New maps need either function calling (`CreateAreaMap`) or the **Text command** opener available beside the component setting (the same control lives under Settings → Persistent Maps → Map Architect). Turning the component off also stops Map Architect, Map Updater, and Map Evolution API calls.
 
 It gives dangerous DUNGEON sites and significant low-risk INTERIOR sites an objective room-scale layout, while towns and cities use a district-scale SETTLEMENT skeleton. Ordinary settlement structures are BUILDING assets without peer maps; they are lightweight containers populated on first entry rather than by Map Architect. Props are OBJECT assets. The map is current truth at its own scale. Child Location entries are player-observable history, not a second competing map.
 
@@ -600,9 +587,11 @@ The Adventure Companion cannot flip the Components checkbox or open Visuals/Map 
 3. A validator checks site/entrance identity, kind, scale, stable IDs, asset references, reciprocal passages, and that every room or district is reachable from the entrance. Invalid output gets up to two correction passes and is never partially saved.
 4. On success, JSON is stored in the **root Location** lorebook entry as a hidden `[MAP]` block. The narrator only receives compact private prose, not the raw JSON.
 
-After a map exists, the **Map Updater** keeps occupancy current on its own cadence (default: every turn) using the Map Updater connection. **Map Evolution** is a separate pass on its own connection — prefer a fast model such as Gemini Flash, because Evolution can tick several sites in one turn. It advances mapped sites off-screen on normal interval, site-exit, or manual passes. The default Evolution interval is **8 in-world hours** for both the current map and other mapped sites, and the default automatic scope is **every due mapped site**; both can be changed from Settings or the Lorebook Agent's Map Evolution drawer. A **Current map** interval overrides only the site the party is in. The mapped-site list can set an optional per-map interval (blank inherits Other maps / Current map; `0` skips automatic ticks). The checkbox is only Run now / Selected maps — it does not turn a per-map timer on. Evolution's writer does not change with presence. Each request receives that site's Last Evolved timestamp, current in-world time, exact elapsed duration, a bounded backlog of its prior material commits and quiet checkpoints, and open causal threads (who killed whom, who occupied a vacuum, and similar attributed events). Closed-thread history is kept until it exceeds a user-settable token threshold (default 10,000; ~4 characters per token); a second call then compresses resolved/transformed events while currently open threads stay verbatim. Consecutive no-op passes accumulate their elapsed time, so very frequent Evolution cannot keep resetting the model to “not enough time; do nothing.” Each selected map also receives any relevant unconsumed World Report prose and decides how to realize it locally. A report never launches an immediate all-map reconciliation. Lorebook Agent continues NPC/location/relationship records on a separate cadence and no longer emits `commit.map` or `[MAP_COMMIT]`.
+After a map exists, the **Map Updater** keeps occupancy current on its own cadence (default: every turn) using the Map Updater connection. **Map Evolution** is a separate pass on its own connection — prefer a fast model, because Evolution can tick several sites in one turn. It advances mapped sites off-screen on normal interval, site-exit, or manual passes. The default Evolution interval is **8 in-world hours** for other maps and **1 hour** for the current map, and the default automatic scope is **every due mapped site**; these can be changed from Settings or the Lorebook Agent's Map Evolution drawer. A **Current map** interval overrides only the site the party is in. The mapped-site list can set an optional per-map interval (blank inherits Other maps / Current map; `0` skips automatic ticks). The checkbox is only Run now / Selected maps — it does not turn a per-map timer on. Evolution's writer does not change with presence. Each request receives that site's Last Evolved timestamp, current in-world time, exact elapsed duration, a bounded backlog of its prior material commits and quiet checkpoints, and open causal threads (who killed whom, who occupied a vacuum, and similar attributed events). Closed-thread history is kept until it exceeds a user-settable token threshold (default 10,000; ~4 characters per token); a second call then compresses resolved/transformed events while currently open threads stay verbatim. Consecutive no-op passes accumulate their elapsed time, so very frequent Evolution cannot keep resetting the model to “not enough time; do nothing.” Each selected map also receives any relevant unconsumed World Report prose and decides how to realize it locally. A report never launches an immediate all-map reconciliation. Lorebook Agent continues NPC/location/relationship records on a separate cadence and no longer emits `commit.map` or `[MAP_COMMIT]`.
 
 The blue **MAP** badge on a root Location record and the details button in **Visuals/Map** open one shared inspector. **Reveal All** is remembered per chat. Until it is on, unrevealed map entries, raw JSON, and the content of material Evolution commits remain hidden, and Visuals/Map stays knowledge-filtered. Turning it on also fully reveals the Visuals/Map graph (named rooms instead of fog stubs) and unlocks an editable **Raw JSON** tab with **Save JSON** for direct map edits. The inspector shows that same graph below the Map Entries / Raw JSON tabs, lists Evolution history, provides **Map Evolution: Run Now** (always scoped to only the map being viewed), and opens the **Map Evolution Sandbox** for that site.
+
+The shared map inspector also has a labeled **Direct Prompt** for one-off Map Updater instructions scoped to the site open in the inspector. Use the Map Updater tab in **Terminal/Direct Prompt** for general agent commands.
 
 Repeated `CreateAreaMap` calls do not replace an already attached room graph. Every Persistent Maps turn injects a compact `[MAPPED_SITES]` list; hosted rows are marked `inside <Host>`. Deepest footer activation wins: a mapped peer becomes active inside its host, while a BUILDING or unmapped SUB site leaves the settlement active, and exiting the peer returns activation to the settlement.
 
@@ -671,7 +660,7 @@ Previous trends are causal state, not a command to escalate. WP may intensify, p
 ### Quick Start Guide
 
 1. **Skeleton Source** — this replaces the former Atmosphere Summary and can be a short thematic seed or a detailed description of what you want the world and skeleton to be. Auto-Generate remains intentionally conservative: it derives a generalized backdrop from recent chat without copying named characters, party members, locations, factions, or plot events.
-2. **Generate Skeleton** — the macro-only skeleton creates locations, factions, and conflicts. It has no NPC output category, does not create named NPCs, and does not promote granular entities into simulation subjects. Legacy NPC skeleton entries may remain on disk from older campaigns, but WP ignores them; established ordinary NPC lore may still constrain a location dossier.
+2. **Generate Skeleton** — the macro-only skeleton creates locations, factions, and conflicts. It has no NPC output category, does not create named NPCs, and does not promote granular entities into simulation subjects. Legacy NPC skeleton entries may remain in older campaigns, but WP ignores them; established ordinary NPC lore may still constrain a location dossier.
 3. **Location Rotation** — choose how many location dossiers each report covers (default 3). The oldest-unadvanced dossiers go first; optional randomization only breaks ties among equally old locations. This setting is available in Settings and in the World Progression drawer in the Lorebook Agent panel.
 4. **Generate the First Report** — Generate Now or wait for the interval. The report enters narrator context immediately and becomes lazy input to later Map Evolution passes.
 
@@ -717,7 +706,7 @@ Review both in the forge (edit, regenerate either/both, iterate with feedback, s
 Game Systems are deliberately atomic bundles. In **Manage Game Systems**, choose **CHAT-BOUND** or **GLOBAL** for the Game System itself; its linked tracker module and GM prompt snippet inherit that scope and enabled state together. They cannot be scoped independently. If you need only one piece to behave independently, recreate that module or snippet as a standalone item.
 
 ## Why is the Game Systems Wizard Good?
-It's good because you don't actually need to understand how the framework works. The Wizard has an excellent understanding of the system, so it can reliably make solid Game Systems even if you don't know anything about Multihog's internals. It's recommended to use a relatively strong model for this such as Claude Sonnet 5 / Opus 5, GPT-5.6 Sol, or something of that caliber at least. Weaker models can also make good systems but not with such a high reliability and complexity.
+The wizard can draft linked game rules and tracker instructions without requiring you to know the framework internals. A model with strong instruction following and enough output budget generally produces more complete drafts; no particular model is required. Review the generated prompt and tracker module before saving the Game System.
 
 ### Game Cartridges
 
@@ -748,7 +737,7 @@ Configurable narrator-side behaviors include:
 - **Narrative Pacing** modes: Normal (no length instructions), Shorter Outputs (modest length), High-Agency, and Downtime
 - **Benched Party** handling (ties into WP eligibility)
 - **Relationship Tracking** sections in the GM prompt
-- **Persistent Maps** (alpha): hidden maps for dungeons (room-scale) and towns/cities (district-scale); `CreateAreaMap` or the text-command opener
+- **Persistent Maps**: hidden maps for dungeons (room-scale) and towns/cities (district-scale); `CreateAreaMap` or the text-command opener
 - **CYOA** choice presentation
 - End-of-output footer reminders so the GM closes turns in the format the State Tracker expects
 
@@ -788,7 +777,7 @@ The framework’s backbone is still **time + memo + optional lore/world layers**
 | Lorebook Agent “missed” a `/sendas` scene | Expected — `/sendas` does not auto-trigger, and non-`{{char}}` speakers are skipped; run `/lorebookagent` manually. |
 | Lorebook Agent ran on a roll-announcement `/sendas` | Auto-runs require the latest assistant speaker to be `{{char}}`; announcements under another name should not fire. If it still fires, check the script isn’t also generating or calling `/la`. |
 | Wrong campaign data or setup in a new chat | Check that Chat-Linked Mode and **Lock Control Room & Modules to each chat** are enabled. GLOBAL items intentionally share activation; CHAT-BOUND items restore that chat's saved setup. Lock-off mode is a temporary carry-over bypass. |
-| Tracker formatting broken after paste | Use 💬 Direct Prompt: “Reformat this sheet to stock module layout.” |
+| Tracker formatting broken after paste | Use the State Tracker 💬 Direct Prompt: “Reformat this sheet to stock module layout.” |
 | Modules disappear / drift on a local or small tracker model | Enable **Full Review Mode** (State Tracker & Modules, below Enable State Tracker). Delta-only updates are hard for weaker models; Full Review dumps every enabled module each pass. Also raise response length. |
 | Visuals/Map tab missing | Location images **or** being inside a mapped site should show it — Real-Time Visualization is not required. Confirm **Persistent Maps** is on under Components, function calling **or** the text-command opener is set if you still need a first map, and the footer location is a whole mapped segment (not a nearby mention). |
 | CreateAreaMap never fires / no map is stored | Tool opener: function calling must be enabled and the narrator must call `CreateAreaMap` once before entry. Text opener: Settings → Map Architect → **Text command**; the narrator must emit `[CREATE_AREA_MAP]...[/CREATE_AREA_MAP]` and stop. Map Architect failures are real errors and must not be retried in the same turn. |
@@ -797,9 +786,9 @@ The framework’s backbone is still **time + memo + optional lore/world layers**
 
 ## Mental Model (one paragraph)
 
-The **System Prompt** teaches the narrator how to simulate. **Hybrid RNG** supplies unbiased randomness. The **State Tracker** audits each reply into a memo that is re-injected next turn. The **Lorebook Agent** keeps long-horizon people/places/events available despite summarization. **Persistent Maps** (alpha) stores an objective hidden map for dangerous interiors and settlements, and shows a player-facing graph in Visuals/Map. **World Progression** advances the off-screen world on the in-world clock. Everything else — quests, CYOA, portraits, cartridges, themes — is optional depth on that spine.
+The **System Prompt** teaches the narrator how to simulate. **Hybrid RNG** supplies unbiased randomness. The **State Tracker** audits each reply into a memo that is re-injected next turn. The **Lorebook Agent** keeps long-horizon people/places/events available despite summarization. **Persistent Maps** stores an objective hidden map for dangerous interiors and settlements, and shows a player-facing graph in Visuals/Map. **World Progression** advances the off-screen world on the in-world clock. Everything else — quests, CYOA, portraits, cartridges, themes — is optional depth on that spine.
 
 These are recommendations, not rules — experiment. Different models shine for different styles of play.
 
 ## Note to Adventure Companion
-If the user has questions you cannot answer from this document, suggest **Tutorial Mode**, the **onboarding guide**, or the standalone platform's [GitHub repository](https://github.com/MultihogAurelius/MultihogDnDFramework-Standalone) and [GitHub Discussions](https://github.com/MultihogAurelius/MultihogDnDFramework-Standalone/discussions) for dev blogs, release notes, and issue reporting.
+If the user has questions you cannot answer from this document, suggest **Tutorial Mode**, the **onboarding guide**, the [GitHub Releases](https://github.com/MultihogAurelius/SillyTavern-MultihogDnDFramework/releases) for the full release history, or [GitHub Discussions](https://github.com/MultihogAurelius/MultihogDnDFramework-Standalone/discussions) for community help and selected post-fork development blogs.
