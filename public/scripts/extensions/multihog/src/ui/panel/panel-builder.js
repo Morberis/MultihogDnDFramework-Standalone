@@ -2719,7 +2719,7 @@ export function createPanel(dependencies) {
         localStorage.setItem('rpg_tracker_visible', 'false');
         if (!hiddenNoticeShown) {
             hiddenNoticeShown = true;
-            toastr['info']('Tracker hidden. You can reopen it at any time from the Extensions (Wand) Menu.', 'RPG Tracker');
+            toastr['info']('You can reopen the State Tracker from the Wand Menu using Toggle State Tracker.', 'RPG Tracker');
         }
     });
 

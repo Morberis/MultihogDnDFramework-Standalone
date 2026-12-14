@@ -348,6 +348,14 @@ function resetTrackerUi(opts = {}) {
     return msg;
 }
 
+function toggleTrackerPanelVisibility() {
+    const panel = document.getElementById('rpg-tracker-panel');
+    if (!panel) return;
+    const isHidden = panel.style.display === 'none';
+    panel.style.display = isHidden ? 'flex' : 'none';
+    localStorage.setItem('rpg_tracker_visible', String(isHidden));
+}
+
 /** Re-render the panels that read campaign state a server-owned job just committed. */
 function applyServerCampaignRefresh({ components = [], loreScopeChanged = false } = {}) {
     if (components.includes('tracker') || components.includes('map')) {
@@ -677,6 +685,11 @@ export const multihogReady = (async function init() {
     createPanel();
     applyTrackerThemeToDom();
 
+    const wandToggle = $('<button type="button" id="multihog_toggle_tracker_wand" class="wand-menu-action list-group-item"></button>');
+    wandToggle.append('<i class="fa-solid fa-table-columns" aria-hidden="true"></i>', $('<span></span>').text('Toggle State Tracker'));
+    $('#extensionsMenu').append(wandToggle);
+    wandToggle.on('click', toggleTrackerPanelVisibility);
+
     try {
         // Load Settings UI using the dynamic folder name
         // Use a cache-busting parameter to ensure we get the fresh file from the server
@@ -786,11 +799,7 @@ export const multihogReady = (async function init() {
 
 
         $('#toggle_rpg_tracker_panel').on('click', () => {
-            const panel = document.getElementById('rpg-tracker-panel');
-            if (!panel) return;
-            const isHidden = panel.style.display === 'none';
-            panel.style.display = isHidden ? 'flex' : 'none';
-            localStorage.setItem('rpg_tracker_visible', String(isHidden));
+            toggleTrackerPanelVisibility();
         });
         $('#rpg_tracker_debug_button').on('click', () => {
             initializeDebugViewer();
