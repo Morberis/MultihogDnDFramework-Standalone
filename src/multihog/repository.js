@@ -58,6 +58,7 @@ import { inspectSkeletonSources, validateSkeletonSourceIntent, prepareSkeletonSo
 import { pruneVariantEffectData } from './effect-retention.js';
 import { invalidAgentPolicy } from '../../public/scripts/multihog/agent-policy-contract.js';
 import { invalidRngConfiguration } from '../../public/scripts/multihog/rng-configuration-contract.js';
+import { validWorldDriftSettings } from '../../public/scripts/multihog/world-drift-config.js';
 import { validNarratorDefaults } from '../../public/scripts/multihog/narrator-defaults.js';
 import { invalidPortraitPromptConfiguration } from '../../public/scripts/multihog/portrait-prompt-contract.js';
 import { invalidImagePreferences } from '../../public/scripts/multihog/image-preferences-contract.js';
@@ -1340,6 +1341,11 @@ export class MultihogRepository {
         if (policyError) throw new MultihogStateError(policyError, 'INVALID_AGENT_POLICY', 400);
         const rngError = invalidRngConfiguration(value, operations.map(operation => pathParts(operation.path)[0]));
         if (rngError) throw new MultihogStateError(rngError, 'INVALID_RNG_CONFIGURATION', 400);
+        if (component === MULTIHOG_COMPONENTS.CAMPAIGN_CONFIG && Object.hasOwn(value, 'worldProgressionDrift')
+            && !validWorldDriftSettings(value.worldProgressionDrift)) {
+            throw new MultihogStateError('World drift requires valid controls and probability tables totaling 100%.',
+                'INVALID_WORLD_DRIFT_SETTINGS', 400);
+        }
         if (value.benchTriggerMode !== undefined && !BENCH_TRIGGER_MODES.includes(value.benchTriggerMode)) {
             throw new MultihogStateError('Choose an inline tag or tool call for party benching.', 'INVALID_BENCH_TRIGGER_MODE', 400);
         }
@@ -2931,6 +2937,25 @@ export class MultihogRepository {
             } });
         if (loreWrite && loreRepository) loreRepository.reconcileProjections();
         return this.getGenerationRun(result.runId);
+    }
+
+    /** Seal the first roll plan under the owning lease before dispatching to a model. */
+    sealWorldDrift({ jobId, leaseToken, plan }) {
+        return commitGenerationMutation(this, {
+            mutationId: `world-drift:${jobId}:${leaseToken}`,
+            request: { action: 'world-drift.seal', jobId, leaseToken, plan }, apply: () => {
+                const now = Date.now();
+                const row = this.database.prepare(`SELECT payload_json FROM multihog_generation_jobs
+                    WHERE id = ? AND kind IN ('world-progression', 'world-progression-recheck')
+                    AND status = 'running' AND lease_token = ? AND lease_expires_at > ?`).get(jobId, leaseToken, now);
+                if (!row) throw new MultihogStateError('Generation job lease is no longer valid.', 'GENERATION_JOB_LEASE_CONFLICT', 409);
+                const payload = parse(row.payload_json, {});
+                if (payload.worldDrift) return payload.worldDrift;
+                this.database.prepare('UPDATE multihog_generation_jobs SET payload_json = ?, updated_at = ? WHERE id = ?')
+                    .run(serialize({ ...payload, worldDrift: plan }), now, jobId);
+                return plan;
+            },
+        });
     }
 
     renewJobLease({ jobId, leaseToken, leaseMs = 30_000 }) {

@@ -14,6 +14,47 @@ import { createSkeletonOperation } from '../src/multihog/world-skeleton.js';
 import { pendingEvolutionReports, scopedEvolutionReports } from '../src/multihog/evolution-memory.js';
 import { maintainRecoveryBases } from '../src/app-state/backup.js';
 import { recoverUserStateDatabase } from '../src/user-state/recovery.js';
+import { WORLD_DRIFT_DEFAULTS, DYNAMISM_PRESETS } from '../public/scripts/multihog/world-drift-config.js';
+import { rollWorldDrift } from '../src/multihog/world-drift.js';
+import { validateManualWorldOptions } from '../src/multihog/manual-world-plan.js';
+
+describe('External world drift rolls', () => {
+    const roll = (elapsedMinutes, values, controls = {}) => rollWorldDrift(
+        { ...WORLD_DRIFT_DEFAULTS, ...controls }, { elapsedMinutes, force: true, random: () => values.shift() });
+
+    test.each(Object.entries(DYNAMISM_PRESETS))('preserves the %s distribution at the reference interval', (preset, weights) => {
+        expect(Object.values(roll(1440, [0], { preset }).probabilities.development)).toEqual(weights);
+    });
+
+    test('scales the chance of change over time and permits a manual override at zero elapsed time', () => {
+        const hourly = roll(60, [0]);
+        const twoDays = roll(2880, [0]);
+        expect((hourly.probabilities.development.Continuity / 100) ** 24).toBeCloseTo(0.15);
+        expect(twoDays.probabilities.development.Continuity).toBeCloseTo(2.25);
+        const forced = roll(0, [0, 0, 0.9]);
+        expect(forced).toMatchObject({ development: 'Intensification', magnitude: 'Minor', forced: true });
+        const quiet = rollWorldDrift(WORLD_DRIFT_DEFAULTS, { elapsedMinutes: 0, random: () => 0.99 });
+        expect(quiet).toMatchObject({ development: 'Continuity', magnitude: null, domain: null, origin: null });
+        expect(Object.keys(quiet.rawRolls)).toEqual(['development']);
+        expect(validateManualWorldOptions({ forceDevelopment: true }).forceDevelopment).toBe(true);
+        expect(() => validateManualWorldOptions({ mode: 'source', forceDevelopment: true })).toThrow();
+    });
+
+    test('applies domain and origin rules independently and respects custom magnitude weights', () => {
+        expect(roll(1440, [0.86, 0.96, 0.99, 0.35])).toMatchObject({
+            development: 'Emergence', magnitude: 'Exceptional', domain: 'Setting-defined phenomena', origin: 'External',
+        });
+        expect(roll(1440, [0.78, 0.35, 0.4, 0.8])).toMatchObject({
+            development: 'Transformation', magnitude: 'Moderate', domain: null, origin: 'Delayed consequence',
+        });
+        const custom = roll(1440, [0.2, 0], {
+            preset: 'Custom', domainRolls: false, originRolls: false,
+            developmentWeights: [0, 0, 0, 0, 0, 0, 0, 0, 0, 100], magnitudeWeights: [0, 0, 100, 0],
+        });
+        expect(custom).toMatchObject({ development: 'Disruption', magnitude: 'Significant', domain: null, origin: null });
+        expect(Object.keys(custom.rawRolls)).toEqual(['development', 'magnitude']);
+    });
+});
 
 describe('World Progression inspected completion', () => {
     let directories, app, chats, lore, state, chat, queued, job, oldReportId;
@@ -174,6 +215,45 @@ describe('World Progression inspected completion', () => {
         const before = state.getComponent('campaign', chat.chatId, 'scheduler');
         await expect(execute({ async *dispatch() { throw new Error('injected provider failure'); } })).rejects.toBeDefined();
         expect(state.getComponent('campaign', chat.chatId, 'scheduler')).toEqual(before);
+    });
+    test('seals separate local and regional rolls across retries and keeps fallback metadata out of lore', async () => {
+        field('worldProgressionLocationLastAdvanced', { 'old ward': '06:00 AM, Day 2' });
+        const jobRecord = () => state.getGenerationRun(queued.runId).jobs.find(row => row.id === job.id);
+        let firstPrompt;
+        await expect(execute({ async *dispatch(request) {
+            firstPrompt = request.messages;
+            throw new Error('injected provider failure');
+        } })).rejects.toBeDefined();
+        const original = jobRecord().payload.worldDrift.rolls;
+        expect(original).toMatchObject([
+            { scope: 'Old Ward', elapsedHours: 0, development: 'Continuity' },
+            { scope: 'Wider Currents', elapsedHours: 24 },
+        ]);
+        state.completeJob({ jobId: job.id, leaseToken: job.leaseToken, error: { code: 'PROVIDER_FAILED', message: 'Fixture retry' } });
+        state.database.prepare('UPDATE multihog_generation_jobs SET next_attempt_at = 0 WHERE id = ?').run(job.id);
+        job = state.claimNextJob({ kinds: ['world-progression'] });
+        const text = '## Old Ward\nThe ferry keeps its usual hours.\n\n## Wider Currents\nThe coast remains quiet.';
+        await execute(provider(request => expect(request.messages).toEqual(firstPrompt), `${text}\n\n[WORLD_DRIFT_FALLBACK 2 development]`));
+        expect(jobRecord().output.worldDrift).toEqual({ rolls: original, fallbacks: [{ scope: 'Wider Currents', requirement: 'development' }] });
+        const [stored] = lore.readEntries([reports().at(-1).id]);
+        expect(stored.entry.content).toBe(text);
+        expect(stored.entry.extensions.rpgWorldProgression).not.toHaveProperty('worldDrift');
+    });
+    test('rejects invalid custom distributions without changing campaign configuration', () => {
+        const before = state.getComponent('campaign', chat.chatId, 'campaign-config');
+        expect(() => field('worldProgressionDrift', { ...WORLD_DRIFT_DEFAULTS, magnitudeWeights: [35, 40, 20, 6] }))
+            .toThrow(expect.objectContaining({ code: 'INVALID_WORLD_DRIFT_SETTINGS' }));
+        expect(state.getComponent('campaign', chat.chatId, 'campaign-config')).toEqual(before);
+    });
+    test('disabling drift keeps the original prompt and job output', async () => {
+        const snapshot = state.getGenerationRun(queued.runId).promptSnapshot;
+        snapshot.components['campaign-config'].value.worldProgressionDrift = { ...WORLD_DRIFT_DEFAULTS, enabled: false };
+        state.database.prepare('UPDATE multihog_generation_runs SET prompt_snapshot_json = ? WHERE id = ?')
+            .run(JSON.stringify(snapshot), queued.runId);
+        await execute(provider(request => expect(request.messages[0].content).not.toContain('EXTERNALLY DETERMINED')));
+        const result = state.getGenerationRun(queued.runId).jobs.find(row => row.id === job.id);
+        expect(result.payload).not.toHaveProperty('worldDrift');
+        expect(result.output).not.toHaveProperty('worldDrift');
     });
     test('invalid next-due values fail the component transaction without changing the clock', () => {
         const before = state.getComponent('campaign', chat.chatId, 'scheduler');

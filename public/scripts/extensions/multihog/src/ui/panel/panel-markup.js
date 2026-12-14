@@ -1,6 +1,17 @@
 /** Produces the static Tracker and Lorebook Agent panel structure. */
 import { AGENT_TERMINAL_TABS, resolveActiveTerminalTab } from './agent-terminal.js';
 import { readPanelUiState } from '../../../../../multihog/panel-ui-state.js';
+import { DEVELOPMENT_TYPES, DYNAMISM_PRESETS, MAGNITUDE_TYPES } from '../../../../../multihog/world-drift-config.js';
+
+function driftWeightControls(labels, field, title) {
+    return `<fieldset style="min-width:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 150px),1fr)); gap:4px;">
+        <legend>${title}</legend>
+        ${labels.map((label, index) => `<label style="display:flex; align-items:center; gap:4px; justify-content:space-between;">
+            ${label} <span style="white-space:nowrap;"><input type="number" class="text_pole" style="width:5em;" min="0" max="100" step="0.01"
+                required data-drift-weight="${field}" data-index="${index}"> %</span>
+        </label>`).join('')}
+    </fieldset>`;
+}
 
 export function buildPanelMarkup({ settings, agentPanelCollapsedClass, ui = readPanelUiState() }) {
     return `
@@ -380,10 +391,39 @@ export function buildPanelMarkup({ settings, agentPanelCollapsedClass, ui = read
                             <input type="text" inputmode="numeric" pattern="[0-9]*" id="rt-agent-world-locations" value="${settings.worldProgressionLocationsPerReport ?? 3}" style="width:50px; background:var(--rt-card-bg); color:var(--rt-text); border:var(--rt-border); border-radius:3px; text-align:center; font-size:0.769em; padding:2px;" title="How many location dossiers receive their own section in each report.">
                             <span style="font-size:0.769em; opacity:0.5;">per report</span>
                         </div>
-                        <button id="rt-agent-world-fire-now" style="width:100%; background:rgba(52,168,83,0.15); border:1px solid rgba(52,168,83,0.3); color:#34a853; border-radius:4px; padding:5px; font-size:0.769em; font-weight:bold; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:5px;">
+                        <details style="margin-bottom:8px;">
+                            <summary>External Drift</summary>
+                            <fieldset id="rt-agent-world-drift" disabled style="min-width:0; display:grid; gap:6px; padding:6px;">
+                                <label><input type="checkbox" data-drift-field="enabled"> Enable External Drift</label>
+                                <label>Dynamism Preset
+                                    <select data-drift-field="preset">${[...Object.keys(DYNAMISM_PRESETS), 'Custom'].map(preset => `<option>${preset}</option>`).join('')}</select>
+                                </label>
+                                <label><input type="checkbox" data-drift-field="domainRolls"> Enable Domain Rolls</label>
+                                <label><input type="checkbox" data-drift-field="originRolls"> Enable Origin Rolls</label>
+                                <label><input type="checkbox" data-drift-field="temporalScaling"> Enable Temporal Scaling</label>
+                                <label>Reference Interval
+                                    <input type="number" class="text_pole" style="width:6em;" min="0.01" step="any"
+                                        required data-drift-field="referenceHours"> in-world hours
+                                </label>
+                                <div id="rt-agent-world-drift-custom" hidden>
+                                    <p>Each table must total 100%.</p>
+                                    ${driftWeightControls(DEVELOPMENT_TYPES, 'developmentWeights', 'Custom Development Probabilities')}
+                                    ${driftWeightControls(MAGNITUDE_TYPES, 'magnitudeWeights', 'Custom Magnitude Probabilities')}
+                                </div>
+                                <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                                    <button type="button" class="menu_button" id="rt-agent-world-drift-save" style="width:max-content; white-space:nowrap;">Save Drift Settings</button>
+                                    <button type="button" class="menu_button" id="rt-agent-world-drift-reset" style="width:max-content; white-space:nowrap;">Reset to Defaults</button>
+                                </div>
+                            </fieldset>
+                        </details>
+                        <label style="display:block; margin-bottom:6px;">
+                            <input type="checkbox" id="rt-agent-world-force-drift" disabled>
+                            Force development where no in-world time has elapsed
+                        </label>
+                        <button id="rt-agent-world-fire-now" style="width:100%; min-width:max-content; white-space:nowrap; background:rgba(52,168,83,0.15); border:1px solid rgba(52,168,83,0.3); color:#34a853; border-radius:4px; padding:5px; font-size:0.769em; font-weight:bold; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:5px;">
                             <i class="fa-solid fa-globe"></i> Fire Now
                         </button>
-                        <button id="rt-agent-world-fire-extra" style="width:100%; background:rgba(0,180,216,0.15); border:1px solid rgba(0,180,216,0.3); color:#00b4d8; border-radius:4px; padding:5px; font-size:0.769em; font-weight:bold; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:5px; margin-top:5px;">
+                        <button id="rt-agent-world-fire-extra" style="width:100%; min-width:max-content; white-space:nowrap; background:rgba(0,180,216,0.15); border:1px solid rgba(0,180,216,0.3); color:#00b4d8; border-radius:4px; padding:5px; font-size:0.769em; font-weight:bold; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:5px; margin-top:5px;">
                             <i class="fa-solid fa-wand-magic-sparkles"></i> Fire with Extra Instructions
                         </button>
                         <button id="rt-agent-world-reset-timeline" title="Clears the last-fired timestamp so World Progression starts fresh from now" style="width:100%; background:rgba(234,67,53,0.1); border:1px solid rgba(234,67,53,0.25); color:rgba(234,67,53,0.75); border-radius:4px; padding:4px; font-size:0.692em; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:5px; margin-top:5px;">

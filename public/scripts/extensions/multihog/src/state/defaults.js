@@ -16,6 +16,7 @@ import { DEFAULT_MAP_UPDATER_SYSTEM_PROMPT } from '../../map-updater-prompt.js';
 import { DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT } from '../../map-evolution-prompt.js';
 import { DEFAULT_MAP_EVOLUTION_COMPRESS_SYSTEM_PROMPT } from '../../map-evolution-compress-prompt.js';
 import { DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT } from '../../world-progression-prompt.js';
+import { WORLD_DRIFT_DEFAULTS } from '../../../../multihog/world-drift-config.js';
 import { DEFAULT_WORLD_SKELETON_SYSTEM_PROMPT } from '../../world-skeleton-prompt.js';
 import { DEFAULT_MAP_THEME_PRESET } from './map-themes.js';
 import {
@@ -757,6 +758,7 @@ You may be asked to use Markers: ((PLS)), ((B)), ((XB)), ((BDG)), ((HGT)). These
         worldProgressionLocationsPerReport: 3,   // oldest-unadvanced location dossiers per report
 
         worldProgressionLocationRandomize: true, // randomize only equally-old rotation cohorts
+        worldProgressionDrift: structuredClone(WORLD_DRIFT_DEFAULTS),
 
         worldProgressionLocationLastAdvanced: {}, // per-location macro simulation watermark
 

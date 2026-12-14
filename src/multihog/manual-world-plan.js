@@ -7,22 +7,25 @@ import { formatCampaignTime } from './campaign-time.js';
 
 export function validateManualWorldOptions(value = {}) {
     if (!value || typeof value !== 'object' || Array.isArray(value)
-        || Object.keys(value).some(key => !['mode', 'instruction', 'count', 'lookback', 'append'].includes(key))
+        || Object.keys(value).some(key => !['mode', 'instruction', 'count', 'lookback', 'append', 'forceDevelopment'].includes(key))
         || (value.mode !== undefined && !['report', 'consolidate', 'source', 'skeleton'].includes(value.mode))
         || (value.count !== undefined && ((value.mode || 'report') !== 'consolidate'
             || !Number.isSafeInteger(value.count) || value.count < 2 || value.count > 128))
         || (['consolidate', 'source', 'skeleton'].includes(value.mode) && Boolean(value.instruction))
         || (value.append !== undefined && (value.mode !== 'skeleton' || typeof value.append !== 'boolean'))
+        || (value.forceDevelopment !== undefined && ((value.mode || 'report') !== 'report'
+            || typeof value.forceDevelopment !== 'boolean'))
         || (value.lookback !== undefined && (value.mode !== 'source'
             || !Number.isSafeInteger(value.lookback) || value.lookback < 0 || value.lookback > 100))
         || (value.instruction !== undefined && typeof value.instruction !== 'string')
         || Buffer.byteLength(value.instruction || '', 'utf8') > 64 * 1024) {
         throw new ChatStateError('Only a bounded World Progression instruction is accepted.', 'INVALID_AGENT_OPTIONS', 400);
     }
-    return value.mode === 'skeleton' ? { mode: 'skeleton', append: value.append ?? false }
-        : value.mode === 'source' ? { mode: 'source', lookback: value.lookback ?? 30 }
-        : value.mode === 'consolidate' ? { mode: 'consolidate', count: value.count ?? 7 }
-        : { mode: 'report', instruction: (value.instruction || '').trim() };
+    if (value.mode === 'skeleton') return { mode: 'skeleton', append: value.append ?? false };
+    if (value.mode === 'source') return { mode: 'source', lookback: value.lookback ?? 30 };
+    if (value.mode === 'consolidate') return { mode: 'consolidate', count: value.count ?? 7 };
+    return { mode: 'report', instruction: (value.instruction || '').trim(),
+        ...(value.forceDevelopment ? { forceDevelopment: true } : {}) };
 }
 
 /** UI cannot supply time, transcript, lore, or revisions for a manual world report. */

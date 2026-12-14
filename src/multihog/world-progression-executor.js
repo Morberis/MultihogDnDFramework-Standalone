@@ -5,7 +5,9 @@ import { composeWorldProgressionSystemPrompt } from '../../public/scripts/extens
 import { extractCurrentTimeStr, parseInWorldTime } from '../../public/scripts/extensions/multihog/memo-processor.js';
 import { formatInWorldTime } from '../../public/scripts/multihog/time-format.js';
 import { buildWorldProgressionLocationDossiers, selectWorldProgressionLocations, stampLocationAdvancement } from '../../public/scripts/extensions/multihog/world-progression-lib.js';
-import { findLatestDungeonLocation } from '../../public/scripts/extensions/multihog/dungeon-reality.js';
+import { findLatestDungeonLocation, normalizeDungeonLabel } from '../../public/scripts/extensions/multihog/dungeon-reality.js';
+import { readWorldDriftSettings } from '../../public/scripts/multihog/world-drift-config.js';
+import { extractWorldDriftFallbacks, rollWorldDrift } from './world-drift.js';
 import { MultihogStateError } from './errors.js';
 import { resolveGenerationSecrets, resolveProviderEndpoint } from './provider-dispatch.js';
 import { generationProfileFor } from './generation-profile-selection.js';
@@ -154,17 +156,38 @@ export async function executeWorldProgressionJob({ repository, chats, lore, job,
     const sites = lore.listMaps({ scopeId });
     const messages = chats.getChat(run.chatId).messages || [];
     const context = locationContext(lore, catalog, settings, sites);
-    const selected = selectWorldProgressionLocations(context.dossiers, {
-        count: settings.worldProgressionLocationsPerReport,
-        lastAdvanced: settings.worldProgressionLocationLastAdvanced,
-        randomize: settings.worldProgressionLocationRandomize !== false,
-        sites,
-        currentLocation: findLatestDungeonLocation(messages),
-    });
+    let drift = run.jobs.find(row => row.id === job.id)?.payload?.worldDrift;
+    const selected = drift ? drift.locations.map(name => context.dossiers.find(row => row.name === name))
+        : selectWorldProgressionLocations(context.dossiers, {
+            count: settings.worldProgressionLocationsPerReport,
+            lastAdvanced: settings.worldProgressionLocationLastAdvanced,
+            randomize: settings.worldProgressionLocationRandomize !== false,
+            sites,
+            currentLocation: findLatestDungeonLocation(messages),
+        });
+    if (drift && (drift.nowMinutes !== nowMinutes || selected.some(row => !row))) {
+        throw new MultihogStateError('The in-world time or designated World Progression locations changed after rolling.',
+            'REVISION_CONFLICT', 409);
+    }
     const locations = selected.map(row => row.name);
     const worldRows = catalog.filter(isWorldReportEntry)
         .sort((a, b) => Number(a.id.split(':')[1]) - Number(b.id.split(':')[1]));
     const periodLabel = manual?.periodLabel || formatInWorldTime(nowMinutes, settings);
+    const driftPolicy = readWorldDriftSettings(settings.worldProgressionDrift);
+    if (!drift && driftPolicy.enabled) {
+        const regionalElapsed = Number.isFinite(lastMinutes) && lastMinutes >= 0
+            ? Math.max(0, nowMinutes - lastMinutes) : manual ? 0 : interval;
+        const roll = (name, elapsedMinutes, kind) => ({ scope: name, kind,
+            ...rollWorldDrift(driftPolicy, { elapsedMinutes, force: manual?.forceDevelopment === true }) });
+        const rolls = locations.map(name => {
+            const previous = parseInWorldTime(String(settings.worldProgressionLocationLastAdvanced?.[normalizeDungeonLabel(name)] ?? ''));
+            const elapsed = Number.isFinite(previous) && previous >= 0
+                ? Math.max(0, nowMinutes - previous) : regionalElapsed;
+            return roll(name, elapsed, 'location');
+        });
+        rolls.push(roll('Wider Currents', regionalElapsed, 'regional'));
+        drift = repository.sealWorldDrift({ jobId: job.id, leaseToken: job.leaseToken, plan: { nowMinutes, locations, rolls } });
+    }
     const existingBook = worldRows[0]?.book;
     const preferredName = `${settings.routerCampaignPrefix || 'Campaign'}_World`;
     // A creation label does not grant ownership of a pre-existing book.
@@ -185,10 +208,11 @@ export async function executeWorldProgressionJob({ repository, chats, lore, job,
     const historyRows = (consolidation?.rows || reports).sort((a, b) => Number(a.id.split(':')[1]) - Number(b.id.split(':')[1]));
     const historical = historyRows.slice(-(Number(settings.worldProgressionHistoryLookback) || historyRows.length || 1))
         .map(row => `### ${row.entry.comment || row.id}\n${lorebookVisibleContent(row.entry.content)}`).join('\n\n');
-    const system = composeWorldProgressionSystemPrompt(settings, periodLabel, manual?.instruction || '');
+    const system = composeWorldProgressionSystemPrompt(settings, periodLabel, manual?.instruction || '', drift?.rolls);
     const user = `## DESIGNATED TOP-LEVEL LOCATIONS\n${locations.map(name => `- ${name}`).join('\n') || '(none; write Wider Currents only)'}\n\n## LOCATION DOSSIERS\nNamed entities and sub-locations are read-only context. Use report headings only for the designated list and Wider Currents.\n${selected.map(row => `# ${row.name}\n${row.text}`).join('\n\n') || '(none)'}\n\n## WIDER-WORLD CONTEXT\nUse only for regional or global pressures; do not advance named individuals.\n${context.globalContext}\n\n## HISTORICAL WORLD REPORTS\n${historical || 'None.'}\n\n## RECENT NARRATIVE\n${recentNarrative(messages, settings.worldProgressionLookback) || 'None.'}\n\nWrite the report for ${periodLabel}.`;
     const report = await requestWorldText({ provider, job, run, profile: generationProfile, secrets,
         messages: [{ role: 'system', content: system }, { role: 'user', content: user }] });
+    const { prose, fallbacks } = drift ? extractWorldDriftFallbacks(report, drift.rolls) : { prose: report.trim() };
     const keep = Math.max(1, Number(settings.worldProgressionKeepActive) || 1);
     const prior = historyRows.map(row => row.id);
     const operations = consolidation?.operations || [];
@@ -198,7 +222,7 @@ export async function executeWorldProgressionJob({ repository, chats, lore, job,
         expectedScopeRevision: scope.revision,
         expectedBookRevisions: writeBookRevisions,
         operations: [...operations, { op: 'create', book, category: 'WORLD', label: periodLabel,
-            keys: ['world progression', 'world report', periodLabel.toLowerCase()], content: report.trim(),
+            keys: ['world progression', 'world report', periodLabel.toLowerCase()], content: prose,
             extensions: { rpgWorldProgression: { periodLabel, selectedLocations: locations } } }],
         scopeState: { ...scopeState, activeWorldKeys,
             campaignBooks: [...new Set([...(scope.value.campaignBooks || []), book])] },
@@ -207,6 +231,7 @@ export async function executeWorldProgressionJob({ repository, chats, lore, job,
         loreWrite, loreRepository: lore, componentWrites: [watermarkWrite(scheduler, periodLabel, locations)],
         componentChecks, loreChecks: { expectedScopeRevision: scope.revision, expectedBookRevisions, expectedScopeBookIds },
         output: { ok: true, periodLabel, selectedLocations: locations,
+            ...(drift ? { worldDrift: { rolls: drift.rolls, fallbacks } } : {}),
             ...(consolidation ? { consolidation: { count: consolidation.count, survivorId: consolidation.survivorId,
                 affectedIds: consolidation.affectedIds, periodLabel: consolidation.periodLabel } } : {}) } });
 }
