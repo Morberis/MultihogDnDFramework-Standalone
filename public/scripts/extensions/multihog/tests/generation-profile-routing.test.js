@@ -55,7 +55,7 @@ describe('first-party Narrator profile routing', () => {
             name: 'Combat Narrator: Fast combat',
             provider: 'openrouter',
             config: { model: 'fast/model', stream: true, temperature: 0.3,
-                reasoning: { effort: 'low', exclude: true } },
+                reasoning: { effort: 'low', exclude: false } },
             secretRefs: { apiKey: { key: 'api_key_openrouter', id: 'named-key' } },
         });
         expect(requests.map(request => request.url)).not.toContain('/profile');

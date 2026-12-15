@@ -517,7 +517,7 @@ describe('browser generation subscriber', () => {
             id: 'st-connection',
             name: 'SillyTavern connection',
             provider: 'openrouter',
-            config: { model: 'test/model', stream: true, temperature: 0.7, max_tokens: 800 },
+            config: { model: 'test/model', stream: true, temperature: 0.7, max_tokens: 800, includeReasoning: true },
             secretRefs: { apiKey: 'api_key_openrouter' },
         });
         expect(buildGenerationProfileDraft({
@@ -536,13 +536,13 @@ describe('browser generation subscriber', () => {
         expect(buildGenerationProfileDraft({
             oai_settings: preset, mediaCapabilities,
         }).config).toMatchObject({ inlineImages: true, inlineAudio: true, inlineVideo: true });
-        expect(buildGenerationProfileDraft({ oai_settings: preset }).config).toEqual({ model: 'test/model', stream: true });
+        expect(buildGenerationProfileDraft({ oai_settings: preset }).config).toEqual({ model: 'test/model', stream: true, includeReasoning: true });
         expect(buildGenerationProfileDraft({
             oai_settings: { chat_completion_source: 'openai', openai_model: 'gpt-4.1-mini', media_inlining: false },
         }).config).toMatchObject({ inlineImages: true });
         expect(buildGenerationProfileDraft({
             oai_settings: { chat_completion_source: 'openai', openai_model: 'o3-mini', media_inlining: true },
-        }).config).toEqual({ model: 'o3-mini', stream: true });
+        }).config).toEqual({ model: 'o3-mini', stream: true, includeReasoning: true });
     });
 
     test.each([
@@ -601,7 +601,7 @@ describe('browser generation subscriber', () => {
             temp_openai: 0.2, openai_max_tokens: 1200, top_p_openai: 0.8, reasoning_effort: 'low',
         });
         expect(config).toEqual({ model: 'small/model', stream: false, temperature: 0.2, max_tokens: 1200,
-            top_p: 0.8, reasoning: { effort: 'low', exclude: true } });
+            top_p: 0.8, reasoning: { effort: 'low', exclude: false } });
 
         const requests = [];
         const fetchImpl = async (url, init) => {
@@ -661,7 +661,7 @@ describe('browser generation subscriber', () => {
             name: 'Combat Narrator: Fast combat',
             provider: 'openrouter',
             config: { model: 'fast/model', stream: true, temperature: 0.3,
-                reasoning: { effort: 'low', exclude: true } },
+                reasoning: { effort: 'low', exclude: false } },
             secretRefs: { apiKey: { key: 'api_key_openrouter', id: 'named-key' } },
         });
         expect(requests.map(request => request.url)).not.toContain('/profile');
@@ -999,6 +999,7 @@ describe('browser generation subscriber', () => {
             model: 'small/model',
             temperature: 0.4,
             top_p: 0.85,
+            includeReasoning: true,
         });
         expect(updatedConfig).not.toHaveProperty('seed');
         for (const removedKey of Object.keys(legacyRemovedFields)) {

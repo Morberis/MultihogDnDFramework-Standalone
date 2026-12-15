@@ -1611,23 +1611,6 @@
                             <div id="openai_settings">
                                 <div class="openai-settings-group">
                                     <div class="openai-settings-group-header" data-i18n="Reasoning & Output">Reasoning &amp; Output</div>
-                                    <div class="openai-setting-item range-block" data-source="deepseek,aimlapi,openrouter,custom,claude,xai,makersuite,vertexai,pollinations,moonshot,mistralai,fireworks,cometapi,electronhub,chutes,azure_openai,nanogpt,zai,workers_ai">
-                                        <label for="openai_show_thoughts" class="checkbox_label widthFreeExpand">
-                                            <input id="openai_show_thoughts" type="checkbox" />
-                                            <span data-i18n="Request model reasoning">Request model reasoning</span>
-                                        </label>
-                                        <div class="toggle-description justifyLeft">
-                                            <span data-i18n="Allows the model to return its thinking process.">
-                                                Allows the model to return its thinking process.
-                                            </span>
-                                            <strong data-i18n="This setting enables or disables reasoning generation by the model." data-source="deepseek,zai,moonshot">
-                                                This setting enables or disables reasoning generation by the model.
-                                            </strong>
-                                            <strong data-i18n="This setting affects visibility only." data-source-mode="except" data-source="zai,moonshot,openrouter,deepseek">
-                                                This setting affects visibility only.
-                                            </strong>
-                                        </div>
-                                    </div>
                                     <div class="openai-setting-item flex-container flexFlowColumn wide100p" data-source="openai,custom,claude,xai,makersuite,vertexai,aimlapi,openrouter,pollinations,perplexity,cometapi,electronhub,azure_openai,chutes,nanogpt,deepseek,fireworks">
                                         <div class="flex-container oneline-dropdown" title="Constrains effort on reasoning for reasoning models.&#10;Reducing reasoning effort can result in faster responses and fewer tokens used on reasoning in a response." data-i18n="[title]Constrains effort on reasoning for reasoning models.">
                                             <label for="openai_reasoning_effort">
@@ -1680,11 +1663,6 @@
                                             <span data-i18n="openrouter_interleaved_thinking_hint">
                                                 Sends reasoning from preceding assistant turns with tool-call requests to maintain interleaved thinking context.
                                             </span>
-                                        </div>
-                                        <div id="openrouter_interleaved_thinking_disabled_hint" class="toggle-description justifyLeft" style="display:none;">
-                                            <em data-i18n="Enable &quot;Request model reasoning&quot; to use Interleaved Thinking.">
-                                                Enable "Request model reasoning" to use Interleaved Thinking.
-                                            </em>
                                         </div>
                                     </div>
                                     <div class="openai-setting-item flex-container flexFlowColumn wide100p" data-source="openai,custom,openrouter,claude">

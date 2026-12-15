@@ -88,7 +88,7 @@ function createMockExpressResponse() {
 
 describe('Interleaved Thinking & Responses reasoning replay', () => {
     describe('profile capture and preset propagation', () => {
-        test('captures tool_reasoning_mode and show_thoughts even with auto reasoning effort', () => {
+        test('requests reasoning with automatic effort and ignores legacy opt-outs', () => {
             const draft = buildGenerationProfileDraft({
                 mainApi: 'openai',
                 chatCompletionSettings: {
@@ -108,7 +108,7 @@ describe('Interleaved Thinking & Responses reasoning replay', () => {
             });
             expect(draft.config.reasoning).toBeUndefined();
 
-            const disabledByThoughts = buildGenerationProfileDraft({
+            const legacyDraft = buildGenerationProfileDraft({
                 mainApi: 'openai',
                 chatCompletionSettings: {
                     chat_completion_source: 'openrouter',
@@ -118,8 +118,8 @@ describe('Interleaved Thinking & Responses reasoning replay', () => {
                     tool_reasoning_mode: 'active_chain',
                 },
             });
-            expect(disabledByThoughts.config.reasoning).toEqual({ effort: 'high', exclude: true });
-            expect(disabledByThoughts.config.toolReasoningMode).toBeUndefined();
+            expect(legacyDraft.config.reasoning).toEqual({ effort: 'high', exclude: false });
+            expect(legacyDraft.config.toolReasoningMode).toBe('active_chain');
 
             const sampler = captureCompletionSampler({
                 reasoning_effort: 'medium',
@@ -128,7 +128,6 @@ describe('Interleaved Thinking & Responses reasoning replay', () => {
             });
             expect(sampler).toEqual({
                 reasoning_effort: 'medium',
-                show_thoughts: true,
                 tool_reasoning_mode: 'since_last_user',
             });
             const applied = applyCompletionPreset(draft.config, sampler);
@@ -136,9 +135,9 @@ describe('Interleaved Thinking & Responses reasoning replay', () => {
             expect(applied.reasoning).toEqual({ effort: 'medium', exclude: false });
             expect(applied.toolReasoningMode).toBe('since_last_user');
 
-            const turnedOff = applyCompletionPreset(applied, { show_thoughts: false });
-            expect(turnedOff.reasoning).toEqual({ effort: 'medium', exclude: true });
-            expect(turnedOff.toolReasoningMode).toBeUndefined();
+            const legacyPreset = applyCompletionPreset({ ...applied, reasoning: { effort: 'medium', exclude: true } }, { show_thoughts: false });
+            expect(legacyPreset.reasoning).toEqual({ effort: 'medium', exclude: false });
+            expect(legacyPreset.toolReasoningMode).toBe('since_last_user');
         });
     });
 

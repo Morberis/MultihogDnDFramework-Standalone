@@ -297,7 +297,6 @@ export const settingsToUpdate = {
     vertexai_auth_mode: ['#vertexai_auth_mode', 'vertexai_auth_mode', false, true],
     vertexai_region: ['#vertexai_region', 'vertexai_region', false, true],
     vertexai_express_project_id: ['#vertexai_express_project_id', 'vertexai_express_project_id', false, true],
-    show_thoughts: ['#openai_show_thoughts', 'show_thoughts', true, false],
     reasoning_effort: ['#openai_reasoning_effort', 'reasoning_effort', false, false],
     verbosity: ['#openai_verbosity', 'verbosity', false, false],
     enable_web_search: ['#openai_enable_web_search', 'enable_web_search', true, false],
@@ -740,7 +739,7 @@ async function populateChatHistory(messages, prompts, chatCompletion, type = nul
     const includeSignature = isReasoningSignatureSupported();
     const isToolReasoningProvider = interleaved_reasoning_providers.includes(oai_settings.chat_completion_source);
     const toolReasoningMode = isToolReasoningProvider
-        ? getEffectiveToolReasoningMode()
+        ? getToolReasoningMode()
         : tool_reasoning_modes.DISABLED;
     const includeToolReasoning = toolReasoningMode !== tool_reasoning_modes.DISABLED;
     const lastUserIdx = messages.findLastIndex(x => x.role === 'user');
@@ -2267,10 +2266,6 @@ function getReasoningEffort(settings = null, model = null) {
             case reasoning_effort_types.auto:
                 return undefined;
             case reasoning_effort_types.min:
-                if (chat_completion_sources.OPENROUTER === settings.chat_completion_source && !settings.show_thoughts) {
-                    return 'none';
-                }
-
                 if ([chat_completion_sources.OPENAI, chat_completion_sources.AZURE_OPENAI].includes(settings.chat_completion_source)) {
                     if (/^gpt-5\.(4|5|6)/.test(model)) {
                         return 'none';
@@ -2385,7 +2380,7 @@ export async function createGenerationParameters(settings, model, type, messages
         'user_name': name1,
         'char_name': name2,
         'group_names': getGroupNames(),
-        'include_reasoning': Boolean(settings.show_thoughts),
+        'include_reasoning': true,
         'reasoning_effort': getReasoningEffort(settings, model),
         'enable_web_search': Boolean(settings.enable_web_search),
         'custom_prompt_post_processing': settings.custom_prompt_post_processing,
@@ -2434,7 +2429,7 @@ export async function createGenerationParameters(settings, model, type, messages
     }
 
     if (interleaved_reasoning_providers.includes(settings.chat_completion_source)) {
-        generate_data.tool_reasoning_mode = getEffectiveToolReasoningMode(settings);
+        generate_data.tool_reasoning_mode = getToolReasoningMode(settings);
     }
 
     if (settings.chat_completion_source === chat_completion_sources.OPENROUTER) {
@@ -3684,7 +3679,7 @@ function loadOpenAISettings(data, settings) {
     $('#openai_max_context_counter').attr('max', MAX_CONTEXT_CEILING);
 
     for (const key of Object.keys(default_settings)) {
-        oai_settings[key] = settings[key] ?? default_settings[key];
+        oai_settings[key] = key === 'show_thoughts' ? true : (settings[key] ?? default_settings[key]);
         const settingToUpdate = Object.values(settingsToUpdate).find(([_, k]) => k === key);
         if (settingToUpdate) {
             const [selector] = settingToUpdate;
@@ -3721,7 +3716,6 @@ function loadOpenAISettings(data, settings) {
     $('#vertexai_service_account_json').val('');
     updateVertexAIServiceAccountStatus();
 
-    setToolReasoningControls();
 
     for (const [provider, field] of Object.entries(API_FORMAT_FIELDS)) {
         const format = normalizeApiFormat(oai_settings[field]);
@@ -3733,12 +3727,6 @@ function loadOpenAISettings(data, settings) {
     $('#openrouter_quantizations_chat').trigger('change');
     $('#nanogpt_provider').trigger('change');
     $('#chat_completion_source').trigger('change');
-}
-
-function setToolReasoningControls() {
-    const isEnabled = oai_settings.show_thoughts;
-    $('#tool_reasoning_mode').prop('disabled', !isEnabled);
-    $('#openrouter_interleaved_thinking_disabled_hint').toggle(!isEnabled);
 }
 
 function renderOpenAIModelOptions(savedModel = oai_settings.openai_model) {
@@ -3903,6 +3891,7 @@ export function getChatCompletionPreset(settings = oai_settings) {
     for (const [presetKey, [, settingsKey]] of Object.entries(settingsToUpdate)) {
         presetBody[presetKey] = settings[settingsKey];
     }
+    presetBody.show_thoughts = true;
     return structuredClone(presetBody);
 }
 
@@ -4751,8 +4740,6 @@ function toggleChatCompletionForms() {
         const matchesSource = validSources.includes(oai_settings.chat_completion_source);
         $(this).toggle(mode !== 'except' ? matchesSource : !matchesSource);
     });
-
-    setToolReasoningControls();
 }
 
 async function testApiConnection() {
@@ -4834,20 +4821,6 @@ function getToolReasoningMode(settings = oai_settings) {
         return mode;
     }
     return tool_reasoning_modes.DISABLED;
-}
-
-/**
- * Gets the effective tool-call reasoning forwarding mode.
- * Interleaved thinking requires explicit reasoning requests.
- * @param {ChatCompletionSettings} settings Settings object to use
- * @returns {string} Effective reasoning forwarding mode
- */
-function getEffectiveToolReasoningMode(settings = oai_settings) {
-    if (!settings.show_thoughts) {
-        return tool_reasoning_modes.DISABLED;
-    }
-
-    return getToolReasoningMode(settings);
 }
 
 /**
@@ -5296,12 +5269,6 @@ export function initOpenAI() {
 
     $('#azure_api_version').on('input change', function () {
         oai_settings.azure_api_version = String($(this).val());
-        saveSettingsDebounced();
-    });
-
-    $('#openai_show_thoughts').on('input', function () {
-        oai_settings.show_thoughts = !!$(this).prop('checked');
-        setToolReasoningControls();
         saveSettingsDebounced();
     });
 
