@@ -2,13 +2,13 @@
 
 *A highly customizable and modular standalone RPG platform and simulation engine.*
 
-Multihog is a standalone AI RPG engine built on a modified fork of [SillyTavern](https://github.com/SillyTavern/SillyTavern). It integrates the Multihog D&D Framework and uses SQLite for chats, lorebooks, and campaign state.
+Multihog D&D Framework is back better than ever and this time on its own fork, with a large refactor to use SQLite as the storage layer.
 
-Started off as a humble "RPG State Tracker" but has since expanded into a more ambitious game engine, simulation system, and modular RPG platform where you can even make your own RPGs with their own systems and game logic — and all of this can be done through AI prompting via numerous integrated AI wizards/tools.
+This is a systemic RPG engine built for systems nerds, not writers. **It's more akin to something like The Sims 3, Dwarf Fortress, or the A-Life system from S.T.A.L.K.E.R.** If you get a kick out of the systemic chaos of Far Cry 5 or enjoy the systemic interactions in something like RimWorld, this is probably up your alley. I am building an AI RP/game system that "plays itself" by way of causal systems bouncing like billiard balls and causing interesting interactions. You act in that world, but you don't have to be the one who initiates activity necessarily.
 
-By default, ships with a plug-and-play "hardcore" setup that can best be described as simulation autism. Actions have consequences, and there is no scaling. The dragon will kick you to the curb even if you're level 2. The core aim and philosophy is to deliver an immersive experience through robust simulation logic, using realistic time passage as the backbone that ties into numerous other systems, and this aforementioned "player-agnosticism/neutrality." Fundamentally it acts as a cohesive RPG framework as well as an anti-sycophancy system.
+But I am also conscious of **efficiency**, which means that this is not some bloated monstrosity where the author slaps on "cool features" without any sense of constraint. This philosophy also inspired me to cut a lot of features I consider obsolete in SillyTavern, making it smoother to use (AI Response Configuration shown in the final screenshot.)
 
-I know it says "D&D Framework," but in addition to fantasy, the system works just as well for casual "slice of life" scenarios, modern settings, or anything else imaginable, so you're by no means limited to wizards and goblins. Everything is FULLY customizable and homebrew-friendly, complete with AI wizards, so next to no technical knowledge is required.
+The D&D game part is based on a "Frankenstein" version of D&D where I pull from multiple versions, taking whatever I think works best for an LLM implementation (at least the way I am doing it.) The system adapts to any kind of scenario; you don't have to play fantasy D&D with dragons.
 
 ---
 
@@ -20,17 +20,17 @@ I know it says "D&D Framework," but in addition to fantasy, the system works jus
 
 ---
 
-### The Core Components:
+## Components
 
-1. 🖥️ **RPG State Tracker** -  Extracts and maintains HP, inventory, party, buffs, XP, spells, and more via a dedicated second-pass model. Injects a rolling State Memo back into each prompt to keep the AI (and you) on track.
-2. 🎲 **Hybrid RNG System** - A dual-engine approach to tabletop physics.
-   - RNG Queue: Pre-seeded deterministic dice injected into every turn. Cheaper than using tool calls and very smooth when a lot of rolls are used in sequence such as in combat.
-   - Tool Call RNG: Enables a commitment logic where the AI must declare a DC before seeing the result, completely preventing sycophancy.
-3. 🤖 **Lorebook Agent** - Automatically creates, activates/deactivates, updates, consolidates, etc, lorebook entries, ensuring long-term memory despite summarization.
-4. 🌍 **World Progression** - A location-centric macro simulator that creates daily (or more frequent) prose reports from readable location lore and an optional world skeleton. Reports steer the narrator immediately and are realized lazily by Map Evolution; granular entities and hidden maps remain outside WP authority.
-5. 🗺️ **Map Evolution** - Dungeons and settlements evolve autonomously. Enemies may repopulate or set up ambushes, third-party scavengers may enter, etc.
+The primary components are:
 
-Together they solve the four core problems of LLM tabletop RP: the AI forgetting your inventory/spells, the AI forgetting long-term context, you always winning (aka. plot armor), and the world being static outside of the immediate player's bubble. I have high confidence in the system's reliability—you can just play and not worry about tinkering with much of anything.
+- 🖥️ **State Tracker:** manages your state (and your party's state) autonomously. HP, inventory, stats, ability uses, spells, etc, as well as any custom modules.
+- 🤖 **Lorebook Agent**: Records, activates/deactivates, and compresses memories over time.
+- 🧠 **Summaryception:** a great summarizer integrated into the framework to keep token budgets under control (thanks to the author Lodactio for the great work.) Works together with Lorebook Agent as a rough narrative spine for Lorebook Agent's granular entries.
+- 🧭 **Map Architect/Map Updater:** creates maps as JSON objects as well as updates them.
+- 🗺️ **Map Evolution**: A settlement/dungeon level story generator that moves entities and creates causal threads that evolve over time. Map Evolution uses a LoD (level of detail) system that allows you to configure tick-rates separately for the currently occupied and any # of background maps. The most crucial component of the bunch that makes it so that you can have a "slice of life" scenario where even staying within a single village remains interesting. Alerting enemies in a dungeon will also cause the whole dungeon to adapt and so on. Infinite possibilities.
+- 🌍 **World Progression**: A macroscopic story generator that works in conjunction with Map Evolution, creating "gravity" for maps which functions as macro pressure. Optional, but makes the world feel more alive as a whole. Allows creating a world skeleton which consists of factions, locations, etc. This creates "offscreen" activity that causes narratives to form autonomously.
+- 🪄 **Game Systems Wizard**: allows effortless creation of any number of custom systems/game mechanics by leveraging AI.
 
 ---
 
@@ -83,7 +83,14 @@ Together they solve the four core problems of LLM tabletop RP: the AI forgetting
 
 ## Installation
 
-Install Git and the Node.js version listed in [.node-version](.node-version). Clone the standalone repository with `git clone https://github.com/MultihogAurelius/MultihogDnDFramework-Standalone.git`. Run `Start.bat` on Windows or `bash start.sh` on macOS and Linux from the checkout.
+1. Install **Git** and **Node.js 24 LTS** (any `24.x` works).
+2. Open a terminal (PowerShell/CMD on Windows, Terminal on macOS/Linux) in the folder where you want it and run:
+
+   ```sh
+   git clone https://github.com/MultihogAurelius/MultihogDnDFramework-Standalone.git
+   ```
+
+3. Open the folder and run `Start.bat` (Windows) or `bash start.sh` (macOS/Linux).
 
 ### API support
 
@@ -103,7 +110,7 @@ The extension stores memo and dungeon-map histories as compressed files in Silly
 
 ## Usage Guide
 
-1. **Initial Setup:** Use Character Creator to build a player character, use Instant Action to start quickly, or paste an existing sheet into Raw View. Choose or create a narrator in Narrator Configuration. For example, name it Game Master.
+1. **Initial Setup:** Use Character Creator to build a player character, use Instant Action to start quickly, or paste an existing sheet into Raw View. Choose or create a narrator in Narrator Configuration. For example, name it Game Master. In Lorebook Agent, click **Create/Import World** to automatically create a world or import an existing one from SillyTavern.
 2. **Auto-Tracking:** As you roleplay, the extension intelligently parses assistant responses. It detects losses of HP, new loot, or combat triggers, stitching together multi-part tool-call responses and running background passes to update the state.
 3. **Prompt Injection & Execution:** The State Memo and RNG Queue are injected seamlessly into your outgoing prompt to act as the "source of truth." For narrative actions, the framework dynamically catches and resolves the AI's `RollTheDice` tool calls.
 4. **World Progression Skeleton & Settings:** Optionally create a macro-only world skeleton of locations, factions, and conflicts. Locations become simulation subjects while factions and conflicts provide wider context; named NPCs are established through play and ordinary lore instead.
