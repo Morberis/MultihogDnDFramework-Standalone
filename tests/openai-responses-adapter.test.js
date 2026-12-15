@@ -271,9 +271,18 @@ describe('OpenAI Responses API adapter and integration', () => {
 
         test('ui settings persistence and extension ChatCompletionService honor apiFormat', async () => {
             const indexHtml = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-            expect(indexHtml).toContain('id="openai_api_format"');
-            expect(indexHtml).toContain('id="openrouter_api_format"');
-            expect(indexHtml).toContain('id="custom_api_format"');
+            expect(indexHtml).not.toContain('Chat Completion Source');
+            expect(indexHtml).not.toContain('<h4 data-i18n="API Format">');
+            expect(indexHtml).toMatch(/<h4 class="margin0" data-i18n="Provider">\s*Provider\s*<\/h4>\s*<select id="chat_completion_source">/);
+            for (const selectId of ['openai_api_format', 'openrouter_api_format', 'custom_api_format']) {
+                expect(indexHtml).toMatch(new RegExp(
+                    `<h4 data-i18n="Endpoint">Endpoint</h4>\\s*`
+                    + `<select id="${selectId}">\\s*`
+                    + `<option value="chat_completions" data-i18n="Chat Completions \\(/chat/completions\\)">Chat Completions \\(/chat/completions\\)</option>\\s*`
+                    + `<option value="responses" data-i18n="Responses \\(/responses\\) \\(Beta\\)">Responses \\(/responses\\) \\(Beta\\)</option>\\s*`
+                    + `</select>`,
+                ));
+            }
 
             const openaiJs = fs.readFileSync(new URL('../public/scripts/openai.js', import.meta.url), 'utf8');
             const customRequestJs = fs.readFileSync(new URL('../public/scripts/custom-request.js', import.meta.url), 'utf8');
