@@ -28,7 +28,7 @@ export async function generateCharacterBiography({ kind, name, wordCount, hints 
                 loadToken: identity.loadToken, mutationId: generateUuid(), externalKey }) });
         const card = await response.json();
         if (!response.ok) throw Object.assign(new Error(card.error || 'The selected native card is unavailable.'), { code: card.code });
-        assertUtilityEditorContext(context);
+        assertUtilityEditorContext(context, { ignoreGlobalRevision: true });
         intent = { kind, ownerId: card.id, cardChecksum: card.checksum, wordCount: count };
     }
     const callerId = kind === 'persona-biography' ? 'character-creator-persona-bio'
@@ -38,12 +38,12 @@ export async function generateCharacterBiography({ kind, name, wordCount, hints 
         headers,
         profileKey: callerId,
     });
-    assertUtilityEditorContext(context);
+    assertUtilityEditorContext(context, { ignoreGlobalRevision: true });
     const run = await runUtilityGeneration({ callerId, purpose: 'Character Biography', scope: 'campaign',
         chatId: context.chat.chatId, expectedChatRevision: context.chat.revision,
         expectedGlobalRevision: context.globalView.revision, expectedCampaignRevision: context.campaignView.revision,
         expectedTrackerRevision: context.trackerView.revision, profileId: profile.id, expectedProfileRevision: profile.revision, intent, headers, signal });
-    assertUtilityEditorContext(context);
+    assertUtilityEditorContext(context, { ignoreGlobalRevision: true });
     if (typeof run.output?.bio !== 'string' || !run.output.bio.trim()) throw new Error('The server returned no validated Player Card.');
     return run.output.bio;
 }

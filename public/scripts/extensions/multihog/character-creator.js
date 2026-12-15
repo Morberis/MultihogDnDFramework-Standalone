@@ -2,6 +2,7 @@ import { Popup } from '../../popup.js';
 import { DEFAULT_PC_SECTIONS } from './src/state/schema-sections.js';
 import { readCreatorPreferences, readCharacterCreationConfiguration, readCharacterCreationMemo, setCharacterCreatorPanelOpen } from '../../multihog/character-creator-state.js';
 import { saveCharacterCreatorValues, createCharacterPresetEditor } from '../../multihog/character-creator-editor.js';
+import { readOnboardingDraft, patchOnboardingDraft, clearOnboardingDraft } from '../../multihog/onboarding-draft-state.js';
 import { generateCharacterBiography } from '../../multihog/biography-generation-client.js';
 import { captureCharacterSetupSession, ensureCharacterSetupSession, runCharacterSetupInstruction } from '../../multihog/character-setup-client.js';
 import { buildOnboardingXpHint, buildOnboardingTimeHint, buildStartingGearHint, buildOnboardingActiveBlocks, buildCombatAndSkillScalingHint } from './constants.js';
@@ -420,6 +421,7 @@ export function applyCharacterCreatorDraft(panel, draft, populateClasses) {
  */
 export async function resetCharacterCreatorFields(panel, populateClasses) {
     const s = readCreatorPreferences();
+    clearOnboardingDraft('characterCreator');
     await saveCharacterCreatorValues(panel, { characterCreatorDraft: null });
     if (!panel.isConnected) return;
     const setVal = (sel, val) => { const el = panel.querySelector(sel); if (el) el.value = val; };
@@ -527,7 +529,7 @@ export function showCharacterRollPanel(el) {
     }
     populateClasses('');
 
-    const draft = s.characterCreatorDraft;
+    const draft = readOnboardingDraft('characterCreator') || s.characterCreatorDraft;
     if (draft) {
         applyCharacterCreatorDraft(panel, draft, populateClasses);
     } else {
@@ -589,6 +591,13 @@ export function showCharacterRollPanel(el) {
         wordsSelect.addEventListener('change', () => {
             if (wordsCustom) wordsCustom.style.display = wordsSelect.value === 'other' ? 'inline-block' : 'none';
         });
+    }
+
+    if (!panel._crDraftBound) {
+        panel._crDraftBound = true;
+        const persistLiveDraft = () => patchOnboardingDraft('characterCreator', collectCharacterCreatorDraft(panel));
+        panel.addEventListener('input', persistLiveDraft);
+        panel.addEventListener('change', persistLiveDraft);
     }
 
     const backBtn = panel.querySelector('#rt-char-roll-back');

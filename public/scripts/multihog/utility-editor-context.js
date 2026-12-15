@@ -14,8 +14,8 @@ export function captureUtilityEditorContext({ read = readStateComponent, identit
         ...(tracker && campaignView ? { trackerView: read('tracker', { fields: [] }) } : {}) };
 }
 
-export function assertUtilityEditorContext(captured, { read = readStateComponent, identity = getChatIdentity } = {}) {
-    if (read('global-config', { fields: [] }).revision !== captured.globalView.revision) throw conflict();
+export function assertUtilityEditorContext(captured, { read = readStateComponent, identity = getChatIdentity, ignoreGlobalRevision = false } = {}) {
+    if (!ignoreGlobalRevision && read('global-config', { fields: [] }).revision !== captured.globalView.revision) throw conflict();
     const chat = identity();
     if (captured.chat) {
         if (chat.state !== 'loaded' || chat.chatId !== captured.chat.chatId || chat.revision !== captured.chat.revision) throw conflict();

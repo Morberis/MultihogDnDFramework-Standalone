@@ -247,6 +247,42 @@ export function resolveAdventureStageConnections({
 }
 
 /**
+ * Build the initial [TIME] seed block matching the campaign scheduler settings.
+ * @param {object} [scheduler]
+ * @returns {string}
+ */
+export function buildInitialTimeBlock(scheduler = {}) {
+    const isCalendar = Boolean(scheduler?.useDdMmYyFormat);
+    const is24h = Boolean(scheduler?.use24hTime);
+    const startDateVal = isCalendar
+        ? (scheduler?.initialDate && scheduler.initialDate !== 'Day 1' ? String(scheduler.initialDate).trim() : '01/01/2026')
+        : 'Day 1';
+    const startTimeVal = String(scheduler?.initialTime || (is24h ? '08:00' : '08:00 AM')).trim();
+    return `[TIME]\nLast Rest: N/A\nCurrent Time: ${startTimeVal}, ${startDateVal}\n[/TIME]`;
+}
+
+/**
+ * Ensure the campaign tracker memo contains an initial [TIME] block.
+ * Refreshes a [TIME]-only onboarding seed to match updated scheduler settings,
+ * prepends [TIME] if missing from a non-empty memo, and preserves existing [TIME]
+ * blocks on active campaigns.
+ * @param {string} currentMemo
+ * @param {object} [scheduler]
+ * @returns {string}
+ */
+export function injectInitialTimeBlock(currentMemo, scheduler = {}) {
+    const timeBlock = buildInitialTimeBlock(scheduler);
+    const raw = String(currentMemo || '');
+    const trimmed = raw.trim();
+    if (!trimmed) return timeBlock;
+    if (trimmed.replace(/\[TIME\][\s\S]*?\[\/TIME\]/gi, '').trim().length === 0) {
+        return timeBlock;
+    }
+    if (/\[TIME\][\s\S]*?\[\/TIME\]/i.test(trimmed)) return raw;
+    return `${timeBlock}\n\n${trimmed}`;
+}
+
+/**
  * Estimate model calls before launch, excluding skipped stages and flagging uncertain import estimates.
  * Default full run (no import, 4 LOC, 2 FAC, 6 NPC) = 8 calls.
  */
@@ -254,6 +290,7 @@ export function estimateAdventureModelCalls({
     importInput = null,
     counts = { LOC: 4, FAC: 2, NPC: 6 },
     batchLimit = ADVENTURE_ENTITY_BATCH_LIMIT,
+    includeCharacter = true,
     includeOpening = true,
 } = {}) {
     const limit = Math.max(1, Number(batchLimit) || ADVENTURE_ENTITY_BATCH_LIMIT);
@@ -267,9 +304,9 @@ export function estimateAdventureModelCalls({
     const npcBatches = npc > 0 ? Math.ceil(npc / limit) : 0;
     const entities = locBatches + facBatches + npcBatches;
     const integration = (loc + fac + npc) > 0 ? 1 : 0;
-    const scenario = 1;
-    const character = 2; // Character Sheet + Player Card
-    const opening = includeOpening ? 1 : 0;
+    const scenario = includeCharacter ? 1 : 0;
+    const character = includeCharacter ? 2 : 0; // Character Sheet + Player Card
+    const opening = (includeCharacter && includeOpening) ? 1 : 0;
     const total = importEst.chunks + entities + integration + scenario + character + opening;
 
     return {
@@ -410,14 +447,15 @@ async function runAdventureUtilityIntent({ callerId, purpose, intent, connection
         headers,
         profileKey: callerId,
     });
-    assertUtilityEditorContext(context);
+    assertUtilityEditorContext(context, { ignoreGlobalRevision: true });
+    const latestGlobalRevision = captureUtilityEditorContext({ globalFields: [], tracker: false }).globalView.revision;
     const run = await runUtilityGeneration({
         callerId,
         purpose,
         scope: 'campaign',
         chatId: context.chat.chatId,
         expectedChatRevision: context.chat.revision,
-        expectedGlobalRevision: context.globalView.revision,
+        expectedGlobalRevision: latestGlobalRevision,
         expectedCampaignRevision: context.campaignView.revision,
         ...(tracker ? { expectedTrackerRevision: context.trackerView.revision } : {}),
         profileId: profile.id,
@@ -426,7 +464,7 @@ async function runAdventureUtilityIntent({ callerId, purpose, intent, connection
         headers,
         signal,
     });
-    assertUtilityEditorContext(context);
+    assertUtilityEditorContext(context, { ignoreGlobalRevision: true });
     return run;
 }
 

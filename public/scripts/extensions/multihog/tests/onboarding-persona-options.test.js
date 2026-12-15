@@ -7,7 +7,7 @@ vi.mock('../portrait-storage.js', () => ({
     lookupCustomPortraitSrc: () => '',
 }));
 
-import { renderMemoAsCards } from '../renderer.js';
+import { isOnboardingMemo, renderMemoAsCards } from '../renderer.js';
 
 describe('onboarding Player Card options', () => {
     beforeEach(() => {
@@ -142,5 +142,29 @@ describe('onboarding Player Card options', () => {
         expect(html).not.toContain('discord.gg');
         expect(html).not.toContain('rt-discord-btn');
         expect(html).toContain('class="rt-bmc-btn"');
+    });
+
+    it('renders Create Adventure without "(including character)", with World tab Time & Date controls and optional character toggle', () => {
+        const html = renderMemoAsCards('', null, {});
+
+        expect(html).toContain('<span class="rt-aw-title">🗺️ Create Adventure</span>');
+        expect(html).not.toContain('(including character)');
+        expect(html).toContain('id="rt-aw-date-seg"');
+        expect(html).toContain('id="rt-aw-start-date"');
+        expect(html).toContain('id="rt-aw-clock-seg"');
+        expect(html).toContain('id="rt-aw-start-time"');
+        expect(html).toContain('id="rt-aw-create-character"');
+    });
+
+    it('keeps onboarding visible when memo only contains an auto-injected [TIME] seed block', () => {
+        const timeOnly = '[TIME]\nLast Rest: N/A\nCurrent Time: 08:00 AM, Day 1\n[/TIME]';
+        expect(isOnboardingMemo('')).toBe(true);
+        expect(isOnboardingMemo(timeOnly)).toBe(true);
+        expect(isOnboardingMemo(`${timeOnly}\n\n[CHARACTER]\nName: Aria\n[/CHARACTER]`)).toBe(false);
+
+        // Full render stays on onboarding so the user can still launch Character Creator
+        expect(renderMemoAsCards(timeOnly, null, {})).toContain('id="rt-adventure-wizard"');
+        // Single-tag TIME render still renders the TIME card
+        expect(renderMemoAsCards(timeOnly, 'TIME', {})).toContain('data-tag="TIME"');
     });
 });

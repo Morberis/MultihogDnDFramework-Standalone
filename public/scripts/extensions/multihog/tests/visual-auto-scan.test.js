@@ -233,6 +233,15 @@ describe('automatic art scheduling from scoped catalog identities', () => {
         await checkAndTriggerAutoGenerations(refresh);
         expect(services.resolve).not.toHaveBeenCalled();
     });
+    it('defers forced auto-generation checks during an onboarding hold until endAutoGenerationHold releases', async () => {
+        const refresh = vi.fn();
+        beginAutoGenerationHold();
+        await forceCheckAutoGenerations(refresh);
+        expect(services.resolve).not.toHaveBeenCalled();
+        endAutoGenerationHold();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(services.resolve).not.toHaveBeenCalled();
+    });
     it('retries background portrait generation on REVISION_CONFLICT and succeeds with fresh subject context', async () => {
         vi.useFakeTimers();
         try {

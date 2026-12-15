@@ -6,7 +6,7 @@ import { getTrackerHistoryIndex } from './tracker-history-selection.js';
 import { readPanelUi } from './panel-ui-state.js';
 import { buildCombatDisplayMemo } from '../extensions/multihog/src/state/combat-persistence.js';
 import { getActiveChatId } from '../extensions/multihog/state-manager.js';
-import { loadCollapsed, loadDetached, renderTabModeView, renderMemoAsCards, renderQuestLog, renderBottomXpBar, getTimeOfDayInfo } from '../extensions/multihog/renderer.js';
+import { loadCollapsed, loadDetached, isOnboardingMemo, renderTabModeView, renderMemoAsCards, renderQuestLog, renderBottomXpBar, getTimeOfDayInfo } from '../extensions/multihog/renderer.js';
 import { captureXpGainAnimationState, playXpGainAnimation } from '../extensions/multihog/src/ui/panel/xp-gain-animation.js';
 import { captureBarChangeAnimationState, playBarChangeAnimations } from '../extensions/multihog/src/ui/panel/bar-change-animation.js';
 import { bindRenderedCardEvents } from '../extensions/multihog/src/ui/panel/card-events.js';
@@ -109,35 +109,53 @@ export function refreshRenderedView() {
         const xpAnimationHost = s.xpBarAtBottom === true ? bottomXp : el;
         const capturedXp = captureXpGainAnimationState(xpAnimationHost, xpAnimationContext);
         const capturedBars = captureBarChangeAnimationState(el, xpAnimationContext);
-        const questsEnabled = s.syspromptModules?.quests !== false && !!(memo && memo.trim());
-        let html;
+        const onboarding = isOnboardingMemo(memo);
+        const questsEnabled = s.syspromptModules?.quests !== false && !onboarding;
+        const onboardingChatKey = String(getActiveChatId() || 'global');
+        const existingOnboarding = onboarding ? el.querySelector?.('.rt-empty') : null;
+        const previousOnboardingKey = el.dataset?.onboardingChatKey || '';
+        const activeOnboardingFlow = Boolean(existingOnboarding?.querySelector?.('#rt-adventure-wizard.is-open, .rt-quickstart button.is-busy'));
+        const preserveOnboardingDom = Boolean(existingOnboarding) && (
+            previousOnboardingKey === onboardingChatKey
+            || (previousOnboardingKey === 'global' && activeOnboardingFlow)
+        );
 
-        if (s.panelLayoutMode === 'tabs') {
-            const questsCtx = questsEnabled ? { quests: getDisplayQuests(displayMemo, view), currentTime } : null;
-            html = renderTabModeView(displayMemo, _sectionPages, questsCtx);
-        } else {
-            html = renderMemoAsCards(displayMemo, null, _sectionPages);
-            // Append quest log section if module is enabled and we are not on the onboarding screen
-            if (questsEnabled) {
-                html += renderQuestLog(getDisplayQuests(displayMemo, view), currentTime, collapsed, detached);
+        if (!preserveOnboardingDom) {
+            let html;
+
+            if (s.panelLayoutMode === 'tabs') {
+                const questsCtx = questsEnabled ? { quests: getDisplayQuests(displayMemo, view), currentTime } : null;
+                html = renderTabModeView(displayMemo, _sectionPages, questsCtx);
+            } else {
+                html = renderMemoAsCards(displayMemo, null, _sectionPages);
+                // Append quest log section if module is enabled and we are not on the onboarding screen
+                if (questsEnabled) {
+                    html += renderQuestLog(getDisplayQuests(displayMemo, view), currentTime, collapsed, detached);
+                }
             }
-        }
 
-        el.innerHTML = html;
+            el.innerHTML = html;
+        }
+        if (el.dataset) {
+            if (onboarding) el.dataset.onboardingChatKey = onboardingChatKey;
+            else delete el.dataset.onboardingChatKey;
+        }
         if (bottomXp) {
             const bottomXpHtml = s.xpBarAtBottom === true ? renderBottomXpBar(displayMemo) : '';
             bottomXp.innerHTML = bottomXpHtml;
             bottomXp.style.display = bottomXpHtml ? 'block' : 'none';
         }
-        playXpGainAnimation(xpAnimationHost, capturedXp, xpAnimationContext);
-        playBarChangeAnimations(el, capturedBars, xpAnimationContext);
-        bindRenderedCardEvents(el, memo, false);
+        if (!preserveOnboardingDom) {
+            playXpGainAnimation(xpAnimationHost, capturedXp, xpAnimationContext);
+            playBarChangeAnimations(el, capturedBars, xpAnimationContext);
+            bindRenderedCardEvents(el, memo, false);
 
-        // Restore Character Creator panel if it was open before the DOM swap (onboarding screen only)
-        if (!memo || !memo.trim()) {
-            const emptyEl = el.querySelector('.rt-empty');
-            if (emptyEl && isCharacterCreatorPanelOpen()) {
-                showCharacterRollPanel(emptyEl);
+            // Restore Character Creator panel if it was open before the DOM swap (onboarding screen only)
+            if (onboarding) {
+                const emptyEl = el.querySelector('.rt-empty');
+                if (emptyEl && isCharacterCreatorPanelOpen()) {
+                    showCharacterRollPanel(emptyEl);
+                }
             }
         }
 

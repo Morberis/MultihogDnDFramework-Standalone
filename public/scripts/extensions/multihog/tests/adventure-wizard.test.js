@@ -42,8 +42,10 @@ vi.mock('../../../multihog/world-import-client.js', () => ({
 import { createAdventureWizardCoordinator } from '../src/state/adventure-wizard-coordinator.js';
 import {
     buildCharacterWorldContext,
+    buildInitialTimeBlock,
     buildWizardOpeningInstruction,
     estimateAdventureModelCalls,
+    injectInitialTimeBlock,
     resolveAdventureStageConnections,
 } from '../../../multihog/adventure-wizard-client.js';
 import { buildCharacterGenerationPrompt } from '../character-creator.js';
@@ -68,6 +70,9 @@ function makeHarness(overrides = {}) {
         flushState: vi.fn(async () => {}),
         applyConfiguration: vi.fn(async () => {}),
         saveGenre: vi.fn(async () => {}),
+        ensureInitialTime: vi.fn(async () => {
+            calls.push('time:seed');
+        }),
         readScopeState: vi.fn(async () => ({
             chatId,
             scopeId,
@@ -165,6 +170,7 @@ describe('Create Adventure coordinator — pipeline paths, retries, checkpoints,
 
         expect(result.completed).toBe(true);
         expect(h.calls).toEqual([
+            'time:seed',
             'entities:LOC:4',
             'entities:FAC:2',
             'entities:NPC:6',
@@ -188,7 +194,7 @@ describe('Create Adventure coordinator — pipeline paths, retries, checkpoints,
             importInput: { source: 'Imported kingdom lore.' },
             counts: { LOC: 1, FAC: 0, NPC: 2 },
         });
-        expect(h2.calls).toEqual(['import', 'entities:LOC:1', 'entities:NPC:2', 'integration:3', 'scenario', 'character:sheet', 'character:card', 'opening']);
+        expect(h2.calls).toEqual(['time:seed', 'import', 'entities:LOC:1', 'entities:NPC:2', 'integration:3', 'scenario', 'character:sheet', 'character:card', 'opening']);
 
         // Path 3: Import only (0 additional counts -> skips Stage 3 and Stage 4)
         const h3 = makeHarness();
@@ -197,7 +203,7 @@ describe('Create Adventure coordinator — pipeline paths, retries, checkpoints,
             importInput: { source: 'Imported only lore.' },
             counts: { LOC: 0, FAC: 0, NPC: 0 },
         });
-        expect(h3.calls).toEqual(['import', 'scenario', 'character:sheet', 'character:card', 'opening']);
+        expect(h3.calls).toEqual(['time:seed', 'import', 'scenario', 'character:sheet', 'character:card', 'opening']);
         expect(h3.deps.generateEntityBatch).not.toHaveBeenCalled();
         expect(h3.deps.generateIntegration).not.toHaveBeenCalled();
 
@@ -208,7 +214,7 @@ describe('Create Adventure coordinator — pipeline paths, retries, checkpoints,
             premise: 'Lone salvage ship',
             counts: { LOC: 0, FAC: 0, NPC: 0 },
         });
-        expect(h4.calls).toEqual(['scenario', 'character:sheet', 'character:card', 'opening']);
+        expect(h4.calls).toEqual(['time:seed', 'scenario', 'character:sheet', 'character:card', 'opening']);
         expect(h4.deps.runWorldImport).not.toHaveBeenCalled();
         expect(h4.deps.generateEntityBatch).not.toHaveBeenCalled();
         expect(h4.deps.generateIntegration).not.toHaveBeenCalled();
@@ -503,5 +509,63 @@ describe('Create Adventure routing, call estimates, and world-context isolation'
         expect(opening).toContain('preserve hidden motives, secrets');
         expect(opening).toContain('Start at dusk.');
         expect(new TextEncoder().encode(opening).length).toBeLessThanOrEqual(24 * 1024);
+    });
+
+    it('supports world-only runs when createCharacter is false, skipping scenario, character, and opening while injecting [TIME]', async () => {
+        const h = makeHarness();
+        const result = await h.coordinator.runFull({
+            genre: 'fantasy',
+            premise: 'Borderland duchy',
+            counts: { LOC: 4, FAC: 2, NPC: 6 },
+            createCharacter: false,
+        });
+
+        expect(result.ok).toBe(true);
+        expect(result.completed).toBe(true);
+        expect(result.worldOnly).toBe(true);
+        expect(h.calls).toEqual([
+            'time:seed',
+            'entities:LOC:4',
+            'entities:FAC:2',
+            'entities:NPC:6',
+            'integration:12',
+        ]);
+        expect(h.deps.ensureInitialTime).toHaveBeenCalledWith({ chatId: 'chat-1' });
+        expect(h.deps.generateScenario).not.toHaveBeenCalled();
+        expect(h.deps.createCharacter).not.toHaveBeenCalled();
+        expect(h.deps.createPlayerCard).not.toHaveBeenCalled();
+        expect(h.deps.startOpening).not.toHaveBeenCalled();
+        expect(result.state.openingDone).toBe(false);
+
+        const worldOnlyEst = estimateAdventureModelCalls({
+            counts: { LOC: 4, FAC: 2, NPC: 6 },
+            includeCharacter: false,
+        });
+        expect(worldOnlyEst.total).toBe(4);
+        expect(worldOnlyEst.breakdown.scenario).toBe(0);
+        expect(worldOnlyEst.breakdown.character).toBe(0);
+        expect(worldOnlyEst.breakdown.opening).toBe(0);
+    });
+
+    it('builds and injects the initial [TIME] seed block cleanly across empty, seed-only, and active memos', () => {
+        expect(buildInitialTimeBlock({})).toBe('[TIME]\nLast Rest: N/A\nCurrent Time: 08:00 AM, Day 1\n[/TIME]');
+        expect(buildInitialTimeBlock({ useDdMmYyFormat: true, use24hTime: true, initialDate: '15/03/1492', initialTime: '19:30' }))
+            .toBe('[TIME]\nLast Rest: N/A\nCurrent Time: 19:30, 15/03/1492\n[/TIME]');
+
+        // Empty memo receives [TIME]
+        const seeded = injectInitialTimeBlock('', { use24hTime: true, initialTime: '06:00' });
+        expect(seeded).toBe('[TIME]\nLast Rest: N/A\nCurrent Time: 06:00, Day 1\n[/TIME]');
+
+        // [TIME]-only onboarding seed refreshes when scheduler changes
+        const refreshed = injectInitialTimeBlock(seeded, { useDdMmYyFormat: true, initialDate: '01/05/2030', initialTime: '09:15 AM' });
+        expect(refreshed).toBe('[TIME]\nLast Rest: N/A\nCurrent Time: 09:15 AM, 01/05/2030\n[/TIME]');
+
+        // Non-empty memo without [TIME] gets [TIME] prepended
+        const prepended = injectInitialTimeBlock('[CHARACTER]\nName: Aria\n[/CHARACTER]', {});
+        expect(prepended).toBe('[TIME]\nLast Rest: N/A\nCurrent Time: 08:00 AM, Day 1\n[/TIME]\n\n[CHARACTER]\nName: Aria\n[/CHARACTER]');
+
+        // Active campaign memo with existing [TIME] is preserved unchanged
+        const active = '[TIME]\nLast Rest: 06:00 AM, Day 2\nCurrent Time: 02:00 PM, Day 2\n[/TIME]\n\n[CHARACTER]\nName: Aria\n[/CHARACTER]';
+        expect(injectInitialTimeBlock(active, {})).toBe(active);
     });
 });

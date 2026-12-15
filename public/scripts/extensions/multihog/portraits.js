@@ -835,6 +835,10 @@ export function endAutoGenerationHold(refresh = null) {
  * @param {function} refresh - callback to refresh the UI
  */
 export async function forceCheckAutoGenerations(refresh) {
+    if (autoGenHoldDepth > 0) {
+        deferredAutoGenRefresh = refresh || deferredAutoGenRefresh;
+        return;
+    }
     const s = readVisualState();
     const assertCurrent = captureVisualScan();
     if (!assertCurrent) return;

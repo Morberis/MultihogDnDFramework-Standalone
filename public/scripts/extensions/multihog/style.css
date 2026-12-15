@@ -2998,6 +2998,32 @@
     gap: 8px;
 }
 
+.rt-aw-time-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.rt-aw-time-input {
+    height: 24px;
+    font-size: 0.78em;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.28);
+    box-sizing: border-box;
+}
+
+.rt-aw-char-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.rt-aw-char-fields.is-disabled {
+    opacity: 0.5;
+}
+
 .rt-aw-field-label,
 .rt-aw-label {
     display: flex;

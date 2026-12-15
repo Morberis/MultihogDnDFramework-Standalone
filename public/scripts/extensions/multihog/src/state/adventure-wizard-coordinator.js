@@ -67,6 +67,7 @@ export function createAdventureWizardCoordinator(deps) {
         flushState,
         applyConfiguration,
         saveGenre,
+        ensureInitialTime = () => Promise.resolve(),
         readScopeState,
         readLoreEntries,
         runWorldImport,
@@ -324,13 +325,18 @@ export function createAdventureWizardCoordinator(deps) {
             session.assertCurrent();
             await saveGenre(config.genre);
             session.assertCurrent();
+            await ensureInitialTime({ chatId: session.chatId });
+            session.assertCurrent();
             state.session = session;
             state.chatId = session.chatId;
             const scope = await readScopeState();
             session.assertCurrent();
             state.scopeId = scope.scopeId;
         } else {
+            await flushState();
             await assertScopeSafe(signal);
+            await ensureInitialTime({ chatId: state.chatId });
+            assertSafe(signal);
         }
     }
 
@@ -613,6 +619,13 @@ export function createAdventureWizardCoordinator(deps) {
 
             currentStage = 'integration';
             await runStage4Integration(config, signal);
+
+            if (config.createCharacter === false) {
+                state.phase = 'completed';
+                state.finishedAt = now();
+                state.currentOperation = 'World ready — create your character to begin.';
+                return { ok: true, completed: true, worldOnly: true, state: snapshot() };
+            }
 
             currentStage = 'scenario';
             await runStage5Scenario(config, signal);

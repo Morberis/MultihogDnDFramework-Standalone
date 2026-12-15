@@ -34,6 +34,7 @@ import { runOnboardingCharacter, createPlayerCardFromTracker } from '../../../..
 import { readCharacterCreationConfiguration, readCreatorPreferences } from '../../../../../multihog/character-creator-state.js';
 import { saveCharacterCreatorValues } from '../../../../../multihog/character-creator-editor.js';
 import { bindOnboardingPreferences } from '../../../../../multihog/onboarding-preferences.js';
+import { readOnboardingDraft, patchOnboardingDraft } from '../../../../../multihog/onboarding-draft-state.js';
 import { openConnectionsModelsSettings, openSettingsOverlay } from '../settings-overlay.js';
 
 // Card selection is UI-only and belongs to this controller, not the app entrypoint.
@@ -65,6 +66,11 @@ export function bindRenderedCardEvents(el, memo, isDetachedContext = false, onRe
     if (otherWaysDrawer && narratorDrawer && narratorDrawer.previousElementSibling !== otherWaysDrawer) {
         otherWaysDrawer.insertAdjacentElement('afterend', narratorDrawer);
     }
+    const savedOtherWays = readOnboardingDraft('otherWays');
+    if (savedOtherWays?.open === true && otherWaysDrawer) {
+        otherWaysDrawer.classList.add('is-open');
+        otherWaysDrawer.querySelector('#rt-onboarding-drawer-toggle')?.setAttribute('aria-expanded', 'true');
+    }
     el.querySelectorAll('.rt-onboarding-drawer-toggle').forEach(onboardingDrawerToggle => {
         const onboardingDrawer = onboardingDrawerToggle.closest('.rt-onboarding-drawer');
         if (!onboardingDrawer || onboardingDrawerToggle._bound) return;
@@ -72,6 +78,9 @@ export function bindRenderedCardEvents(el, memo, isDetachedContext = false, onRe
         onboardingDrawerToggle.addEventListener('click', () => {
             const isOpen = onboardingDrawer.classList.toggle('is-open');
             onboardingDrawerToggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+            if (onboardingDrawer.classList.contains('rt-onboarding-other-drawer')) {
+                patchOnboardingDraft('otherWays', { open: isOpen });
+            }
         });
     });
 
@@ -194,6 +203,9 @@ export function bindRenderedCardEvents(el, memo, isDetachedContext = false, onRe
     const onboardingRollNameBtn = /** @type {HTMLButtonElement|null} */ (el.querySelector('#rt-onboarding-roll-name'));
     const onboardingRolledName = /** @type {HTMLInputElement|null} */ (el.querySelector('#rt-onboarding-rolled-name'));
     const onboardingNameHint = /** @type {HTMLElement|null} */ (el.querySelector('#rt-onboarding-name-hint'));
+    if (onboardingRolledName && !onboardingRolledName.value && typeof savedOtherWays?.rolledName === 'string' && savedOtherWays.rolledName) {
+        onboardingRolledName.value = savedOtherWays.rolledName;
+    }
     let selectedOnboardingName = onboardingRolledName?.value?.trim() || '';
 
     const setNameRequiredButtonsEnabled = (enabled) => {
@@ -215,6 +227,7 @@ export function bindRenderedCardEvents(el, memo, isDetachedContext = false, onRe
         if (onboardingRolledName) onboardingRolledName.value = '';
         if (onboardingNameHint) onboardingNameHint.textContent = 'Roll or enter a name to create your character.';
         setNameRequiredButtonsEnabled(false);
+        patchOnboardingDraft('otherWays', { rolledName: '' });
     };
     if (selectedOnboardingName) {
         if (onboardingNameHint) onboardingNameHint.textContent = 'Edit the name, roll again, or select Create Character.';
@@ -232,6 +245,7 @@ export function bindRenderedCardEvents(el, memo, isDetachedContext = false, onRe
         if (onboardingRolledName) onboardingRolledName.value = selectedOnboardingName;
         if (onboardingNameHint) onboardingNameHint.textContent = 'Edit the name, roll again, or select Create Character.';
         setNameRequiredButtonsEnabled(true);
+        patchOnboardingDraft('otherWays', { rolledName: selectedOnboardingName });
     });
     onboardingRolledName?.addEventListener('input', () => {
         selectedOnboardingName = onboardingRolledName.value.trim();
@@ -241,6 +255,7 @@ export function bindRenderedCardEvents(el, memo, isDetachedContext = false, onRe
                 : 'Roll or enter a name to create your character.';
         }
         setNameRequiredButtonsEnabled(!!selectedOnboardingName);
+        patchOnboardingDraft('otherWays', { rolledName: onboardingRolledName.value });
     });
 
     bindCalendarConfiguration(el);

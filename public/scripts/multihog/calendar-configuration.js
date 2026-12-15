@@ -5,7 +5,7 @@ import { CALENDAR_FIELDS, validCalendarValue, calendarFormatChange } from './cal
 
 const definitions = [
     ['#rpg_time_24h_toggle', 'use24hTime', 'checkbox'], ['#rpg_time_ddmmyy_toggle', 'useDdMmYyFormat', 'checkbox'],
-    ...['rt-cr', 'rt-onboarding'].flatMap(prefix => [
+    ...['rt-cr', 'rt-onboarding', 'rt-aw'].flatMap(prefix => [
         [`#${prefix}-date-seg button`, 'useDdMmYyFormat', 'button', 'date'],
         [`#${prefix}-clock-seg button`, 'use24hTime', 'button', '24'],
         [`#${prefix}-start-date`, 'initialDate', 'text'], [`#${prefix}-start-time`, 'initialTime', 'text'],

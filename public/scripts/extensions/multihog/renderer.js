@@ -1905,8 +1905,20 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
         }
     }
 
+    /**
+     * True when the memo has no character/campaign blocks yet — either empty
+     * or containing only an auto-injected [TIME] seed block before character creation.
+     * @param {string} memo
+     * @returns {boolean}
+     */
+    export function isOnboardingMemo(memo) {
+        const trimmed = String(memo || '').trim();
+        if (!trimmed) return true;
+        return trimmed.replace(/\[TIME\][\s\S]*?\[\/TIME\]/gi, '').trim().length === 0;
+    }
+
     export function renderMemoAsCards(memo, filterTag, sectionPages, uiOptions = {}) {
-        if (!memo || !memo.trim()) {
+        if (!filterTag && isOnboardingMemo(memo)) {
             const obSettings = readOnboardingConfiguration();
             const useDdMmYy = !!obSettings.useDdMmYyFormat;
             const use24h = !!obSettings.use24hTime;
@@ -1943,8 +1955,8 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                 <div class="rt-adventure-wizard" id="rt-adventure-wizard">
                     <button type="button" class="rt-aw-header-toggle" id="rt-aw-toggle" aria-expanded="false" aria-controls="rt-aw-body">
                         <span class="rt-aw-header-copy">
-                            <span class="rt-aw-title">🗺️ Create Adventure (including character)</span>
-                            <small class="rt-aw-subtitle">Generate a connected world, optionally import existing material, create your character, and begin with a narrated opening.</small>
+                            <span class="rt-aw-title">🗺️ Create Adventure</span>
+                            <small class="rt-aw-subtitle">Generate a connected world, optionally import existing material, optionally create your character, and begin with a narrated opening.</small>
                         </span>
                         <span class="rt-aw-chevron" aria-hidden="true">&#9656;</span>
                     </button>
@@ -1963,6 +1975,20 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                                 <button type="button" class="rt-aw-genre-btn" data-genre="realistic" aria-pressed="false">🏙️ Modern</button>
                                 <button type="button" class="rt-aw-genre-btn" data-genre="scifi" aria-pressed="false">🚀 Sci-Fi</button>
                                 <button type="button" class="rt-aw-genre-btn" data-genre="horror" aria-pressed="false">👻 Horror</button>
+                            </div>
+
+                            <div class="rt-aw-field-label">Time &amp; Date</div>
+                            <div class="rt-aw-time-controls">
+                                <div class="rt-seg-toggle" id="rt-aw-date-seg" role="group" title="Choose the calendar format used for [TIME] tracking.">
+                                    <button type="button" data-value="day" class="${!useDdMmYy ? 'active' : ''}">Day 1</button>
+                                    <button type="button" data-value="date" class="${useDdMmYy ? 'active' : ''}">DD/MM/YYYY</button>
+                                </div>
+                                <input type="text" id="rt-aw-start-date" class="text_pole rt-aw-time-input" value="${escapeHtml(startDateInputVal)}" placeholder="01/01/2026" style="width: 92px; text-align: center; display: ${useDdMmYy ? 'inline-block' : 'none'};" />
+                                <div class="rt-seg-toggle" id="rt-aw-clock-seg" role="group" title="Choose the clock format used for [TIME] tracking.">
+                                    <button type="button" data-value="12" class="${!use24h ? 'active' : ''}">12h</button>
+                                    <button type="button" data-value="24" class="${use24h ? 'active' : ''}">24h</button>
+                                </div>
+                                <input type="text" id="rt-aw-start-time" class="text_pole rt-aw-time-input" value="${escapeHtml(startTimeInputVal)}" placeholder="${use24h ? '08:00' : '08:00 AM'}" title="Initial time of day for the very first [TIME] block." style="width: 84px; text-align: center;" />
                             </div>
 
                             <label class="rt-aw-label" for="rt-aw-premise">
@@ -2002,6 +2028,13 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                         </div>
 
                         <div class="rt-aw-pane" data-aw-pane="character" style="display:none;">
+                            <label class="rt-aw-check-row" for="rt-aw-create-character">
+                                <input type="checkbox" id="rt-aw-create-character" checked />
+                                <span>Create character</span>
+                                <small class="rt-aw-muted">Uncheck to build only the world now and create your character afterward using the Character Creator.</small>
+                            </label>
+
+                            <div id="rt-aw-char-fields" class="rt-aw-char-fields">
                             <label class="rt-aw-check-row" for="rt-aw-connect-world">
                                 <input type="checkbox" id="rt-aw-connect-world" checked />
                                 <span>Connect character to world</span>
@@ -2056,6 +2089,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                                 <small>Explicit preferences here (including level, species, or gear) always take precedence over world context.</small>
                             </label>
                             <textarea id="rt-aw-char-instructions" class="text_pole rt-aw-textarea" rows="2" maxlength="1000" placeholder="e.g. Level 3 scarred former scout with a silver compass"></textarea>
+                            </div>
                         </div>
 
                         <div class="rt-aw-pane" data-aw-pane="adventure" style="display:none;">
@@ -3006,7 +3040,7 @@ function renderBenchedPartyPanel(benchedContent, isPanelCollapsed, expandedNames
  * @returns {string}
  */
 export function renderTabModeView(memo, sectionPages, questsCtx = null) {
-    if (!memo || !memo.trim()) return renderMemoAsCards(memo, null, sectionPages);
+    if (isOnboardingMemo(memo)) return renderMemoAsCards(memo, null, sectionPages);
 
     const blocks = ensurePartyShellForBenchedRoster(parseMemoBlocks(memo));
     if (Object.keys(blocks).length === 0) {

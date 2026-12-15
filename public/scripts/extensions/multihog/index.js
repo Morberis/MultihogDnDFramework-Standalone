@@ -179,8 +179,11 @@ function onNativeConfigurationSaved({ keys = [] } = {}) {
     }
     if (keys.some(key => NPC_CARD_FIELDS.includes(key))) { refreshPromptConfigurationViews(document); refreshRenderedView(); }
     if (keys.some(key => IMAGE_PREFERENCE_FIELDS.includes(key))) {
-        refreshRenderedView();
-        void refreshLorebookAgentViewsNow({ forceLayoutRefresh: true }).catch(error => console.error('[Multihog] Image view refresh failed:', error));
+        const displayImageKeys = ['enablePortraits', 'npcPortraits', 'locationImages', 'portraitAutoApplyLocationBackground', 'portraitAutoGenerateSceneView', 'agentImmersionMode'];
+        if (keys.includes('enablePortraits')) refreshRenderedView();
+        if (keys.some(key => displayImageKeys.includes(key))) {
+            void refreshLorebookAgentViewsNow({ forceLayoutRefresh: true }).catch(error => console.error('[Multihog] Image view refresh failed:', error));
+        }
         const auto = ['portraitAutoGeneratePlayer', 'portraitAutoGenerateParty', 'portraitAutoGenerateEnemies', 'portraitAutoGenerateNpcs', 'portraitAutoGenerateLocations'];
         const selected = keys.filter(key => auto.includes(key));
         if (selected.length && Object.values(readStateComponent('global-config', { fields: selected }).value).some(Boolean)) {

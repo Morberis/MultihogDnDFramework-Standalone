@@ -66,6 +66,42 @@ body.hideChatAvatars .welcomePanel .recentChatList .recentChat .avatar {
     height: 30px;
 }
 
+.welcomePanel .welcomePrimaryActions {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0;
+}
+
+.welcomePanel .startNewChat {
+    filter: none;
+    margin: 0;
+    padding: 8px 18px;
+    border-radius: 8px;
+    font-weight: 600;
+    white-space: nowrap;
+    width: fit-content;
+    max-width: 100%;
+    gap: 8px;
+    border-color: var(--SmartThemeQuoteColor);
+    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 28%, var(--SmartThemeBlurTintColor) 72%);
+    box-shadow: 0 0 10px color-mix(in srgb, var(--SmartThemeQuoteColor) 25%, transparent);
+}
+
+.welcomePanel .startNewChat i {
+    font-size: calc(var(--mainFontSize) * 1.05);
+}
+
+.welcomePanel .startNewChat span {
+    font-size: calc(var(--mainFontSize) * 1.05);
+}
+
+.welcomePanel .startNewChat:not(.disabled):not([disabled]):hover {
+    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 42%, var(--SmartThemeBlurTintColor) 58%);
+}
+
 .welcomePanel .welcomeShortcuts {
     display: flex;
     flex-direction: row;

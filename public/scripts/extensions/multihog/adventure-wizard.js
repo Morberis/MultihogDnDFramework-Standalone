@@ -16,6 +16,7 @@ import {
     generateAdventureEntityBatch,
     generateAdventureIntegration,
     generateAdventureScenario,
+    injectInitialTimeBlock,
     inspectAdventureScopeState,
     loadAdventureWizardProfiles,
     readAdventureLoreEntries,
@@ -23,7 +24,10 @@ import {
     resolveAdventureStageConnections,
 } from '../../multihog/adventure-wizard-client.js';
 import { startOpeningNarrative } from '../../chat-submission-service.js';
-import { readStateComponent, flushStateSaves } from './src/state/sqlite-state-store.js';
+import { CALENDAR_FIELDS } from '../../multihog/calendar-configuration-contract.js';
+import { refreshCalendarConfiguration } from '../../multihog/calendar-configuration.js';
+import { readOnboardingDraft, patchOnboardingDraft } from '../../multihog/onboarding-draft-state.js';
+import { readStateComponent, commitCampaignValues, flushStateSaves } from './src/state/sqlite-state-store.js';
 import { pickGenreCharacterName } from './src/state/character-names.js';
 import {
     buildInstantActionPromptSection,
@@ -93,6 +97,18 @@ function buildLiveCoordinator(rootEl, onStateChange) {
             refreshPromptConfigurationViews(document);
         },
         saveGenre: genre => saveCharacterCreatorValues(rootEl || {}, { onboardingGenre: genre }),
+        ensureInitialTime: async ({ chatId }) => {
+            if (!chatId) return;
+            const scheduler = readStateComponent('scheduler', { chatId, fields: CALENDAR_FIELDS }).value || {};
+            const tracker = readStateComponent('tracker', { chatId, fields: ['currentMemo'] });
+            const currentMemo = tracker.value?.currentMemo || '';
+            const nextMemo = injectInitialTimeBlock(currentMemo, scheduler);
+            if (nextMemo === currentMemo) return;
+            await commitCampaignValues(
+                { currentMemo: nextMemo },
+                { component: 'tracker', chatId: tracker.scopeId, expectedRevision: tracker.revision },
+            );
+        },
         readScopeState: () => inspectAdventureScopeState(),
         readLoreEntries: ids => readAdventureLoreEntries(ids),
         runWorldImport: async (input, { connectionSettings, targetChatId, stopSignal }) => {
@@ -203,6 +219,8 @@ export function bindAdventureWizardEvents(rootEl) {
     const worldInstructionsInput = /** @type {HTMLTextAreaElement|null} */ (section.querySelector('#rt-aw-world-instructions'));
 
     // Character controls
+    const createCharCb = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-create-character'));
+    const charFieldsEl = /** @type {HTMLElement|null} */ (section.querySelector('#rt-aw-char-fields'));
     const connectWorldCb = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-connect-world'));
     const charNameInput = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-char-name'));
     const rollNameBtn = /** @type {HTMLButtonElement|null} */ (section.querySelector('#rt-aw-roll-name'));
@@ -248,7 +266,10 @@ export function bindAdventureWizardEvents(rootEl) {
     const cancelBtn = /** @type {HTMLButtonElement|null} */ (section.querySelector('#rt-aw-cancel'));
 
     let selectedGenre = section.querySelector('.rt-aw-genre-btn.is-selected')?.getAttribute('data-genre') || 'fantasy';
+    let activeTab = 'world';
     let countsTouchedByUser = false;
+    let savedWorldModel = '';
+    let savedScenarioModel = '';
     let prevHadImport = false;
     let profilesData = { all: [], selectable: [] };
     let profilesLoaded = false;
@@ -281,6 +302,7 @@ export function bindAdventureWizardEvents(rootEl) {
         : null;
 
     function switchTab(name) {
+        if (['world', 'character', 'adventure'].includes(name)) activeTab = name;
         tabButtons.forEach(btn => {
             const active = btn.getAttribute('data-aw-tab') === name;
             btn.classList.toggle('is-active', active);
@@ -289,6 +311,35 @@ export function bindAdventureWizardEvents(rootEl) {
         panes.forEach(pane => {
             const active = pane.getAttribute('data-aw-pane') === name;
             pane.style.display = active ? '' : 'none';
+        });
+    }
+
+    function saveWizardDraft() {
+        patchOnboardingDraft('adventureWizard', {
+            open: section.classList.contains('is-open'),
+            activeTab,
+            genre: selectedGenre,
+            premise: premiseInput?.value || '',
+            countsTouchedByUser,
+            countLoc: clampCount(locCountInput?.value),
+            countFac: clampCount(facCountInput?.value),
+            countNpc: clampCount(npcCountInput?.value),
+            worldInstructions: worldInstructionsInput?.value || '',
+            createCharacter: createCharCb ? Boolean(createCharCb.checked) : true,
+            connectToWorld: connectWorldCb ? Boolean(connectWorldCb.checked) : true,
+            charName: charNameInput?.value || '',
+            charClass: charClassSelect?.value || '__random__',
+            charLevel: charLevelSelect?.value || '1',
+            randomLevel: Boolean(randomLevelCb?.checked),
+            gearTier: gearTierSelect?.value || 'auto',
+            personaWords: personaWordsSelect?.value || '150',
+            personaWordsCustom: personaWordsCustom?.value || '',
+            charInstructions: charInstructionsInput?.value || '',
+            startingCircumstances: startingCircumstancesInput?.value || '',
+            openingInstructions: openingInstructionsInput?.value || '',
+            reviewMode: Boolean(reviewModeCb?.checked),
+            worldModel: worldModelSelect?.value || savedWorldModel || 'agent:lorebook',
+            scenarioModel: scenarioModelSelect?.value || savedScenarioModel || 'same:world',
         });
     }
 
@@ -310,9 +361,9 @@ export function bindAdventureWizardEvents(rootEl) {
 
     function refreshModelSelectors() {
         const selectable = profilesData.selectable || [];
-        const populate = (select, builtins) => {
+        const populate = (select, builtins, preferred = '') => {
             if (!select) return;
-            const prev = select.value;
+            const prev = select.value || preferred;
             select.innerHTML = '';
             for (const [value, label] of builtins) {
                 const opt = document.createElement('option');
@@ -340,17 +391,18 @@ export function bindAdventureWizardEvents(rootEl) {
             ['agent:lorebook', 'Lorebook Agent (default)'],
             ['agent:tracker', 'State Tracker'],
             ['narrator', 'Narrator'],
-        ]);
+        ], savedWorldModel);
         populate(scenarioModelSelect, [
             ['same:world', 'Same as World Generation (default)'],
             ['narrator', 'Narrator'],
-        ]);
+        ], savedScenarioModel);
     }
 
     function refreshMeta() {
         const counts = readCounts();
         const importInput = importControls?.hasSource() ? importControls.getValue() : null;
-        const estimate = estimateAdventureModelCalls({ importInput, counts });
+        const includeCharacter = createCharCb ? Boolean(createCharCb.checked) : true;
+        const estimate = estimateAdventureModelCalls({ importInput, counts, includeCharacter });
         if (callEstimateEl) {
             const approx = estimate.uncertain ? '~' : '';
             const suffix = estimate.uncertain ? ' (estimated — includes import chunks)' : '';
@@ -367,9 +419,9 @@ export function bindAdventureWizardEvents(rootEl) {
             enabledStages: {
                 import: Boolean(importInput),
                 world: totalEntities > 0,
-                scenario: true,
-                character: true,
-                opening: true,
+                scenario: includeCharacter,
+                character: includeCharacter,
+                opening: includeCharacter,
             },
         });
         latestResolvedConnections = resolved;
@@ -434,6 +486,7 @@ export function bindAdventureWizardEvents(rootEl) {
     function readWizardConfig() {
         const counts = readCounts();
         const importInput = importControls?.hasSource() ? importControls.getValue() : null;
+        const includeCharacter = createCharCb ? Boolean(createCharCb.checked) : true;
         const resolved = latestResolvedConnections || resolveAdventureStageConnections({
             worldChoice: worldModelSelect?.value || 'agent:lorebook',
             scenarioChoice: scenarioModelSelect?.value || 'same:world',
@@ -443,9 +496,9 @@ export function bindAdventureWizardEvents(rootEl) {
             enabledStages: {
                 import: Boolean(importInput),
                 world: (counts.LOC + counts.FAC + counts.NPC) > 0,
-                scenario: true,
-                character: true,
-                opening: true,
+                scenario: includeCharacter,
+                character: includeCharacter,
+                opening: includeCharacter,
             },
         });
         return {
@@ -454,6 +507,7 @@ export function bindAdventureWizardEvents(rootEl) {
             worldInstructions: worldInstructionsInput?.value?.trim() || '',
             importInput,
             counts,
+            createCharacter: includeCharacter,
             connectToWorld: connectWorldCb ? Boolean(connectWorldCb.checked) : true,
             character: {
                 nameVal: charNameInput?.value?.trim() || '',
@@ -491,10 +545,13 @@ export function bindAdventureWizardEvents(rootEl) {
     function updateButtons(s) {
         const running = Boolean(s?.running);
         const canLaunch = Boolean(latestResolvedConnections?.canLaunch ?? true);
+        const includeCharacter = createCharCb ? Boolean(createCharCb.checked) : true;
 
         if (generateBtn) {
             generateBtn.disabled = running || !canLaunch || Boolean(s?.openingDone);
-            generateBtn.textContent = reviewModeCb?.checked ? '🗺️ Generate & Review' : '🗺️ Generate & Play';
+            generateBtn.textContent = !includeCharacter
+                ? '🗺️ Build World'
+                : (reviewModeCb?.checked ? '🗺️ Generate & Review' : '🗺️ Generate & Play');
         }
         if (cancelBtn) {
             cancelBtn.style.display = running ? '' : 'none';
@@ -527,10 +584,22 @@ export function bindAdventureWizardEvents(rootEl) {
                 /** @type {HTMLTextAreaElement} */ (el).disabled = lockFields || !s?.scenario || Boolean(s?.openingDone);
                 return;
             }
+            if (charFieldsEl?.contains(el)) {
+                /** @type {HTMLInputElement} */ (el).disabled = lockFields || !includeCharacter;
+                return;
+            }
             /** @type {HTMLInputElement} */ (el).disabled = lockFields;
         });
+        if (charFieldsEl) charFieldsEl.classList.toggle('is-disabled', !includeCharacter);
         genreButtons.forEach(btn => { /** @type {HTMLButtonElement} */ (btn).disabled = lockFields; });
-        if (rollNameBtn) rollNameBtn.disabled = lockFields;
+        if (lockFields) {
+            section.querySelectorAll('#rt-aw-date-seg button, #rt-aw-clock-seg button').forEach(btn => {
+                /** @type {HTMLButtonElement} */ (btn).disabled = true;
+            });
+        } else {
+            refreshCalendarConfiguration();
+        }
+        if (rollNameBtn) rollNameBtn.disabled = lockFields || !includeCharacter;
         if (worldModelSelect) worldModelSelect.disabled = lockFields;
         if (scenarioModelSelect) scenarioModelSelect.disabled = lockFields;
         importControls?.setDisabled(lockFields);
@@ -571,7 +640,10 @@ export function bindAdventureWizardEvents(rootEl) {
 
         if (reviewCharEl) {
             if (!s.character) {
-                reviewCharEl.innerHTML = '<div class="rt-aw-muted">Character not generated yet.</div>';
+                const includeCharacter = createCharCb ? Boolean(createCharCb.checked) : true;
+                reviewCharEl.innerHTML = includeCharacter
+                    ? '<div class="rt-aw-muted">Character not generated yet.</div>'
+                    : '<div class="rt-aw-muted">Character creation skipped — use the Character Creator to build your character.</div>';
             } else {
                 reviewCharEl.innerHTML = `<div><strong>${escapeHtml(s.character.charName)}</strong> (${s.character.wordCount}w Player Card)</div>
                     <div class="rt-aw-char-preview">${escapeHtml(s.character.bio)}</div>`;
@@ -638,7 +710,12 @@ export function bindAdventureWizardEvents(rootEl) {
             const outcome = await action();
             if (outcome?.ignored) return;
             if (outcome?.completed) {
-                toastr.success(`Adventure ready: ${outcome.state?.character?.charName || 'Begin'}`, 'Create Adventure');
+                if (outcome.worldOnly) {
+                    view?.syncMemoView?.();
+                    toastr.success('World ready — create your character to begin.', 'Create Adventure');
+                } else {
+                    toastr.success(`Adventure ready: ${outcome.state?.character?.charName || 'Begin'}`, 'Create Adventure');
+                }
             } else if (outcome?.cancelled) {
                 toastr.info('Create Adventure cancelled. Committed lore was preserved.', 'Create Adventure');
             } else if (outcome?.failedStage) {
@@ -655,12 +732,14 @@ export function bindAdventureWizardEvents(rootEl) {
         toggleBtn.setAttribute('aria-expanded', String(open));
         if (bodyEl) bodyEl.style.display = open ? '' : 'none';
         if (open && !profilesLoaded) void loadProfiles();
+        saveWizardDraft();
     });
 
     // Tabs
     tabButtons.forEach(btn => {
         btn.addEventListener('click', () => {
             switchTab(btn.getAttribute('data-aw-tab') || 'world');
+            saveWizardDraft();
         });
     });
 
@@ -675,6 +754,7 @@ export function bindAdventureWizardEvents(rootEl) {
             });
             populateArchetypeSelect(charClassSelect, selectedGenre);
             coordinator.noteUpstreamChange(readWizardConfig());
+            saveWizardDraft();
         });
     });
 
@@ -682,17 +762,20 @@ export function bindAdventureWizardEvents(rootEl) {
 
     rollNameBtn?.addEventListener('click', () => {
         if (charNameInput) charNameInput.value = pickGenreCharacterName(selectedGenre);
+        saveWizardDraft();
     });
 
     for (const input of [locCountInput, facCountInput, npcCountInput]) {
         input?.addEventListener('input', () => {
             countsTouchedByUser = true;
             refreshMeta();
+            saveWizardDraft();
         });
         input?.addEventListener('change', () => {
             countsTouchedByUser = true;
             input.value = String(clampCount(input.value));
             refreshMeta();
+            saveWizardDraft();
         });
     }
 
@@ -700,16 +783,27 @@ export function bindAdventureWizardEvents(rootEl) {
         if (personaWordsCustom) {
             personaWordsCustom.style.display = personaWordsSelect.value === 'other' ? 'inline-block' : 'none';
         }
+        saveWizardDraft();
     });
 
     for (const field of [premiseInput, worldInstructionsInput, startingCircumstancesInput, openingInstructionsInput, charInstructionsInput, connectWorldCb]) {
-        field?.addEventListener('input', () => coordinator.noteUpstreamChange(readWizardConfig()));
-        field?.addEventListener('change', () => coordinator.noteUpstreamChange(readWizardConfig()));
+        field?.addEventListener('input', () => { coordinator.noteUpstreamChange(readWizardConfig()); saveWizardDraft(); });
+        field?.addEventListener('change', () => { coordinator.noteUpstreamChange(readWizardConfig()); saveWizardDraft(); });
     }
 
-    reviewModeCb?.addEventListener('change', () => updateButtons(latestState || coordinator.getState()));
-    worldModelSelect?.addEventListener('change', refreshMeta);
-    scenarioModelSelect?.addEventListener('change', refreshMeta);
+    for (const field of [charNameInput, charClassSelect, charLevelSelect, randomLevelCb, gearTierSelect, personaWordsCustom]) {
+        field?.addEventListener('input', saveWizardDraft);
+        field?.addEventListener('change', saveWizardDraft);
+    }
+
+    createCharCb?.addEventListener('change', () => {
+        refreshMeta();
+        renderReview(latestState || coordinator.getState());
+        saveWizardDraft();
+    });
+    reviewModeCb?.addEventListener('change', () => { updateButtons(latestState || coordinator.getState()); saveWizardDraft(); });
+    worldModelSelect?.addEventListener('change', () => { savedWorldModel = worldModelSelect.value; refreshMeta(); saveWizardDraft(); });
+    scenarioModelSelect?.addEventListener('change', () => { savedScenarioModel = scenarioModelSelect.value; refreshMeta(); saveWizardDraft(); });
     refreshModelsBtn?.addEventListener('click', () => void loadProfiles());
 
     scenarioEditor?.addEventListener('input', () => {
@@ -745,6 +839,62 @@ export function bindAdventureWizardEvents(rootEl) {
         if (!s.importArtwork || !s.importedIds.length) return;
         await attachCardArtwork(s.importArtwork, new Set(s.importedIds), () => Boolean(section.isConnected));
     });
+
+    const savedDraft = readOnboardingDraft('adventureWizard');
+    if (savedDraft) {
+        if (typeof savedDraft.genre === 'string' && ['fantasy', 'realistic', 'scifi', 'horror'].includes(savedDraft.genre)) {
+            selectedGenre = savedDraft.genre;
+            genreButtons.forEach(b => {
+                const isSel = b.getAttribute('data-genre') === selectedGenre;
+                b.classList.toggle('is-selected', isSel);
+                b.setAttribute('aria-pressed', String(isSel));
+            });
+            populateArchetypeSelect(charClassSelect, selectedGenre);
+        }
+        if (premiseInput && typeof savedDraft.premise === 'string') premiseInput.value = savedDraft.premise;
+        if (typeof savedDraft.countsTouchedByUser === 'boolean') countsTouchedByUser = savedDraft.countsTouchedByUser;
+        if (locCountInput && typeof savedDraft.countLoc === 'number') locCountInput.value = String(clampCount(savedDraft.countLoc));
+        if (facCountInput && typeof savedDraft.countFac === 'number') facCountInput.value = String(clampCount(savedDraft.countFac));
+        if (npcCountInput && typeof savedDraft.countNpc === 'number') npcCountInput.value = String(clampCount(savedDraft.countNpc));
+        if (worldInstructionsInput && typeof savedDraft.worldInstructions === 'string') worldInstructionsInput.value = savedDraft.worldInstructions;
+        if (createCharCb && typeof savedDraft.createCharacter === 'boolean') createCharCb.checked = savedDraft.createCharacter;
+        if (connectWorldCb && typeof savedDraft.connectToWorld === 'boolean') connectWorldCb.checked = savedDraft.connectToWorld;
+        if (charNameInput && typeof savedDraft.charName === 'string') charNameInput.value = savedDraft.charName;
+        if (charClassSelect && typeof savedDraft.charClass === 'string' && [...charClassSelect.options].some(o => o.value === savedDraft.charClass)) {
+            charClassSelect.value = savedDraft.charClass;
+        }
+        if (charLevelSelect && typeof savedDraft.charLevel === 'string' && [...charLevelSelect.options].some(o => o.value === savedDraft.charLevel)) {
+            charLevelSelect.value = savedDraft.charLevel;
+        }
+        if (randomLevelCb && typeof savedDraft.randomLevel === 'boolean') randomLevelCb.checked = savedDraft.randomLevel;
+        if (gearTierSelect && typeof savedDraft.gearTier === 'string' && [...gearTierSelect.options].some(o => o.value === savedDraft.gearTier)) {
+            gearTierSelect.value = savedDraft.gearTier;
+        }
+        if (personaWordsSelect && typeof savedDraft.personaWords === 'string' && [...personaWordsSelect.options].some(o => o.value === savedDraft.personaWords)) {
+            personaWordsSelect.value = savedDraft.personaWords;
+        }
+        if (personaWordsCustom && typeof savedDraft.personaWordsCustom === 'string') {
+            personaWordsCustom.value = savedDraft.personaWordsCustom;
+        }
+        if (personaWordsCustom && personaWordsSelect) {
+            personaWordsCustom.style.display = personaWordsSelect.value === 'other' ? 'inline-block' : 'none';
+        }
+        if (charInstructionsInput && typeof savedDraft.charInstructions === 'string') charInstructionsInput.value = savedDraft.charInstructions;
+        if (startingCircumstancesInput && typeof savedDraft.startingCircumstances === 'string') startingCircumstancesInput.value = savedDraft.startingCircumstances;
+        if (openingInstructionsInput && typeof savedDraft.openingInstructions === 'string') openingInstructionsInput.value = savedDraft.openingInstructions;
+        if (reviewModeCb && typeof savedDraft.reviewMode === 'boolean') reviewModeCb.checked = savedDraft.reviewMode;
+        if (typeof savedDraft.worldModel === 'string') savedWorldModel = savedDraft.worldModel;
+        if (typeof savedDraft.scenarioModel === 'string') savedScenarioModel = savedDraft.scenarioModel;
+        if (typeof savedDraft.activeTab === 'string' && ['world', 'character', 'adventure'].includes(savedDraft.activeTab)) {
+            switchTab(savedDraft.activeTab);
+        }
+        if (savedDraft.open === true) {
+            section.classList.add('is-open');
+            toggleBtn?.setAttribute('aria-expanded', 'true');
+            if (bodyEl) bodyEl.style.display = '';
+            if (!profilesLoaded) void loadProfiles();
+        }
+    }
 
     refreshModelSelectors();
     refreshMeta();

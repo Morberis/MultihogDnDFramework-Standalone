@@ -21,6 +21,7 @@ import {
     saveSettingsDebounced,
     selectCharacterById,
     setActiveCharacter,
+    startBlankChat,
     system_avatar,
     system_message_types,
     this_chid,
@@ -325,6 +326,23 @@ async function sendWelcomePanel(chats, expand = false) {
                 });
                 button.classList.toggle('rotated', !rotate);
                 button.setAttribute('title', rotate ? showRecentChatsTitle : hideRecentChatsTitle);
+            });
+        });
+        fragment.querySelectorAll('button.startNewChat').forEach((button) => {
+            button.addEventListener('click', async () => {
+                if (!(button instanceof HTMLButtonElement) || button.disabled) {
+                    return;
+                }
+                button.disabled = true;
+                try {
+                    await startBlankChat();
+                } catch (error) {
+                    if (error?.name !== 'AbortError') {
+                        toastr.error(error?.message || String(error), t`Could not start chat`);
+                    }
+                } finally {
+                    button.disabled = false;
+                }
             });
         });
         fragment.querySelectorAll('button.openTemporaryChat').forEach((button) => {

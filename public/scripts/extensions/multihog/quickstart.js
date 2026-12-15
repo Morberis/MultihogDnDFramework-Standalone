@@ -12,6 +12,7 @@ import { flushStateSaves } from './src/state/sqlite-state-store.js';
 import { pickGenreCharacterName } from './src/state/character-names.js';
 import { submitUserMessage } from '../../chat-submission-service.js';
 import { refreshPromptConfigurationViews } from '../../multihog/prompt-configuration-views.js';
+import { readOnboardingDraft, patchOnboardingDraft } from '../../multihog/onboarding-draft-state.js';
 import {
     buildInstantActionOpeningMessage,
     buildInstantActionPromptSection,
@@ -252,6 +253,40 @@ export function bindQuickStartEvents(rootEl) {
     let selectedGenre = '';
     let selectedName = '';
 
+    const saveQuickStartDraft = () => {
+        patchOnboardingDraft('quickStart', {
+            genre: selectedGenre,
+            name: nameInput?.value || '',
+            instructions: instructionsInput?.value || '',
+        });
+    };
+
+    const savedQuickStart = readOnboardingDraft('quickStart');
+    if (savedQuickStart) {
+        if (typeof savedQuickStart.genre === 'string' && Object.hasOwn(CHARACTER_CREATION_GENRES, savedQuickStart.genre)) {
+            selectedGenre = savedQuickStart.genre;
+            genreButtons.forEach((genreButton) => {
+                const isSelected = /** @type {HTMLButtonElement} */ (genreButton).dataset.genre === selectedGenre;
+                genreButton.classList.toggle('is-selected', isSelected);
+                genreButton.setAttribute('aria-pressed', String(isSelected));
+            });
+            if (rollButton) rollButton.disabled = false;
+            if (startButton) startButton.disabled = false;
+        }
+        if (typeof savedQuickStart.name === 'string' && nameInput) {
+            nameInput.value = savedQuickStart.name;
+            selectedName = savedQuickStart.name.trim();
+        }
+        if (typeof savedQuickStart.instructions === 'string' && instructionsInput) {
+            instructionsInput.value = savedQuickStart.instructions;
+        }
+        if (selectedName && selectedGenre) {
+            setQuickStartStatus(rootEl, 'Name ready — edit, reroll, or begin');
+        } else if (selectedGenre) {
+            setQuickStartStatus(rootEl, `${CHARACTER_CREATION_GENRES[selectedGenre] || selectedGenre} selected — name optional`);
+        }
+    }
+
     const persistQuickStartOptions = async () => {
         const values = {};
         if (wordCountSelect) values.onboardingPersonaWords = wordCountSelect.value || '150';
@@ -276,6 +311,7 @@ export function bindQuickStartEvents(rootEl) {
             if (rollButton) rollButton.disabled = false;
             if (startButton) startButton.disabled = false;
             setQuickStartStatus(rootEl, `${CHARACTER_CREATION_GENRES[selectedGenre] || selectedGenre} selected — name optional`);
+            saveQuickStartDraft();
         });
     });
 
@@ -287,6 +323,7 @@ export function bindQuickStartEvents(rootEl) {
         if (nameInput) nameInput.value = selectedName;
         if (startButton) startButton.disabled = false;
         setQuickStartStatus(rootEl, 'Name ready — reroll or begin');
+        saveQuickStartDraft();
     });
 
     nameInput?.addEventListener('input', () => {
@@ -296,7 +333,11 @@ export function bindQuickStartEvents(rootEl) {
         } else if (selectedGenre) {
             setQuickStartStatus(rootEl, 'Name blank — the AI will choose');
         }
+        saveQuickStartDraft();
     });
+
+    instructionsInput?.addEventListener('input', saveQuickStartDraft);
+    instructionsInput?.addEventListener('change', saveQuickStartDraft);
 
     wordCountSelect?.addEventListener('change', () => void persistQuickStartOptions().catch(reportSaveFailure));
     wordCountCustom?.addEventListener('change', () => void persistQuickStartOptions().catch(reportSaveFailure));

@@ -2167,8 +2167,13 @@ function renderChatStartControls(signal) {
 
     renderSelection();
     panel.append(
-        $('<p>').text(t`When your character is ready on the left, optionally pick a Scenario below. You can also just write "Begin" or similar into the chat box below and allow the AI to improvise a beginning on the basis of your character sheet.`),
-        $('<p>').text(t`Alternatively, use the Create Adventure option in the startup menu below the Character Creator. It will create an initial setup for you, including a character and a world (NPCs, locations, etc.)`),
+        $('<p>').text(t`To get started, you have various options:`),
+        $('<ol>', { style: 'text-align: left; margin: 0 auto 1em; max-width: 620px; padding-left: 1.5em; line-height: 1.5;' }).append(
+            $('<li>').text(t`Use the Create Adventure option. The most "powerful" option. Creates an initial world and optionally also your character. Can connect your character card (PC Card) background to the world it creates.`),
+            $('<li>').text(t`Instant Action. The simplest option if you don't want to also create a world. Simply choose a genre, roll a name, and optionally give a starting premise.`),
+            $('<li>').text(t`Use the Character Creator. Allows granular control over your character. Can be combined with Create Adventure, using CA to create your world, and only afterward creating your character through the Character Creator.`),
+            $('<li>').text(t`Other Ways to Begin: Another way to create a character. Less detailed than the Character Creator proper, but more than Instant Action.`),
+        ),
         $('<div>', { class: 'flex-container justifyCenter' }).append(choose, start),
     );
     chatElement.prepend(panel);
@@ -9922,7 +9927,7 @@ export async function doNewChat({ deleteCurrentChat = false } = {}) {
     }
 }
 
-async function startBlankChat({ confirm = false } = {}) {
+export async function startBlankChat({ confirm = false } = {}) {
     if (is_send_press || is_group_generating || menu_type === 'create') return false;
     const view = getChatViewSignal();
     const narrator = characters[this_chid];

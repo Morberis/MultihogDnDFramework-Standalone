@@ -43,4 +43,19 @@ describe('server-owned module editor', () => {
         chat = { ...chat, chatId: 'chat-b' };
         expect(() => assertUtilityEditorContext(captured, dependencies)).toThrow('editor context changed');
     });
+    it('allows ignoring unrelated global-config revision bumps while still guarding chat and campaign revisions', () => {
+        let globalRevision = 3;
+        let chat = { state: 'loaded', chatId: 'chat-a', revision: 9 };
+        let campaign = { scopeId: 'chat-a', revision: 7 };
+        const dependencies = {
+            identity: () => chat,
+            read: name => name === 'global-config' ? { revision: globalRevision, value: {} } : campaign,
+        };
+        const captured = captureUtilityEditorContext(dependencies);
+        globalRevision = 4;
+        expect(() => assertUtilityEditorContext(captured, dependencies)).toThrow('editor context changed');
+        expect(() => assertUtilityEditorContext(captured, { ...dependencies, ignoreGlobalRevision: true })).not.toThrow();
+        campaign = { scopeId: 'chat-a', revision: 8 };
+        expect(() => assertUtilityEditorContext(captured, { ...dependencies, ignoreGlobalRevision: true })).toThrow('editor context changed');
+    });
 });
