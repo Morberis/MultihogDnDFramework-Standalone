@@ -3,6 +3,7 @@ import { getChatIdentity, getChatViewSignal, setLoadedChatIdentity } from './cha
 import { listGenerationProfiles } from './multihog/generation-profile-client.js';
 import { isCombatMemoActive } from './multihog/combat-state.js';
 import { readCompletionModel } from './multihog/completion-model.js';
+import { OPENAI_API_FORMATS, normalizeApiFormat, readApiFormat, resolveCustomEndpointUrl, supportsResponsesApiFormat } from './multihog/api-format.js';
 import { getCompletionMediaSupport } from './multihog/completion-media.js';
 import { flushNativeSettingsSource } from './native-settings-source.js';
 
@@ -170,19 +171,21 @@ export function buildGenerationProfileDraft(connection = {}) {
     const endpoint = String(connection.endpoint || settings.custom_url || '').trim();
     if (mapping.provider === 'custom' && !endpoint) return null;
     const config = { model, stream: true };
+    const apiFormat = supportsResponsesApiFormat(mapping.provider)
+        ? normalizeApiFormat(connection.apiFormat ?? readApiFormat(settings, source))
+        : OPENAI_API_FORMATS.CHAT_COMPLETIONS;
+    if (apiFormat === OPENAI_API_FORMATS.RESPONSES) {
+        config.apiFormat = OPENAI_API_FORMATS.RESPONSES;
+    }
     const media = connection.mediaCapabilities ?? getCompletionMediaSupport(source, model);
     if (media.image === true) config.inlineImages = true;
     if (media.audio === true) config.inlineAudio = true;
     if (media.video === true && mapping.provider === 'openrouter') config.inlineVideo = true;
     if (mapping.provider === 'custom') {
         try {
-            const url = new URL(endpoint);
-            const pathname = url.pathname.replace(/\/+$/, '');
-            // Native Custom settings specify an API base. Explicit profile endpoints are already complete.
-            if (!connection.endpoint && !pathname.endsWith('/chat/completions')) {
-                url.pathname = pathname + '/chat/completions';
-            }
-            config.endpoint = url.toString();
+            config.endpoint = connection.endpoint
+                ? new URL(endpoint).toString()
+                : resolveCustomEndpointUrl(endpoint, apiFormat);
         } catch {
             return null;
         }

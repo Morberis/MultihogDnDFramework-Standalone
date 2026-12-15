@@ -4,6 +4,7 @@ import { getTextGenServer, createTextGenGenerationData, setting_names, textgener
 import { extractReasoningFromData } from './reasoning.js';
 import { formatInstructModeChat, formatInstructModePrompt, getInstructStoppingSequences } from './instruct-mode.js';
 import { getStreamingReply, tryParseStreamingError, createGenerationParameters, settingsToUpdate, oai_settings } from './openai.js';
+import { OPENAI_API_FORMATS, normalizeApiFormat, readApiFormat, supportsResponsesApiFormat } from './multihog/api-format.js';
 import EventSourceStream from './sse-stream.js';
 
 // #region Type Definitions
@@ -440,6 +441,19 @@ export class ChatCompletionService {
             ...props,
         };
 
+        if (supportsResponsesApiFormat(chat_completion_source)) {
+            const apiFormat = props.api_format !== undefined
+                ? normalizeApiFormat(props.api_format)
+                : readApiFormat(oai_settings, chat_completion_source);
+            if (apiFormat === OPENAI_API_FORMATS.RESPONSES) {
+                payload.api_format = OPENAI_API_FORMATS.RESPONSES;
+            } else {
+                delete payload.api_format;
+            }
+        } else {
+            delete payload.api_format;
+        }
+
         // Remove undefined values to avoid API errors
         Object.keys(payload).forEach(key => {
             if (payload[key] === undefined) {
@@ -579,6 +593,9 @@ export class ChatCompletionService {
             const settingToUpdate = settingsToUpdate[key];
             if (!settingToUpdate) continue;
             settings[settingToUpdate[1]] = value;
+        }
+        if (overridePayload.chat_completion_source) {
+            settings.chat_completion_source = overridePayload.chat_completion_source;
         }
 
         // Ensure api-url is properly applied for all sources that accept it

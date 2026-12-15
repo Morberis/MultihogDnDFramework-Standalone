@@ -50,7 +50,14 @@ export function readPromptInspection(repository, chats, input, { readSecret, dir
         providerAccounting: readProviderAccounting(repository.database, 'generation', row.source_run_id),
         messages: composeNarratorMessages(snapshot),
         contributions: snapshot.contributions.map(({ kind, content }) => ({ kind, content })),
-        toolTranscript: readNarratorToolResults(repository.database, row.source_run_id),
+        toolTranscript: readNarratorToolResults(repository.database, row.source_run_id).map(({ call, result }) => {
+            if (!call || typeof call !== 'object' || !Object.hasOwn(call, 'providerContinuity')) {
+                return { call, result };
+            }
+            const safeCall = { ...call };
+            delete safeCall.providerContinuity;
+            return { call: safeCall, result };
+        }),
         scope: 'Initial composed Narrator prompt and committed tool transcript. Request metrics cover retained provider rounds; reference text counts are estimates. Reported usage includes provider framing/media when available. Request bodies for later rounds are not retained.',
     }, secrets);
 }

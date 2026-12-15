@@ -2528,6 +2528,13 @@
                                 For privacy reasons, your API key will be hidden after you click 'Connect'.
                             </div>
                             <div>
+                                <h4 data-i18n="API Format">API Format</h4>
+                                <select id="openai_api_format">
+                                    <option value="chat_completions" data-i18n="Chat Completions">Chat Completions</option>
+                                    <option value="responses" data-i18n="Responses">Responses</option>
+                                </select>
+                            </div>
+                            <div>
                                 <h4 data-i18n="OpenAI Model">OpenAI Model</h4>
                                 <select id="model_openai_select">
                                     <optgroup label="GPT-5.6">
@@ -2683,6 +2690,13 @@
                             </div>
                             <div data-for="api_key_openrouter" class="neutral_warning" data-i18n="For privacy reasons, your API key will be hidden after you click 'Connect'.">
                                 For privacy reasons, your API key will be hidden after you click 'Connect'.
+                            </div>
+                            <div>
+                                <h4 data-i18n="API Format">API Format</h4>
+                                <select id="openrouter_api_format">
+                                    <option value="chat_completions" data-i18n="Chat Completions">Chat Completions</option>
+                                    <option value="responses" data-i18n="Responses">Responses</option>
+                                </select>
                             </div>
                             <div>
                                 <h4 data-i18n="OpenRouter Model">OpenRouter Model</h4>
@@ -3267,6 +3281,13 @@
                             </div>
                         </form>
                         <form id="custom_form" data-source="custom">
+                            <div>
+                                <h4 data-i18n="API Format">API Format</h4>
+                                <select id="custom_api_format">
+                                    <option value="chat_completions" data-i18n="Chat Completions">Chat Completions</option>
+                                    <option value="responses" data-i18n="Responses">Responses</option>
+                                </select>
+                            </div>
                             <h4 data-i18n="Custom Endpoint (Base URL)">Custom Endpoint (Base URL)</h4>
                             <div class="flex-container">
                                 <input id="custom_api_url_text" class="text_pole wide100p" value="" autocomplete="off" data-i18n="[placeholder]Example: http://localhost:1234/v1" placeholder="Example: http://localhost:1234/v1">
@@ -3274,7 +3295,7 @@
                             <div>
                                 <small>
                                     <span data-i18n="Doesn't work? Try adding">Doesn't work? Try adding</span> <code>/v1</code> <span data-i18n="at the end!">at the end!</span>
-                                    <b data-i18n="completions note prefix"></b><code>/chat/completions</code> <b data-i18n="suffix will be added automatically.">suffix will be added automatically.</b>
+                                    <b data-i18n="completions note prefix"></b><code>/chat/completions</code> or <code>/responses</code> <b data-i18n="suffix will be added automatically.">suffix will be added automatically.</b>
                                 </small>
                             </div>
                             <h4>

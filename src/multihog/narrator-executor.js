@@ -55,6 +55,7 @@ function appendToolMessages(messages, call, result) {
         {
             role: 'assistant',
             content: call.assistantContent || '',
+            ...(call.providerContinuity ? { providerContinuity: call.providerContinuity } : {}),
             tool_calls: [{
                 id: call.id || call.name,
                 type: 'function',
@@ -334,6 +335,7 @@ export async function executeNarratorJob({
         let roundReasoningStart = null;
         let roundReasoningEnd = null;
         let finishReason;
+        let roundProviderContinuity = null;
         try {
             for await (const event of provider.dispatch(request)) {
                 if (repository.getGenerationRun(run.id).status === 'aborted') return { status: 'aborted' };
@@ -364,6 +366,9 @@ export async function executeNarratorJob({
                     pendingTools.push(event);
                 } else if (event.type === 'done') {
                     finishReason = event.finishReason;
+                    if (event.providerContinuity) {
+                        roundProviderContinuity = event.providerContinuity;
+                    }
                 }
             }
         } catch (error) {
@@ -392,7 +397,12 @@ export async function executeNarratorJob({
         const roundReasoningDuration = roundReasoningStart === null ? 0 : Math.max(0, roundReasoningEnd - roundReasoningStart);
         const roundInvocations = [];
         for (const [toolIndex, pending] of pendingTools.entries()) {
-            const call = { ...pending, id: pending.id || `${run.id}:${round}:${toolIndex}`, assistantContent };
+            const call = {
+                ...pending,
+                id: pending.id || `${run.id}:${round}:${toolIndex}`,
+                assistantContent,
+                ...(toolIndex === 0 && roundProviderContinuity ? { providerContinuity: roundProviderContinuity } : {}),
+            };
             const handler = activeTools[call.name];
             if (!handler && call.name === BENCH_TOOL_NAME) {
                 throw new MultihogStateError('Bench tool calls require Tool Call mode.', 'BENCH_TOOL_UNAVAILABLE', 409);
@@ -426,6 +436,7 @@ export async function executeNarratorJob({
                         ...(roundInvocations.length ? {} : {
                             assistantContent,
                             ...(roundReasoning ? { reasoning: roundReasoning, reasoningDuration: roundReasoningDuration } : {}),
+                            ...(roundProviderContinuity ? { providerContinuity: roundProviderContinuity } : {}),
                         }),
                         ...(call.signature ? { signature: call.signature } : {}),
                     },

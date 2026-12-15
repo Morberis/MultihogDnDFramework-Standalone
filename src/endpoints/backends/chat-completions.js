@@ -7,6 +7,20 @@ import fetch from 'node-fetch';
 import urlJoin from 'url-join';
 
 import {
+    OPENAI_API_FORMATS,
+    normalizeApiFormat,
+    resolveResponsesEndpointUrl,
+    supportsResponsesApiFormat,
+} from '../../../public/scripts/multihog/api-format.js';
+import {
+    buildResponsesRequestBody,
+    createResponsesStreamDecoder,
+    createResponsesToChatSseTranslator,
+    decodeResponsesJsonPayload,
+    parseSseFrameWithEvent,
+    responsesDecodedToChatCompletionJson,
+} from '../../openai-responses-adapter.js';
+import {
     AIMLAPI_HEADERS,
     AZURE_OPENAI_KEYS,
     CHAT_COMPLETION_SOURCES,
@@ -2108,7 +2122,216 @@ router.post('/status', async function (request, statusResponse) {
     }
 });
 
-router.post('/generate', async function (request, response) {
+function openChatCompletionsSseResponse(response) {
+    if (!response.headersSent) {
+        response.status(200);
+        response.setHeader('Content-Type', 'text/event-stream');
+        response.setHeader('Cache-Control', 'no-cache');
+        response.setHeader('Connection', 'keep-alive');
+        response.flushHeaders?.();
+    }
+}
+
+export async function sendResponsesBackendRequest(request, response, { apiUrl, apiKey, headers = {}, bodyParams = {}, fetchImpl = fetch } = {}) {
+    if (!apiUrl) {
+        return response.status(400).send({ error: { message: 'Endpoint URL is required for Responses API.' } });
+    }
+    const source = request.body.chat_completion_source;
+    const model = request.body.model;
+    const endpointUrl = resolveResponsesEndpointUrl(apiUrl, { provider: source });
+    const stream = Boolean(request.body.stream);
+    const responsesBody = buildResponsesRequestBody({
+        provider: source,
+        model,
+        messages: request.body.messages,
+        tools: request.body.tools,
+        toolChoice: request.body.tool_choice,
+        stream,
+        maxTokens: request.body.max_completion_tokens ?? request.body.max_tokens,
+        temperature: request.body.temperature,
+        topP: request.body.top_p,
+        topK: request.body.top_k,
+        responseFormat: bodyParams.response_format,
+        jsonSchema: !bodyParams.response_format ? request.body.json_schema : undefined,
+        reasoning: {
+            effort: bodyParams.reasoning_effort ?? bodyParams.reasoning?.effort ?? request.body.reasoning_effort,
+            ...(bodyParams.reasoning?.exclude !== undefined
+                ? { exclude: bodyParams.reasoning.exclude }
+                : { exclude: !request.body.include_reasoning }),
+        },
+        includeReasoning: Boolean(request.body.include_reasoning),
+        verbosity: bodyParams.verbosity ?? request.body.verbosity,
+        openrouterProvider: bodyParams.provider,
+        openrouterPlugins: bodyParams.plugins,
+        user: bodyParams.user,
+    });
+
+    if (source === CHAT_COMPLETION_SOURCES.CUSTOM) {
+        mergeObjectWithYaml(responsesBody, request.body.custom_include_body);
+        excludeKeysByYaml(responsesBody, request.body.custom_exclude_body);
+    }
+
+    const controller = new AbortController();
+    request.socket?.removeAllListeners?.('close');
+    request.socket?.on?.('close', function () {
+        controller.abort();
+    });
+
+    const config = {
+        method: 'post',
+        headers: {
+            'Content-Type': 'application/json',
+            ...(apiKey ? { 'Authorization': 'Bearer ' + apiKey } : {}),
+            ...headers,
+        },
+        body: JSON.stringify(responsesBody),
+        signal: controller.signal,
+    };
+
+    console.debug('Responses API request:', responsesBody);
+    const fetchResponse = await fetchImpl(endpointUrl, config);
+
+    if (!fetchResponse.ok) {
+        const responseText = await fetchResponse.text().catch(() => '');
+        const errorData = tryParse(responseText);
+        if (stream) {
+            const statusCode = fetchResponse.status === 401 ? 400 : fetchResponse.status;
+            response.statusCode = statusCode;
+            response.statusMessage = fetchResponse.statusText || '';
+            console.warn(`Responses streaming request failed with status ${fetchResponse.status} ${fetchResponse.statusText}: ${responseText || 'Unknown error occurred'}`);
+            response.end(responseText, 'utf-8');
+            return;
+        }
+        const message = errorData?.error?.message || fetchResponse.statusText || 'Unknown error occurred';
+        const quota_error = fetchResponse.status === 429 && errorData?.error?.type === 'insufficient_quota';
+        console.error('Responses API request error:', message, responseText);
+        if (!response.headersSent) {
+            response.send({ error: { message }, quota_error });
+        } else if (!response.writableEnded) {
+            response.end(responseText);
+        }
+        return;
+    }
+
+    const contentType = fetchResponse.headers?.get?.('content-type') || '';
+    const isJsonResponse = !stream || /application\/json/i.test(contentType);
+
+    if (isJsonResponse) {
+        const rawText = await fetchResponse.text();
+        const json = tryParse(rawText);
+        if (!json) {
+            if (stream) {
+                openChatCompletionsSseResponse(response);
+                const translator = createResponsesToChatSseTranslator({ model });
+                response.write(translator.formatError('Provider sent invalid completion data.'));
+                response.end();
+                return;
+            }
+            return response.status(502).send({ error: { message: 'Provider sent invalid completion data.' } });
+        }
+        try {
+            const decoded = decodeResponsesJsonPayload(json, { provider: source, model });
+            if (!stream) {
+                console.debug('Responses API response:', json);
+                return response.send(responsesDecodedToChatCompletionJson(decoded, { model }));
+            }
+            openChatCompletionsSseResponse(response);
+            const translator = createResponsesToChatSseTranslator({
+                model: decoded.model || model,
+                id: decoded.id,
+                created: decoded.created,
+            });
+            if (decoded.reasoning) {
+                for (const chunk of translator.formatEvent({ type: 'reasoning', text: decoded.reasoning })) {
+                    response.write(chunk);
+                }
+            }
+            if (decoded.text) {
+                for (const chunk of translator.formatEvent({ type: 'delta', text: decoded.text })) {
+                    response.write(chunk);
+                }
+            }
+            for (const call of decoded.toolCalls) {
+                for (const chunk of translator.formatEvent({ type: 'tool_call', ...call })) {
+                    response.write(chunk);
+                }
+            }
+            for (const chunk of translator.formatEvent({ type: 'done', finishReason: decoded.finishReason }, decoded.rawUsage)) {
+                response.write(chunk);
+            }
+            response.end();
+            return;
+        } catch (error) {
+            if (!stream) {
+                return response.send({ error: { message: error.message } });
+            }
+            openChatCompletionsSseResponse(response);
+            const translator = createResponsesToChatSseTranslator({ model });
+            if (!response.writableEnded) {
+                response.write(translator.formatError(error.message));
+                response.end();
+            }
+            return;
+        }
+    }
+
+    openChatCompletionsSseResponse(response);
+    const decoder = createResponsesStreamDecoder({ provider: source, model });
+    const translator = createResponsesToChatSseTranslator({ model });
+    const textDecoder = new TextDecoder('utf-8');
+    let buffer = '';
+
+    const writeEvents = (events) => {
+        const rawUsage = decoder.getState().rawUsage;
+        for (const event of events) {
+            for (const chunk of translator.formatEvent(event, rawUsage)) {
+                if (!response.writableEnded) {
+                    response.write(chunk);
+                }
+            }
+        }
+    };
+
+    try {
+        if (!fetchResponse.body) {
+            throw new Error('Provider stream has no body.');
+        }
+        for await (const chunk of fetchResponse.body) {
+            if (controller.signal.aborted) break;
+            buffer += typeof chunk === 'string' ? chunk : textDecoder.decode(chunk, { stream: true });
+            const parts = buffer.split(/\r?\n\r?\n/);
+            buffer = parts.pop() ?? '';
+            for (const part of parts) {
+                const frame = parseSseFrameWithEvent(part);
+                if (!frame) continue;
+                if (frame.done) break;
+                writeEvents(decoder.push(frame.event, frame.payload));
+            }
+        }
+        if (!controller.signal.aborted) {
+            buffer += textDecoder.decode();
+            if (buffer.trim()) {
+                const frame = parseSseFrameWithEvent(buffer);
+                if (frame && !frame.done) {
+                    writeEvents(decoder.push(frame.event, frame.payload));
+                }
+            }
+            decoder.finish();
+        }
+        if (!response.writableEnded) {
+            response.end();
+        }
+    } catch (error) {
+        if (!controller.signal.aborted && !response.writableEnded) {
+            response.write(translator.formatError(error.message));
+            response.end();
+        } else if (!response.writableEnded) {
+            response.end();
+        }
+    }
+}
+
+export async function handleChatCompletionsGenerate(request, response, { fetchImpl = fetch } = {}) {
     try {
         if (!request.body) return response.status(400).send({ error: true });
 
@@ -2463,6 +2686,20 @@ router.post('/generate', async function (request, response) {
             return response.status(400).send({ error: true });
         }
 
+        const useResponses = !isTextCompletion
+            && supportsResponsesApiFormat(request.body.chat_completion_source)
+            && normalizeApiFormat(request.body.api_format) === OPENAI_API_FORMATS.RESPONSES;
+
+        if (useResponses) {
+            return await sendResponsesBackendRequest(request, response, {
+                apiUrl,
+                apiKey,
+                headers,
+                bodyParams,
+                fetchImpl,
+            });
+        }
+
         // Add custom stop sequences
         if (Array.isArray(request.body.stop) && request.body.stop.length > 0) {
             bodyParams['stop'] = request.body.stop;
@@ -2529,7 +2766,7 @@ router.post('/generate', async function (request, response) {
 
         console.debug('Chat Completion request:', requestBody);
 
-        const fetchResponse = await fetch(endpointUrl, config);
+        const fetchResponse = await fetchImpl(endpointUrl, config);
 
         if (request.body.stream) {
             console.info('Streaming request in progress');
@@ -2569,7 +2806,9 @@ router.post('/generate', async function (request, response) {
             response.end();
         }
     }
-});
+}
+
+router.post('/generate', (request, response) => handleChatCompletionsGenerate(request, response));
 
 const multimodalModels = express.Router();
 

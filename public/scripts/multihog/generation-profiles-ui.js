@@ -42,7 +42,8 @@ export async function showGenerationProfiles() {
             let pendingReplacement = null;
             const row = document.createElement('div');
             const summary = document.createElement('p');
-            summary.textContent = `${profile.name} — ${profile.provider} / ${profile.config.model || '(no model)'} (revision ${profile.revision})`;
+            const formatLabel = profile.config?.apiFormat === 'responses' ? ' (Responses)' : '';
+            summary.textContent = `${profile.name} — ${profile.provider}${formatLabel} / ${profile.config.model || '(no model)'} (revision ${profile.revision})`;
             row.append(summary);
             action(row, 'Rename', async () => {
                 const value = await callGenericPopup('Rename this saved profile', POPUP_TYPE.INPUT, profile.name);

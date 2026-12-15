@@ -7,6 +7,20 @@ import crypto from 'node:crypto';
 import { measureProviderRequest, normalizeProviderUsage } from './provider-accounting.js';
 import { observeProviderUsage } from './provider-usage-observer.js';
 import { sanitizeProviderErrorBody } from './provider-error-body.js';
+import {
+    OPENAI_API_FORMATS,
+    normalizeApiFormat,
+    resolveResponsesEndpointUrl,
+    supportsResponsesApiFormat,
+} from '../../public/scripts/multihog/api-format.js';
+import {
+    buildResponsesRequestBody,
+    createResponsesStreamDecoder,
+    decodeResponsesJsonPayload,
+    parseSseFrameWithEvent,
+    redactResponsesBodyForTrace,
+    stripProviderContinuityFromMessages,
+} from '../openai-responses-adapter.js';
 
 const PROVIDER_CHAT_URLS = Object.freeze({
     openai: 'https://api.openai.com/v1/chat/completions',
@@ -147,11 +161,15 @@ export function resolveProviderEndpoint(profile) {
     const provider = String(snapshot.provider || '').trim().toLowerCase();
     const config = asObject(snapshot.config);
     const configured = String(config.endpoint || config.chatUrl || '').trim();
-    if (configured) return configured;
+    const useResponses = supportsResponsesApiFormat(provider)
+        && normalizeApiFormat(config.apiFormat) === OPENAI_API_FORMATS.RESPONSES;
+    if (configured) {
+        return useResponses ? resolveResponsesEndpointUrl(configured, { provider }) : configured;
+    }
     if (!provider || provider === 'unconfigured') {
         throw new MultihogStateError('Generation has no provider configured.', 'PROVIDER_UNCONFIGURED', 409);
     }
-    const url = PROVIDER_CHAT_URLS[provider];
+    const url = useResponses ? resolveResponsesEndpointUrl('', { provider }) : PROVIDER_CHAT_URLS[provider];
     if (url === undefined) {
         throw new MultihogStateError(`Unsupported generation provider: ${provider}.`, 'PROVIDER_UNSUPPORTED', 400);
     }
@@ -181,9 +199,50 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
         && !String(headers.Authorization || '').replace(/^Bearer\s+/i, '').trim()) {
         throw new MultihogStateError('Generation profile is missing an API key reference.', 'PROVIDER_SECRET_MISSING', 409);
     }
+    const requestTools = tools.length ? tools : (Array.isArray(config.tools) ? config.tools : []);
+    const useResponses = supportsResponsesApiFormat(provider)
+        && normalizeApiFormat(config.apiFormat) === OPENAI_API_FORMATS.RESPONSES;
+    if (useResponses) {
+        const maxTokens = config.max_tokens != null && Number.isFinite(Number(config.max_tokens)) && Number(config.max_tokens) > 0
+            ? Math.min(Number(config.max_tokens), MAX_COMPLETION_TOKENS)
+            : undefined;
+        const reasoning = normalizeProviderReasoning(config.reasoning);
+        const body = buildResponsesRequestBody({
+            provider,
+            model,
+            messages: messages || [],
+            tools: requestTools,
+            stream: stream == null ? true : Boolean(stream),
+            maxTokens,
+            temperature: config.temperature,
+            topP: config.top_p,
+            topK: config.top_k,
+            responseFormat: responseFormat || config.response_format,
+            reasoning,
+            includeReasoning: config.includeReasoning ?? (reasoning.exclude !== undefined ? !reasoning.exclude : false),
+            verbosity: config.verbosity,
+            openrouterProvider: config.provider,
+        });
+        return {
+            url,
+            headers,
+            body,
+            apiFormat: OPENAI_API_FORMATS.RESPONSES,
+            publicRequest: {
+                url,
+                provider: snapshot.provider,
+                model,
+                apiFormat: OPENAI_API_FORMATS.RESPONSES,
+                stream: body.stream,
+                messageCount: (messages || []).length,
+                toolCount: requestTools.length,
+            },
+        };
+    }
+    const cleanMessages = stripProviderContinuityFromMessages(messages || []);
     const body = {
         model,
-        messages,
+        messages: cleanMessages,
         stream: stream == null ? true : Boolean(stream),
     };
     if (config.temperature != null) body.temperature = Number(config.temperature);
@@ -204,7 +263,6 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
     } else if (provider === 'custom' && reasoning.effort) {
         body.reasoning_effort = reasoning.effort;
     }
-    const requestTools = tools.length ? tools : (Array.isArray(config.tools) ? config.tools : []);
     if (requestTools.length) body.tools = requestTools;
     if (body.stream && provider === 'openai') body.stream_options = { include_usage: true };
     return {
@@ -216,7 +274,7 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
             provider: snapshot.provider,
             model,
             stream: body.stream,
-            messageCount: messages.length,
+            messageCount: cleanMessages.length,
             toolCount: requestTools.length,
         },
     };
@@ -268,18 +326,6 @@ function redactCompletionEvent(event, secrets) {
     return Object.fromEntries(Object.entries(event).map(([key, value]) => [key, key === 'type' ? value : redactSecrets(value, secrets)]));
 }
 
-function parseSseFrame(frame) {
-    const data = frame.split(/\r?\n/)
-        .filter(line => line.startsWith('data:'))
-        .map(line => line.slice(5).trim())
-        .join('\n');
-    if (!data) return null; // Comments and heartbeat events have no data.
-    if (data === '[DONE]') return SSE_DONE;
-    try { return JSON.parse(data); } catch {
-        throw new MultihogStateError('Provider sent invalid stream data.', 'PROVIDER_STREAM_INVALID', 502);
-    }
-}
-
 function verifyCompletionPayload(payload, secrets) {
     if (payload?.error) {
         throw new MultihogStateError(redactSecrets(String(payload.error.message || 'Provider rejected the request.'), secrets),
@@ -290,7 +336,7 @@ function verifyCompletionPayload(payload, secrets) {
     }
 }
 
-async function* readSse(response, onActivity) {
+async function* readSseEvents(response, onActivity) {
     const stream = response.body;
     if (!stream) throw new MultihogStateError('Provider stream has no body.', 'PROVIDER_STREAM_INCOMPLETE', 502);
     // Native fetch yields Uint8Array, not Buffer. Keep decoder state across
@@ -306,18 +352,24 @@ async function* readSse(response, onActivity) {
             const parts = buffer.split(/\r?\n\r?\n/);
             buffer = parts.pop() ?? '';
             for (const part of parts) {
-                const payload = parseSseFrame(part);
-                if (payload != null) yield payload;
-                if (payload === SSE_DONE) return;
+                const frame = parseSseFrameWithEvent(part);
+                if (frame != null) yield frame;
+                if (frame?.done) return;
             }
         }
         // Some compatible endpoints omit the last blank line. Do not drop a valid
         // terminal frame, but never infer completion from transport EOF alone.
         buffer += decoder.decode();
-        const payload = parseSseFrame(buffer);
-        if (payload != null) yield payload;
+        const frame = parseSseFrameWithEvent(buffer);
+        if (frame != null) yield frame;
     } finally {
         if (stream.cancel && !stream.locked) void stream.cancel().catch(() => {});
+    }
+}
+
+async function* readSse(response, onActivity) {
+    for await (const frame of readSseEvents(response, onActivity)) {
+        yield frame.done ? SSE_DONE : frame.payload;
     }
 }
 
@@ -346,6 +398,17 @@ function redactedEndpoint(value) {
 /** Show request text and shape without credentials or inline media bytes. */
 export function providerRequestTrace(request, prepared, secrets = {}) {
     const body = prepared?.body || {};
+    if (Array.isArray(body.input)) {
+        return redactSecrets({
+            purpose: String(request?.purpose || 'generation'),
+            runId: request?.runId || null,
+            jobId: request?.jobId || null,
+            url: redactedEndpoint(prepared?.url),
+            provider: prepared?.publicRequest?.provider || null,
+            model: prepared?.publicRequest?.model || null,
+            body: redactResponsesBodyForTrace(body),
+        }, secrets);
+    }
     const messages = body.messages?.map(message => Array.isArray(message.content) ? {
         ...message,
         content: message.content.map(part => {
@@ -374,9 +437,43 @@ function terminalText(text) {
 }
 
 export function formatProviderRequestTrace(trace) {
-    const { body: { messages, ...body }, ...metadata } = trace;
-    const blocks = [color.cyan(`[Multihog Generation] ${terminalText(metadata.purpose)} provider request`),
-        terminalText(JSON.stringify({ ...metadata, body }, null, 2))];
+    const { body: rawBody, ...metadata } = trace;
+    if (Array.isArray(rawBody?.input)) {
+        const { input, instructions, ...body } = rawBody;
+        const blocks = [color.cyan(`[Multihog Generation] ${terminalText(metadata.purpose)} provider request`),
+            terminalText(JSON.stringify({ ...metadata, body }, null, 2))];
+        if (typeof instructions === 'string' && instructions) {
+            blocks.push([
+                color.cyan('--- Instructions ---'),
+                color.green(terminalText(instructions)),
+            ].join('\n'));
+        }
+        for (const [index, item] of input.entries()) {
+            const label = item?.role || item?.type || 'unknown';
+            const { content, ...fields } = item || {};
+            delete fields.role;
+            const lines = [color.cyan(`--- Input ${index + 1} · ${terminalText(String(label))} ---`)];
+            if (Object.keys(fields).length) lines.push(terminalText(JSON.stringify(fields, null, 2)));
+            if (Array.isArray(content)) {
+                for (const part of content) {
+                    if (['text', 'input_text', 'output_text'].includes(part?.type) && typeof part.text === 'string') {
+                        const { type, text, ...options } = part;
+                        if (Object.keys(options).length) lines.push(terminalText(JSON.stringify({ type, ...options }, null, 2)));
+                        lines.push(color.green(terminalText(text)));
+                    } else lines.push(terminalText(JSON.stringify(part ?? null, null, 2)));
+                }
+            } else if (typeof content === 'string') {
+                lines.push(color.green(terminalText(content)));
+            } else if (content !== undefined) {
+                lines.push(terminalText(JSON.stringify(content, null, 2)));
+            }
+            blocks.push(lines.join('\n'));
+        }
+        return blocks.join('\n\n');
+    }
+    const { body: { messages, ...body }, ...restMetadata } = trace;
+    const blocks = [color.cyan(`[Multihog Generation] ${terminalText(restMetadata.purpose)} provider request`),
+        terminalText(JSON.stringify({ ...restMetadata, body }, null, 2))];
     for (const [index, message] of (messages || []).entries()) {
         const { role, content, ...fields } = message;
         const lines = [color.cyan(`--- Message ${index + 1} · ${terminalText(String(role ?? 'unknown'))} ---`)];
@@ -546,6 +643,35 @@ export function createProviderDispatcher({
                     } catch {
                         throw new MultihogStateError('Provider sent invalid completion data.', 'PROVIDER_RESPONSE_INVALID', 502);
                     }
+                    if (prepared.apiFormat === OPENAI_API_FORMATS.RESPONSES) {
+                        let decoded;
+                        try {
+                            decoded = decodeResponsesJsonPayload(payload, {
+                                provider: prepared.publicRequest.provider,
+                                model: prepared.publicRequest.model,
+                            });
+                        } catch (error) {
+                            throw new MultihogStateError(
+                                redactSecrets(error.message, secrets),
+                                error.code || 'PROVIDER_DISPATCH_FAILED',
+                                error.status || 502,
+                            );
+                        }
+                        usage = normalizeProviderUsage(decoded.rawUsage);
+                        invalidUsage = decoded.rawUsage != null && !usage;
+                        completed = true;
+                        if (decoded.text) yield redactCompletionEvent({ type: 'delta', text: decoded.text }, secrets);
+                        if (decoded.reasoning) yield redactCompletionEvent({ type: 'reasoning', text: decoded.reasoning }, secrets);
+                        for (const call of decoded.toolCalls) {
+                            yield redactCompletionEvent({ type: 'tool_call', ...call }, secrets);
+                        }
+                        yield {
+                            type: 'done',
+                            finishReason: redactSecrets(decoded.finishReason, secrets),
+                            ...(decoded.providerContinuity ? { providerContinuity: decoded.providerContinuity } : {}),
+                        };
+                        return;
+                    }
                     verifyCompletionPayload(payload, secrets);
                     usage = normalizeProviderUsage(payload.usage);
                     invalidUsage = payload.usage != null && !usage;
@@ -555,6 +681,74 @@ export function createProviderDispatcher({
                     const message = payload?.choices?.[0]?.message || {};
                     completed = true;
                     for (const event of completionEvents(message, payload?.choices?.[0]?.finish_reason)) yield redactCompletionEvent(event, secrets);
+                    return;
+                }
+                if (prepared.apiFormat === OPENAI_API_FORMATS.RESPONSES) {
+                    const decoder = createResponsesStreamDecoder({
+                        provider: prepared.publicRequest.provider,
+                        model: prepared.publicRequest.model,
+                    });
+                    const redactText = createStreamRedactor(secrets);
+                    const redactReasoning = createStreamRedactor(secrets);
+                    function* flushStreamRedactors() {
+                        const text = redactText('', true);
+                        const reasoning = redactReasoning('', true);
+                        if (text) yield { type: 'delta', text };
+                        if (reasoning) yield { type: 'reasoning', text: reasoning };
+                    }
+                    if (sink && response.body) observation = observeProviderUsage(response.body, record);
+                    for await (const frame of readSseEvents(observation || response, touch)) {
+                        if (frame.done) break;
+                        let events;
+                        try {
+                            events = decoder.push(frame.event, frame.payload);
+                        } catch (error) {
+                            throw new MultihogStateError(
+                                redactSecrets(error.message, secrets),
+                                error.code || 'PROVIDER_DISPATCH_FAILED',
+                                error.status || 502,
+                            );
+                        }
+                        const hasDone = events.some(item => item.type === 'done');
+                        if (hasDone) {
+                            for (const item of events) {
+                                if (item.type === 'delta' && item.text) {
+                                    const text = redactText(item.text);
+                                    if (text) yield { type: 'delta', text };
+                                } else if (item.type === 'reasoning' && item.text) {
+                                    const text = redactReasoning(item.text);
+                                    if (text) yield { type: 'reasoning', text };
+                                }
+                            }
+                            yield* flushStreamRedactors();
+                            for (const item of events) {
+                                if (item.type === 'tool_call') {
+                                    yield redactCompletionEvent(item, secrets);
+                                } else if (item.type === 'done') {
+                                    completed = true;
+                                    yield {
+                                        type: 'done',
+                                        finishReason: redactSecrets(item.finishReason, secrets),
+                                        ...(item.providerContinuity ? { providerContinuity: item.providerContinuity } : {}),
+                                    };
+                                    return;
+                                }
+                            }
+                        } else {
+                            for (const item of events) {
+                                if (item.type === 'delta' && item.text) {
+                                    const text = redactText(item.text);
+                                    if (text) yield { type: 'delta', text };
+                                } else if (item.type === 'reasoning' && item.text) {
+                                    const text = redactReasoning(item.text);
+                                    if (text) yield { type: 'reasoning', text };
+                                } else if (item.type === 'tool_call') {
+                                    yield redactCompletionEvent(item, secrets);
+                                }
+                            }
+                        }
+                    }
+                    decoder.finish();
                     return;
                 }
                 let toolCalls = [];

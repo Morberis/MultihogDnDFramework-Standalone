@@ -89,9 +89,16 @@ export async function executeCompanionStep({ repository, chats, run, provider, r
     actions.forEach(validateAction);
     if (!actions.length) return finish(fallback.visibleText || '(No response from the model.)');
     if (progress.actionCount + actions.length > 4) return finish(`${progress.results.length ? `${formatCompanionActionReceipt(progress.results)}\n\n` : ''}I stopped before running more commands because this request exceeded the Companion action limit. Please split it into smaller requests.`);
-    const assistant = native ? { role: 'assistant', content: output.content || null, tool_calls: [{ id: output.toolCall.id,
-        type: 'function', function: { name: native.name, arguments: JSON.stringify(companionActionArgs(native)) } }] }
-        : { role: 'assistant', content: output.content };
+    const assistant = native ? {
+        role: 'assistant',
+        content: output.content || null,
+        ...(output.providerContinuity ? { providerContinuity: output.providerContinuity } : {}),
+        tool_calls: [{
+            id: output.toolCall.id,
+            type: 'function',
+            function: { name: native.name, arguments: JSON.stringify(companionActionArgs(native)) },
+        }],
+    } : { role: 'assistant', content: output.content };
     return advance({ ...progress, phase: 'actions', turn: progress.turn + 1, actions, actionIndex: 0,
         modelText: fallback.visibleText, nativeToolId: native ? output.toolCall.id : null, batchResultOffset: progress.results.length }, [...conversation, assistant]);
 }

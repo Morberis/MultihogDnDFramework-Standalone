@@ -5,6 +5,7 @@
 */
 import { Fuse, DOMPurify } from '../lib.js';
 import { COMPLETION_MODEL_FIELDS, readCompletionModel } from './multihog/completion-model.js';
+import { API_FORMAT_FIELDS, OPENAI_API_FORMATS, normalizeApiFormat, readApiFormat } from './multihog/api-format.js';
 import { getCompletionMediaSupport } from './multihog/completion-media.js';
 import { CHAT_COMPLETION_ORDER_ID, LEGACY_PROMPT_PRESET_DEFAULTS, formatLegacyField, legacyPromptText } from './multihog/sillytavern-legacy-prompts.js';
 
@@ -165,6 +166,8 @@ export const chat_completion_sources = {
     WORKERS_AI: 'workers_ai',
     MINIMAX: 'minimax',
 };
+
+export const openai_api_formats = OPENAI_API_FORMATS;
 
 export const custom_prompt_post_processing_types = {
     NONE: '',
@@ -396,6 +399,9 @@ const default_settings = {
     tool_reasoning_mode: tool_reasoning_modes.DISABLED,
     reverse_proxy: '',
     chat_completion_source: chat_completion_sources.OPENAI,
+    openai_api_format: OPENAI_API_FORMATS.CHAT_COMPLETIONS,
+    custom_api_format: OPENAI_API_FORMATS.CHAT_COMPLETIONS,
+    openrouter_api_format: OPENAI_API_FORMATS.CHAT_COMPLETIONS,
     show_external_models: false,
     proxy_password: '',
     vertexai_auth_mode: 'express',
@@ -2303,6 +2309,10 @@ function getReasoningEffort(settings = null, model = null) {
             case reasoning_effort_types.max:
                 if ([chat_completion_sources.OPENAI, chat_completion_sources.AZURE_OPENAI].includes(settings.chat_completion_source)
                     && /^gpt-5\.6/.test(model)) {
+                    if (settings.chat_completion_source === chat_completion_sources.OPENAI
+                        && readApiFormat(settings) === OPENAI_API_FORMATS.RESPONSES) {
+                        return 'max';
+                    }
                     // GPT-5.6 reserves "max" effort for the Responses API.
                     return 'xhigh';
                 }
@@ -2406,6 +2416,11 @@ export async function createGenerationParameters(settings, model, type, messages
         'custom_prompt_post_processing': settings.custom_prompt_post_processing,
         'verbosity': getVerbosity(settings),
     };
+
+    const apiFormat = readApiFormat(settings, settings.chat_completion_source);
+    if (apiFormat === OPENAI_API_FORMATS.RESPONSES) {
+        generate_data.api_format = OPENAI_API_FORMATS.RESPONSES;
+    }
 
     if (settings.chat_completion_source === chat_completion_sources.AZURE_OPENAI) {
         generate_data.azure_base_url = settings.azure_base_url;
@@ -2816,6 +2831,12 @@ export function getStreamingReply(data, state, { chatCompletionSource = null, ov
         const content = data.choices?.[0]?.delta?.content ?? data.choices?.[0]?.message?.content ?? data.choices?.[0]?.text ?? '';
         return Array.isArray(content) ? content.map(x => x.text).filter(x => x).join('') : content;
     } else {
+        if (show_thoughts && chat_completion_source === chat_completion_sources.OPENAI) {
+            state.reasoning +=
+                data.choices?.filter(x => x?.delta?.reasoning_content)?.[0]?.delta?.reasoning_content ??
+                data.choices?.filter(x => x?.delta?.reasoning)?.[0]?.delta?.reasoning ??
+                '';
+        }
         return data.choices?.[0]?.delta?.content ?? data.choices?.[0]?.message?.content ?? data.choices?.[0]?.text ?? '';
     }
 }
@@ -3718,6 +3739,12 @@ function loadOpenAISettings(data, settings) {
     updateVertexAIServiceAccountStatus();
 
     setToolReasoningControls();
+
+    for (const [provider, field] of Object.entries(API_FORMAT_FIELDS)) {
+        const format = normalizeApiFormat(oai_settings[field]);
+        oai_settings[field] = format;
+        $(`#${provider}_api_format`).val(format);
+    }
 
     $('#openrouter_providers_chat').trigger('change');
     $('#openrouter_quantizations_chat').trigger('change');
@@ -5172,6 +5199,13 @@ export function initOpenAI() {
         forceCharacterEditorTokenize();
         eventSource.emit(event_types.CHATCOMPLETION_SOURCE_CHANGED, oai_settings.chat_completion_source);
     });
+
+    for (const [provider, field] of Object.entries(API_FORMAT_FIELDS)) {
+        $(`#${provider}_api_format`).on('change', function () {
+            oai_settings[field] = normalizeApiFormat($(this).val());
+            saveSettingsDebounced();
+        });
+    }
 
     $('#openai_show_external_models').on('input', function () {
         oai_settings.show_external_models = !!$(this).prop('checked');

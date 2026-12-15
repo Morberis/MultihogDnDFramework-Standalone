@@ -129,6 +129,10 @@ export function extractReasoningFromData(data, {
             if (!ignoreShowThoughts && !oai_settings.show_thoughts) break;
 
             switch (chatCompletionSource ?? oai_settings.chat_completion_source) {
+                case chat_completion_sources.OPENAI:
+                    return data?.choices?.[0]?.message?.reasoning_content
+                        ?? data?.choices?.[0]?.message?.reasoning
+                        ?? '';
                 case chat_completion_sources.DEEPSEEK:
                     return data?.choices?.[0]?.message?.reasoning_content ?? '';
                 case chat_completion_sources.XAI:

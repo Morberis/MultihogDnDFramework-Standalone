@@ -8,6 +8,19 @@ export function isTerminalGenerationStatus(status) {
     return TERMINAL_RUN_STATUSES.has(String(status || ''));
 }
 
+function sanitizePublicJobs(jobs) {
+    if (!Array.isArray(jobs)) return [];
+    return jobs.map(job => {
+        const call = job?.payload?.clientToolCall;
+        if (!call || typeof call !== 'object' || !Object.hasOwn(call, 'providerContinuity')) {
+            return job;
+        }
+        const safeCall = { ...call };
+        delete safeCall.providerContinuity;
+        return { ...job, payload: { ...job.payload, clientToolCall: safeCall } };
+    });
+}
+
 /** Public run view for SSE snapshots and HTTP poll. Omits secret-bearing profile fields. */
 export function publicGenerationRun(run, chatIdentity = null) {
     const snapshot = run && typeof run === 'object' ? run : {};
@@ -38,7 +51,7 @@ export function publicGenerationRun(run, chatIdentity = null) {
         ...(interruptMessages ? { interruptMessages } : {}),
         assistantMessage: snapshot.assistantMessage || null,
         error: snapshot.error || null,
-        jobs: snapshot.jobs || [],
+        jobs: sanitizePublicJobs(snapshot.jobs),
         ...(snapshot.activity?.length ? {
             activity: snapshot.activity.map(({ sequence, timestamp, jobId, attempt, source, stage }) => ({
                 sequence, timestamp, jobId, attempt, source, stage,

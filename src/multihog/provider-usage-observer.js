@@ -18,14 +18,21 @@ export function observeProviderUsage(body, record, { deadlineMs = TRAILER_DEADLI
         } catch { console.warn('[Multihog] Provider accounting could not be recorded.'); }
     };
     const inspect = frame => {
-        const data = frame.split(/\r?\n/).filter(line => line.startsWith('data:'))
+        const lines = frame.split(/\r?\n/);
+        const event = lines.find(line => line.startsWith('event:'))?.slice(6).trim() || '';
+        const data = lines.filter(line => line.startsWith('data:'))
             .map(line => line.slice(5).trimStart()).join('\n').trim();
         if (data === '[DONE]') return true;
         try {
             const payload = JSON.parse(data);
-            if (payload.usage != null) {
-                const normalized = normalizeProviderUsage(payload.usage);
+            const rawUsage = payload.usage !== undefined ? payload.usage : payload.response?.usage;
+            if (rawUsage != null) {
+                const normalized = normalizeProviderUsage(rawUsage);
                 if (normalized) usage = normalized; else invalid = true;
+            }
+            const eventType = event || payload.type || '';
+            if (['response.completed', 'response.incomplete', 'response.failed'].includes(eventType)) {
+                return true;
             }
         } catch { /* Invalid telemetry never turns an acknowledged reply into a failure. */ }
         return false;

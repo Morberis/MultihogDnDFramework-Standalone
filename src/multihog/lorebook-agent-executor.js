@@ -6,6 +6,7 @@ import { buildKeyringText, isConcatenatedNameDump } from '../../public/scripts/e
 import { findNthUserMessageStartIdx, formatAgentChatLogFromIndex } from '../../public/scripts/extensions/multihog/memo-processor.js';
 import { MultihogStateError } from './errors.js';
 import { redactSecrets, resolveGenerationSecrets, resolveProviderEndpoint } from './provider-dispatch.js';
+import { stripProviderContinuityFromMessages } from '../openai-responses-adapter.js';
 import { generationProfileFor } from './generation-profile-selection.js';
 import { isWorldReportEntry } from '../../public/scripts/extensions/multihog/src/state/lore-entry-role.js';
 import { violatesLoreSummaryPolicy, prepareLorebookRewrite, validateLorebookAppend, validateLorebookConsolidation, validateLorebookRecord } from './lorebook-mutation-policy.js';
@@ -575,13 +576,14 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
     const profile = { ...generationProfile, config: { ...asObject(generationProfile.config), stream: true } };
     try {
         for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-            if (audit && measurePromptText(JSON.stringify({ conversation, tools })).textTokens > audit.contextTokens - 1000) {
+            if (audit && measurePromptText(JSON.stringify({ conversation: stripProviderContinuityFromMessages(conversation), tools })).textTokens > audit.contextTokens - 1000) {
                 throw new MultihogStateError('The current lore/tool context exceeds the frozen audit budget. Stop this audit and queue a new one with a larger budget.',
                     'LOREBOOK_AGENT_CONTEXT_LIMIT', 413);
             }
             let content = '';
             let outputCharacters = 0;
             const calls = [];
+            let roundProviderContinuity = null;
             for await (const event of provider.dispatch({
                 purpose: LOREBOOK_AGENT_JOB_KIND, runId: run.id, jobId: job.id,
                 profile, secrets, messages: conversation, tools,
@@ -593,6 +595,9 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
                 }
                 if (event.type === 'delta' && event.text) content += event.text;
                 if (event.type === 'tool_call') calls.push(event);
+                if (event.type === 'done' && event.providerContinuity) {
+                    roundProviderContinuity = event.providerContinuity;
+                }
             }
             if (!calls.length) {
                 const fallback = parseTextAction(content);
@@ -675,9 +680,14 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
                 }
                 observations.push({ call, callId, observation });
             }
-            conversation.push({ role: 'assistant', content: content || null, tool_calls: observations.map(({ call, callId }) => ({
-                id: callId, type: 'function', function: { name: call.name, arguments: call.arguments || '{}' },
-            })) });
+            conversation.push({
+                role: 'assistant',
+                content: content || null,
+                ...(roundProviderContinuity ? { providerContinuity: roundProviderContinuity } : {}),
+                tool_calls: observations.map(({ call, callId }) => ({
+                    id: callId, type: 'function', function: { name: call.name, arguments: call.arguments || '{}' },
+                })),
+            });
             conversation.push(...observations.map(({ callId, observation }) => ({ role: 'tool', tool_call_id: callId, content: observation })));
         }
     } catch (error) {

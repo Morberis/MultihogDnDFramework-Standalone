@@ -5,6 +5,14 @@ import { publicProviderAccounting } from './provider-accounting.js';
 
 export const COMPANION_CONTRACT = 'companion-v1';
 
+function sanitizeCompanionOutput(output) {
+    if (!output || typeof output !== 'object' || Array.isArray(output)) return output;
+    if (!Object.hasOwn(output, 'conversation')) return output;
+    const rest = { ...output };
+    delete rest.conversation;
+    return rest;
+}
+
 /** A subscriber needs status and acknowledged results, never frozen prompts or provider policy. */
 export function companionRunStatus(run) {
     if (!run || run.callerId !== 'companion-turn') return run;
@@ -13,7 +21,7 @@ export function companionRunStatus(run) {
         createdAt: run.createdAt, updatedAt: run.updatedAt, completedAt: run.completedAt,
         providerAccounting: publicProviderAccounting(run.providerAccounting),
         stream: run.status === 'running' ? run.stream || null : null,
-        output: ['succeeded', 'cancelled'].includes(run.status) ? run.output : null };
+        output: ['succeeded', 'cancelled'].includes(run.status) ? sanitizeCompanionOutput(run.output) : null };
 }
 const hash = text => crypto.createHash('sha256').update(text).digest('hex');
 

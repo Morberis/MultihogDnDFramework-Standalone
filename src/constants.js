@@ -212,6 +212,11 @@ export const CHAT_COMPLETION_SOURCES = {
     WORKERS_AI: 'workers_ai',
 };
 
+export const OPENAI_API_FORMATS = {
+    CHAT_COMPLETIONS: 'chat_completions',
+    RESPONSES: 'responses',
+};
+
 /**
  * Path to multer file uploads under the data root.
  */
