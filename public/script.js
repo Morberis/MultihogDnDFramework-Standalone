@@ -2169,12 +2169,34 @@ function renderChatStartControls(signal) {
 
     renderSelection();
     panel.append(
-        $('<p>').text(t`To get started, you have various options:`),
-        $('<ol>', { style: 'text-align: left; margin: 0 auto 1em; max-width: 620px; padding-left: 1.5em; line-height: 1.5;' }).append(
-            $('<li>').text(t`Use the Create Adventure option. The most "powerful" option. Creates an initial world and optionally also your character. Can connect your character card (PC Card) background to the world it creates.`),
-            $('<li>').text(t`Instant Action. The simplest option if you don't want to also create a world. Simply choose a genre, roll a name, and optionally give a starting premise.`),
-            $('<li>').text(t`Use the Character Creator. Allows granular control over your character. Can be combined with Create Adventure, using CA to create your world, and only afterward creating your character through the Character Creator.`),
-            $('<li>').text(t`Other Ways to Begin: Another way to create a character. Less detailed than the Character Creator proper, but more than Instant Action.`),
+        $('<h3>', { class: 'rt-getstarted-title' }).text(t`🧭 To get started, you have various options`),
+        $('<ol>', { class: 'rt-getstarted-list' }).append(...[
+            ['🗺️', t`Create Adventure`, t`Most powerful`,
+                t`Creates an initial world and optionally also your character. Creates Multihog lore entries in Lorebook Agent, then connects these together narratively, and finally creates an initial chat message using the created lore.`,
+                t`📜 Can also connect your character card (PC Card) background to the world it creates.`],
+            ['⚡', t`Instant Action`, t`Simplest`,
+                t`The simplest option if you don't want to also create a world.`,
+                t`🎲 Simply choose a genre, roll a name, and optionally give a starting premise.`],
+            ['🎭', t`Character Creator`, t`Granular control`,
+                t`Allows granular control over your character.`,
+                t`🔗 Can be combined with Create Adventure, using CA to create your world, and only afterward creating your character through the Character Creator.`],
+            ['✦', t`Other Ways to Begin`, t`Middle ground`,
+                t`Another way to create a character.`,
+                t`⚖️ Less detailed than the Character Creator proper, but more than Instant Action.`],
+        ].map(([icon, name, badge, main, extra], index) => $('<li>', { class: 'rt-getstarted-card' }).append(
+            $('<span>', { class: 'rt-getstarted-icon', 'aria-hidden': 'true' }).text(icon),
+            $('<div>', { class: 'rt-getstarted-body' }).append(
+                $('<div>', { class: 'rt-getstarted-name' }).append(
+                    $('<span>', { class: 'rt-getstarted-num' }).text(index + 1),
+                    document.createTextNode(name),
+                    $('<span>', { class: 'rt-getstarted-badge' }).text(badge),
+                ),
+                $('<p>').text(main),
+                $('<p>').text(extra),
+            ),
+        ))),
+        $('<p>', { class: 'rt-getstarted-scenario-note' }).text(
+            t`💡 The scenario options below are an optional alternative for Create Adventure. They don't create any lore entries, just an initial chat message.`,
         ),
         $('<div>', { class: 'flex-container justifyCenter' }).append(choose, start),
     );

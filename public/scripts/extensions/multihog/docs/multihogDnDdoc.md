@@ -59,7 +59,7 @@ Multihog keeps SillyTavern's familiar shape while adding its own simulation spin
 - **Player Card replaces Persona for campaign PCs:** Campaign player identity comes from Multihog's **PC Card** in Lorebook Agent, or from the State Tracker `[CHARACTER]` block when there is no PC Card. Use **Narrator Configuration** and **Narrator Library** for narrator cards; import existing SillyTavern cards through the Multihog managers.
 - **Dedicated Multihog Lore Editor:** The **open-book button** (**Multihog Lore Editor**) in the top bar lets you edit Multihog's lore recorded by the Lorebook Agent as well as view and edit map data (in addition to viewing it through Lorebook Agent). SillyTavern **World Info** (the atlas/globe book icon) is still available and works as it always used to, but it is now completely separate from Multihog-recorded lore.
 - **Bulk Deletion in Chat History:** The **Manage chat files** ("Chat History") menu now includes a **Bulk Delete** button to select and delete multiple chats at once.
-- **Narrator Configuration:** Set the narrator’s name and picture, or open **Narrator Library** to switch narrators. Use **Choose Scenario** in an empty chat to select a reusable opening.
+- **Narrator Configuration:** Set the narrator’s name and picture, or open **Narrator Library** to switch narrators. Use **Choose Scenario** in an empty chat as an optional alternative to **Create Adventure** to generate an initial chat message without creating lore entries or remaining permanent in context.
 
 The full development and release history is in [GitHub Releases](https://github.com/MultihogAurelius/SillyTavern-MultihogDnDFramework/releases). [GitHub Discussions](https://github.com/MultihogAurelius/MultihogDnDFramework-Standalone/discussions) contains selected post-fork development blogs, not the complete history.
 
@@ -100,7 +100,7 @@ There is no fixed model list that stays current for every provider or setup. Che
 1. **Connect Your Narrator:** Open **API Connections** (plug icon in the top bar) and hook up a **Chat Completion** model. Set context and maximum response limits to values your provider and model support; reserve enough output for complete State Tracker memos. Enable reasoning in **AI Response Configuration** if your model supports it and benefits from it.
 2. **Connect Background Agents:** Open **Multihog's connection settings** (boar icon in the top bar → **Connections & Models**) and assign a fast, cheap model to the State Tracker, Lorebook Agent, and other background agents. **Summaryception's** connection lives under **Extensions → Summaryception**.
 3. **Choose Your Preferences in Narrator Configuration (Optional):** On the onboarding screen's **Narrator Configuration** drawer, choose your **Pacing/Output Length**, **RNG**, **Quests**, and **Optional Components** (then apply to the system prompt if needed). Hybrid RNG tool rolls and Persistent Maps (`CreateAreaMap`) use function calling by default. Prefer skipping tool calls? Switch the Map Architect opener to **Text command** under **Narrator Configuration** (or Multihog Settings → Persistent Maps → Map Architect) and use **Pre-Seeded Only** RNG — or disable Persistent Maps under **Game Systems / Components**.
-4. **Roll Your Character:** Pick one of the starting options on the onboarding screen — **Character Creator** for a full build, **Other Ways to Begin** for a quick custom/rolled-name build, or **Instant Action** to drop straight in.
+4. **Roll Your Character:** Pick one of the starting options on the onboarding screen — **Create Adventure** to generate a world (and optionally your character) with connected Lorebook Agent entries and an opening scene, **Instant Action** to drop straight in without creating a world, **Character Creator** for granular control (and can be combined with Create Adventure), or **Other Ways to Begin** for a middle-ground character build.
 5. **Set Up Image Generation (Optional):** Configure image generation under **Portraits** in Multihog Settings.
 
 ### How It Works (At a Glance)
@@ -113,11 +113,11 @@ Use **Narrator Configuration** in the right-hand panel to set the narrator’s *
 
 Use **AI Response Configuration → System Prompt Editor** to inspect the assembled prompt (or edit it manually when Custom System Prompt mode is active).
 
-### Starting Options: Instant Action, Character Creator & Other Ways to Begin
+### Starting Options: Create Adventure, Instant Action, Character Creator & Other Ways to Begin
 
 #### Scenario Library
 
-Open a new chat, then use **Choose Scenario** to pick or write a scenario. You can still create your character after applying it. **Initial Scenario / Lore** goes into the Game Master’s prompt. Press **Start** to have the Game Master write the opening, or send your own first action. Each chat gets its own copy. **Narrator’s First Message** is the option for playing a legacy SillyTavern greeting as written.
+Open a new chat, then use **Choose Scenario** to pick or write a scenario as an optional alternative to **Create Adventure**. Scenarios do not create any Lorebook Agent lore entries—they only inject **Initial Scenario / Lore** into the Game Master’s prompt to generate that initial chat message, and do not remain permanent in the context on later turns. You can still create your character after applying one. Press **Start** to have the Game Master write the opening, or send your own first action. **Narrator’s First Message** is the option for playing a legacy SillyTavern greeting as written.
 
 #### Instant Action (fastest path)
 

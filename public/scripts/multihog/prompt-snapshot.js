@@ -24,7 +24,7 @@ import {
 import { MULTIHOG_COMPONENTS } from './schema-registry.js';
 import { resolvePromptSettings } from './managed-main.js';
 import { RNG_DEFAULTS } from './rng-configuration-contract.js';
-import { scenarioContext } from './scenario-context.js';
+import { isInitialScenarioTurn, scenarioContext } from './scenario-context.js';
 import { LEGACY_PROMPT_IDS, legacyPromptContributions } from './sillytavern-legacy-prompts.js';
 import { applyBenchPromptRules, BENCH_TOOL_NAME, benchTriggerMode, hideBenchTagTiming } from './bench-contract.js';
 
@@ -312,7 +312,7 @@ export function composePromptContributions(snapshot, options = {}) {
     add('managed-main', applyBenchPromptRules(main, trigger));
     const legacySlots = new Set(source.promptManager?.legacyPrompts?.map(prompt => prompt.identifier));
     const scenario = source.chat?.metadata?.multihogScenario;
-    if (typeof scenario?.context === 'string') {
+    if (isInitialScenarioTurn(source) && typeof scenario?.context === 'string') {
         const context = scenarioContext(scenario);
         if (context) add('scenario-context', `## Initial Scenario / Lore\n${context}`);
     } else if (!legacySlots.has('charDescription')) {

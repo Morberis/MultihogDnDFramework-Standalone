@@ -1,3 +1,5 @@
+import { isInitialScenarioTurn } from './scenario-context.js';
+
 export const LEGACY_PROMPTS = [
     { identifier: 'personaDescription', name: 'Persona Description', marker: true },
     { identifier: 'charDescription', name: 'Char Description', marker: true },
@@ -80,7 +82,7 @@ export function legacyPromptContributions(snapshot, expand) {
     const persona = snapshot.player?.bio ?? ([0, 1].includes(personaPosition) ? snapshot.persona?.description : '');
     const fields = {
         personaDescription: persona,
-        charDescription: typeof metadata?.multihogScenario?.context === 'string' ? '' : character.description,
+        charDescription: isInitialScenarioTurn(snapshot) && typeof metadata?.multihogScenario?.context === 'string' ? '' : character.description,
         charPersonality: character.personality,
         scenario,
         dialogueExamples: examples,

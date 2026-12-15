@@ -42,20 +42,33 @@ describe('first-party prompt composer', () => {
         expect(order).toHaveLength(4);
     });
 
-    test.each(['The conductor knows what happened.', ''])('uses chat-scoped scenario context in place of card description (%j)', context => {
-        const messages = composeNarratorMessages({
+    test.each(['The conductor knows what happened.', ''])('uses chat-scoped scenario context only for the initial message (%j)', context => {
+        const metadata = { multihogScenario: { title: 'Last Train', context } };
+        const character = { name: 'Game Master', description: 'The card describes another setting.' };
+        const initial = composeNarratorMessages({
             managedMain: 'Narrate the campaign.',
-            character: { name: 'Game Master', description: 'The card describes another setting.' },
-            chat: {
-                metadata: { multihogScenario: { title: 'Last Train', context } },
-                messages: [{ payload: { mes: 'You wake up on the last train.' } }],
-            },
+            character,
+            chat: { metadata, messages: [] },
         });
-        expect(messages[0]).toEqual({
+        expect(initial[0]).toEqual({
             role: 'system',
             content: ['Narrate the campaign.', context && `## Initial Scenario / Lore\n${context}`].filter(Boolean).join('\n\n'),
         });
-        expect(messages[1]).toEqual({ role: 'assistant', content: 'You wake up on the last train.' });
+
+        const subsequent = composeNarratorMessages({
+            managedMain: 'Narrate the campaign.',
+            character,
+            chat: {
+                metadata,
+                messages: [
+                    { payload: { mes: 'You wake up on the last train.' } },
+                    { payload: { is_user: true, mes: 'I look around.' } },
+                ],
+            },
+        });
+        expect(subsequent[0].content).not.toContain('## Initial Scenario / Lore');
+        expect(subsequent[0].content).toContain('The card describes another setting.');
+        expect(subsequent[1]).toEqual({ role: 'assistant', content: 'You wake up on the last train.' });
     });
 
     test('uses saved opening text and lore as prompt context for a generated first reply', () => {
