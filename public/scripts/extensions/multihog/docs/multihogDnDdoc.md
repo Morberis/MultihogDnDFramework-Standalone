@@ -140,7 +140,7 @@ Character-sheet generation sends the model only the active tracker-module instru
 
 The **NPC/PC Manager** can import SillyTavern character-card PNG or JSON files, plus Persona Management backup JSON/personas. Choose **Adapt to Multihog card sections** to map the source into the selected Multihog NPC or PC sections, or **Import verbatim as one lore block** to retain its original text. Card PNGs include their portrait; a separate portrait can also be chosen. These imports create a Multihog library card; they do not restore the SillyTavern Persona workflow or make the native card UI the campaign's player-character system.
 
-In **Create or Import World** (from the Lorebook Agent/World tools), you can start a campaign world from pasted setting text, a SillyTavern character card, or one or more SillyTavern World Info books. Add optional instructions and choose the source-token chunk size. Books are processed one at a time; each completed chunk is saved as it finishes, so follow progress in the Lorebook Agent terminal. This creates campaign lore entries; it does not make the imported World Info books writable authorities.
+For a new campaign, choose **Create Adventure** to build a world or **Instant Action** to start quickly. In an existing campaign, use **Expand World** in Campaign Records to add lore from pasted setting text, a SillyTavern character card, or one or more SillyTavern World Info books. Add optional instructions and choose the source-token chunk size. Books are processed one at a time; each completed chunk is saved as it finishes, so follow progress in the Lorebook Agent terminal. This creates campaign lore entries; it does not make the imported World Info books writable authorities.
 
 The Character Creator random-name button uses the combined cross-genre name library without genre filtering. Random **Other Ways to Begin** and **Instant Action** name generators use the matching genre pool.
 
@@ -517,7 +517,7 @@ The **Multihog Lore Editor** also supports direct campaign-lore maintenance: add
 - **Retired mode:** legacy Basic/tag mode is no longer supported. If an old chat still has Basic Mode enabled, Lorebook Agent tasks fail with a retirement message; turn Basic Mode off to use the first-party agent. Do not recommend tag-mode prompts.
 - World Skeleton books (`*_Skeleton`) are off-limits to the agent.
 - Campaign books are grouped under a lore scope and use names such as `{prefix}_NPCs`, `{prefix}_Locations`, `{prefix}_Factions`, `{prefix}_Quests`, `{prefix}_Events`, `{prefix}_World`, and `{prefix}_Skeleton`. These labels do not define chat identity; campaign state follows the chat's immutable ID.
-- Lorebook Agent reads and writes only the entries in the active Multihog campaign lore scope, so unrelated campaigns and standalone SillyTavern World Info stay separate. The scope is normally tied to the chat's immutable ID; book names and display names are labels, not chat identity. To bring existing SillyTavern World Info into a campaign, use **Create or Import World** to import its contents, then maintain those campaign records in the Multihog Lore Editor.
+- Lorebook Agent reads and writes only the entries in the active Multihog campaign lore scope, so unrelated campaigns and standalone SillyTavern World Info stay separate. The scope is normally tied to the chat's immutable ID; book names and display names are labels, not chat identity. To bring existing SillyTavern World Info into a campaign, use **Expand World** to import its contents, then maintain those campaign records in the Multihog Lore Editor.
 
 ### Species / Body / Worn Equipment split, PC sync, and CORE field risk gating
 
@@ -674,7 +674,7 @@ The default settings are tuned for steady variety across typical runs, while ful
 
 ### Quick Start Guide
 
-The optional **World Skeleton** is mainly for empty or sparse worlds. It seeds locations, factions, and conflicts so there is something happening in the background beyond the player's immediate surroundings. If you used **Create or Import World** to bring in an existing setting, you can usually skip the first two steps. World Reports already draw on the imported campaign lore for the locations they cover.
+The optional **World Skeleton** is mainly for empty or sparse worlds. It seeds locations, factions, and conflicts so there is something happening in the background beyond the player's immediate surroundings. If you used **Expand World** to bring in an existing setting, you can usually skip the first two steps. World Reports already draw on the imported campaign lore for the locations they cover.
 
 1. **Skeleton Source** — this replaces the former Atmosphere Summary and can be a short thematic seed or a detailed description of what you want the world and skeleton to be. Auto-Generate remains intentionally conservative: it derives a generalized backdrop from recent chat without copying named characters, party members, locations, factions, or plot events.
 2. **Generate Skeleton** — the macro-only skeleton creates locations, factions, and conflicts. It has no NPC output category, does not create named NPCs, and does not promote granular entities into simulation subjects. Legacy NPC skeleton entries may remain in older campaigns, but WP ignores them; established ordinary NPC lore may still constrain a location dossier.

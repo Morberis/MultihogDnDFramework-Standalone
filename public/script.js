@@ -2,6 +2,7 @@ import { generateUuid } from './scripts/multihog/uuid.js';
 import { canSwipeMessage } from './scripts/message-swipe-policy.js';
 import { regenerateCommittedReply } from './scripts/multihog/regenerate-chat.js';
 import { submitNormalGeneration } from './scripts/multihog/normal-generation.js';
+import { markServerGenerationFailureHandled } from './scripts/multihog/generation-failure.js';
 import { isCampaignPlayerMessage, readCampaignChatPlayer } from './scripts/multihog/campaign-chat-player.js';
 import {
     showdown,
@@ -1903,6 +1904,7 @@ function clearSendTextarea() {
 }
 
 function reportServerGenerationFailure(error) {
+    markServerGenerationFailureHandled(error);
     if (error?.code === 'TURN_BARRIER_PENDING') {
         const message = error?.message || 'An agent job is still running. Check the terminal in Lorebook Agent and wait for it to finish before sending.';
         toastr.warning(message, t`Agent still running`);
@@ -2238,6 +2240,7 @@ async function submitThroughServerGeneration({ text, source, mode = 'append', ta
         if (!is_send_press) showSwipeButtons();
         // Required failures have persistent, actionable controls; no recurring recovery popups.
         if (error.code !== 'TURN_BARRIER_FAILED') reportServerGenerationFailure(error);
+        else markServerGenerationFailureHandled(error);
         throw error;
     }
 }

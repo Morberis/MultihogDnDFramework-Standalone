@@ -40,7 +40,7 @@ export function createLoreScopeController({ context = readCampaignLoreContext, r
         const pending = pendingView && views.get(pendingView);
         if (pending?.kind === 'active' && pending.intent && !pending.completed && current(pending) && pending.signal === target.signal) return pendingView;
         let result;
-        try { result = await post('/api/worldinfo/scope/view', { scopeId: target.scopeId }); }
+        try { result = await post('/api/worldinfo/scope/view', { scopeId: target.scopeId, chatId: target.chatId }); }
         catch (error) { assertCurrent(target); throw error; }
         assertCurrent(target);
         if (result.scopeId !== target.scopeId || !Number.isSafeInteger(result.scopeState?.revision) || result.scopeState.revision < 0
@@ -49,7 +49,8 @@ export function createLoreScopeController({ context = readCampaignLoreContext, r
         const state = result.scopeState.value;
         if (['activeRouterKeys', 'activeWorldKeys', 'pinnedRouterKeys', 'keywordActivatedKeys', 'routerLog'].some(key =>
             state[key] !== undefined && !Array.isArray(state[key]))) throw new Error('Invalid lore scope fields.');
-        const ids = new Set([...(state.activeRouterKeys || []), ...(state.activeWorldKeys || []), ...(state.pinnedRouterKeys || [])]);
+        const ids = new Set([...(state.activeRouterKeys || []), ...(state.activeWorldKeys || []), ...(state.pinnedRouterKeys || []),
+            ...(state.keywordActivatedKeys || []), ...(result.promptKeywordIds || [])]);
         if (new Set(result.entries.map(row => row.id)).size !== result.entries.length
             || result.entries.some(row => !ids.has(row.id) || !row.entry)) throw new Error('Invalid scoped active-entry response.');
         const view = Object.freeze(result);

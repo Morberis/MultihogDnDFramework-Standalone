@@ -59,7 +59,7 @@ describe('owned active-lore scope controller', () => {
     });
     it('reads active views without whole-state saves and no campaign means no request', async () => {
         const f = fixture(); const view = await f.controller.inspect();
-        expect(f.request).toHaveBeenCalledWith('/api/worldinfo/scope/view', expect.objectContaining({ body: '{"scopeId":"scope-a"}' }));
+        expect(f.request).toHaveBeenCalledWith('/api/worldinfo/scope/view', expect.objectContaining({ body: '{"scopeId":"scope-a","chatId":"chat-a"}' }));
         expect(f.flush).not.toHaveBeenCalled(); expect(f.controller.isCurrent(view)).toBe(true);
         f.idle(); expect(await f.controller.inspect()).toBeNull(); expect(f.request).toHaveBeenCalledTimes(1);
     });

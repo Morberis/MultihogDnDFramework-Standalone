@@ -46,7 +46,9 @@ export function createRouterViewRenderer({
             chevron.style.transform = collapsed ? 'rotate(-90deg)' : '';
         }
 
-        const activeKeys = [...new Set([...(s.activeRouterKeys || []), ...(s.activeWorldKeys || []), ...(s.pinnedRouterKeys || [])])];
+        const promptOnly = new Set(view?.promptKeywordIds || []);
+        const keywordTriggeredSet = new Set([...(s.keywordActivatedKeys || []), ...promptOnly]);
+        const activeKeys = [...new Set([...(s.activeRouterKeys || []), ...(s.activeWorldKeys || []), ...(s.pinnedRouterKeys || []), ...keywordTriggeredSet])];
         const pinnedSet = new Set(s.pinnedRouterKeys || []);
         const activeRows = new Map((view?.entries || []).map(row => [row.id, row]));
 
@@ -64,9 +66,6 @@ export function createRouterViewRenderer({
         if (activeTokensEl) {
             activeTokensEl.textContent = activeRows.size < activeKeys.length ? '(incomplete)' : `(~${activeTokens}t)`;
         }
-
-        // Use keywordActivatedKeys (persistent pool) for yellow pill coloring.
-        const keywordTriggeredSet = new Set(s.keywordActivatedKeys || []);
 
         keysContainer.innerHTML = activeKeys.map(k => {
             const row = activeRows.get(k);
@@ -96,7 +95,7 @@ export function createRouterViewRenderer({
                 : (isKeywordTriggered ? '<span style="color: #d4a028; font-size: 0.9em; flex-shrink: 0;" title="Keyword-triggered this turn">⌂</span>' : '');
             // Pinned pills expose Unpin instead of Deactivate — deactivating a still-pinned
             // entry would just get re-activated on the next reconciliation pass.
-            const actionHtml = isPinned
+            const actionHtml = promptOnly.has(k) ? '' : isPinned
                 ? `<button type="button" class="rt-router-pill-action rt-router-unpin-key" data-key="${escapeHtml(k)}" title="Unpin" aria-label="Unpin lore entry">✕</button>`
                 : `<button type="button" class="rt-router-pill-action rt-router-kill-key" data-key="${escapeHtml(k)}" title="Deactivate" aria-label="Deactivate lore entry">✕</button>`;
 

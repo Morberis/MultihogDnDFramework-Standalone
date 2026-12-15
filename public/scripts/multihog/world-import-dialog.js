@@ -4,7 +4,7 @@ import { readCampaignLoreContext } from './lore-catalog.js';
 import { captureLorebookTask } from './lorebook-actions.js';
 import { attachCardArtwork, createWorldImportControls, executeWorldImport } from './world-import-client.js';
 
-const TITLE = 'Import World';
+const TITLE = 'Expand World';
 
 async function chooseWorldSource() {
     const root = document.createElement('div');

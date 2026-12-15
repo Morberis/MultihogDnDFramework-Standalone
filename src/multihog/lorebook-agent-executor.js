@@ -8,7 +8,7 @@ import { MultihogStateError } from './errors.js';
 import { redactSecrets, resolveGenerationSecrets, resolveProviderEndpoint } from './provider-dispatch.js';
 import { generationProfileFor } from './generation-profile-selection.js';
 import { isWorldReportEntry } from '../../public/scripts/extensions/multihog/src/state/lore-entry-role.js';
-import { prepareLorebookRewrite, validateLorebookAppend, validateLorebookConsolidation, validateLorebookRecord } from './lorebook-mutation-policy.js';
+import { violatesLoreSummaryPolicy, prepareLorebookRewrite, validateLorebookAppend, validateLorebookConsolidation, validateLorebookRecord } from './lorebook-mutation-policy.js';
 import { eligibleLorebookCoreFields, prepareLorebookCoreUpdates } from './lorebook-core-updates.js';
 import { prepareInitialNpcRelationships } from './lorebook-initial-relationships.js';
 import { composeLorebookAgentPrompt } from './lorebook-agent-prompt.js';
@@ -251,6 +251,20 @@ function prepareCommit(lore, args, settings, catalog, scope, scopeBooks, expecte
     };
     const operations = [];
     const createdRefs = [];
+    // Validate before assembling mutations so the agent can correct a bad commit.
+    if (!manual) {
+        const byId = new Map(catalog.map(row => [row.id, row.category]));
+        for (const action of ['record', 'update', 'rewrite', 'consolidate']) {
+            for (const [index, item] of (args[action] || []).entries()) {
+                const category = action === 'record' ? String(item.category).toUpperCase() : byId.get(item.id ?? item.survivor);
+                if (!['WI', 'SITUATION', 'EVENT'].includes(category)) continue;
+                if (violatesLoreSummaryPolicy(action, item)) {
+                    invalidCommit(`${category} requires an undated summary. Read existing content and use rewrite instead of appending. Omit routine activity.`,
+                        'summary_required', `${action}[${index}]`);
+                }
+            }
+        }
+    }
     for (const [index, record] of (args.record || []).entries()) {
         const category = String(record?.category || '').toUpperCase();
         if (!categories.includes(category)) {

@@ -1,3 +1,4 @@
+import { keywordHits } from './lore-keywords.js';
 import crypto from 'node:crypto';
 import { cancelExpiredProviderAccounting, recordProviderAccounting, readProviderAccounting } from './provider-accounting-store.js';
 import { readNativeGenerationProfile } from './native-profile-capture.js';
@@ -2564,10 +2565,26 @@ export class MultihogRepository {
                 const scopeId = String(campaignConfig.lorebookScopeId || chat.id);
                 const scopeRow = this.database.prepare('SELECT state_json, revision FROM scope_state WHERE scope_id = ?').get(scopeId);
                 const scopeState = parse(scopeRow?.state_json, {});
+                // Include player matches in this turn. Only the post-turn job writes scope state.
+                const input = messages.find(message => message.id === run.user_message_id)?.payload;
+                const keywords = new Set(scopeState.keywordActivatedKeys || []);
+                const matchedSites = new Set();
+                if (input?.is_user && input.mes) {
+                    const rows = this.database.prepare(`SELECT e.public_id, e.category, k.value
+                        FROM scope_books sb JOIN entries e ON e.lorebook_id = sb.lorebook_id
+                        JOIN entry_keywords k ON k.entry_id = e.id
+                        WHERE sb.scope_id = ? AND k.kind = 0
+                        AND coalesce(json_type(e.extra_json, '$.extensions.rpgSkeleton'), '') <> 'true'`);
+                    for (const row of rows.iterate(scopeId)) {
+                        if (!keywordHits(input.mes, row.value)) continue;
+                        keywords.add(row.public_id);
+                        if (row.category === 'LOC') matchedSites.add(row.public_id);
+                    }
+                }
                 const activeIds = [...new Set([
                     ...(scopeState.activeRouterKeys || []),
                     ...(scopeState.activeWorldKeys || []),
-                    ...(scopeState.keywordActivatedKeys || []),
+                    ...keywords,
                 ].map(value => String(value || '').trim()).filter(Boolean))];
                 const activeLore = activeIds.length ? this.database.prepare(`SELECT e.id AS row_id, e.public_id, e.category, e.label,
                 e.parent_id, e.content, e.search_keywords, e.revision, l.name AS book_name
@@ -2576,7 +2593,13 @@ export class MultihogRepository {
                 WHERE sb.scope_id = ? AND e.public_id IN (${activeIds.map(() => '?').join(',')})
                 ORDER BY e.public_id COLLATE NOCASE`).all(scopeId, ...activeIds).map(row => {
                     const fields = readEntryFields(this.database, row.row_id);
+                    const rooms = matchedSites.has(row.public_id) ? this.database.prepare(`SELECT e.label
+                        FROM entries e JOIN scope_books sb ON sb.lorebook_id = e.lorebook_id
+                        WHERE sb.scope_id = ? AND e.parent_id = ? AND e.category = 'LOC'
+                        AND coalesce(json_type(e.extra_json, '$.extensions.rpgSkeleton'), '') <> 'true'
+                        ORDER BY e.id LIMIT 30`).all(scopeId, row.row_id).map(child => child.label) : [];
                     return {
+                        ...(rooms.length ? { childLocations: rooms } : {}),
                         id: row.public_id,
                         category: row.category,
                         label: row.category === 'LOC' ? buildLocationPath(this.database, row) : row.label,
@@ -2667,7 +2690,7 @@ export class MultihogRepository {
                         activeIds,
                         activeRouterKeys: scopeState.activeRouterKeys || [],
                         activeWorldKeys: scopeState.activeWorldKeys || [],
-                        keywordActivatedKeys: scopeState.keywordActivatedKeys || [],
+                        keywordActivatedKeys: [...keywords],
                         activeEntries: activeLore,
                         ...(Object.keys(scopedMaps).length ? { maps: scopedMaps } : {}),
                     },

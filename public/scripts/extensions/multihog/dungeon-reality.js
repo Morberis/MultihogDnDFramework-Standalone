@@ -2832,7 +2832,7 @@ export function buildMappedSitesInjection(sites) {
     const guidance = rows.length
         ? 'Every site below already has a private map. Do not recreate one. To attach a new DUNGEON/INTERIOR from anywhere, use attachTo.site = the exact listed map path and attachTo.cell = one exact cell choice printed beneath it. No BUILDING or player movement is required; the runtime creates the SUB* gateway. SETTLEMENT, DUNGEON, and INTERIOR may host children up to three mapped levels; SETTLEMENT itself cannot be nested. DUNGEON_REALITY is attached while the footer matches a mapped site, or for one turn when player input names it exactly.'
         : 'No private maps exist yet. CreateAreaMap is allowed for a new unmapped dungeon, settlement, or significant interior.';
-    return `[MAPPED_SITES — INTERNAL]\n${guidance}\n\n${lines.join('\n')}\n[/MAPPED_SITES]\n`;
+    return `[MAPPED_SITES — INTERNAL]\nOnly the site entries below have maps. LOC IDs are lore references, never proof of a map. A listed cell or BUILDING has no separate map unless listed as its own site.\n${guidance}\n\n${lines.join('\n')}\n[/MAPPED_SITES]\n`;
 }
 
 /**

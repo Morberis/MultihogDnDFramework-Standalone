@@ -15,6 +15,8 @@ describe('MODULE_BOOK_CATEGORY', () => {
             fac: 'Factions',
             quest: 'Quests',
             event: 'Events',
+            lore: 'Lore',
+            situation: 'Situations',
             world: 'World',
         });
     });

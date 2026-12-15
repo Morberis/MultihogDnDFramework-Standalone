@@ -11,6 +11,7 @@ import {
 import { flushStateSaves } from './src/state/sqlite-state-store.js';
 import { pickGenreCharacterName } from './src/state/character-names.js';
 import { submitUserMessage } from '../../chat-submission-service.js';
+import { isServerGenerationFailureHandled } from '../../multihog/generation-failure.js';
 import { refreshPromptConfigurationViews } from '../../multihog/prompt-configuration-views.js';
 import { readOnboardingDraft, patchOnboardingDraft } from '../../multihog/onboarding-draft-state.js';
 import {
@@ -208,7 +209,9 @@ export async function runQuickStart(genre, rootEl = null, selectedName = '', ins
         const msg = err?.message || String(err);
         console.error('[Quick Start]', err);
         setQuickStartStatus(root, 'Ready');
-        toastr['error'](`Quick Start failed: ${msg}`, 'Quick Start', { timeOut: 8000 });
+        if (!isServerGenerationFailureHandled(err)) {
+            toastr['error'](`Quick Start failed: ${msg}`, 'Quick Start', { timeOut: 8000 });
+        }
     } finally {
         portraits?.endAutoGenerationHold?.(view?.refreshAll || null);
         _quickStartRunning = false;

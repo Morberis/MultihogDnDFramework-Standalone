@@ -58,6 +58,7 @@ import { applyMultihogUpdate, chat, doNavbarIconClick, getCurrentChatId, getRequ
 import { renderTemplateAsync } from '../../templates.js';
 
 import { submitUserMessage, submitLorebookTask } from '../../chat-submission-service.js';
+import { isServerGenerationFailureHandled } from '../../multihog/generation-failure.js';
 import { captureWorldTask } from '../../multihog/world-actions.js';
 import { getChatIdentity, getChatViewSignal } from '../../chat-state-client.js';
 import { captureWorldHistoryPurge } from '../../multihog/world-history-actions.js';
@@ -432,6 +433,9 @@ function startCommittedLifecycleFeed() {
             const summary = summarizeLifecycleBatch(events, getActiveDatabaseCampaignId());
             if (summary.refresh) await refresh(false, summary.loreChanged);
             handleCommittedGenerationEvents(summary.events);
+            if (summary.events.some(event => ['prompt:snapshot-committed', 'generation:finalized', 'generation:failed', 'turn:barrier-satisfied'].includes(event.type))) {
+                void trackerPanel?.renderRouter();
+            }
         },
         onReset: () => refresh(true, true),
         onError: error => {
@@ -1545,7 +1549,9 @@ export const multihogReady = (async function init() {
                         if (!clickText) return;
                         void submitUserMessage(clickText, { source: 'multihog:cyoa' }).catch((error) => {
                             console.error('[Multihog] CYOA submission failed:', error);
-                            toastr.error(error?.message || 'Could not submit the selected action.', 'CYOA');
+                            if (!isServerGenerationFailureHandled(error)) {
+                                toastr.error(error?.message || 'Could not submit the selected action.', 'CYOA');
+                            }
                         });
                     });
                 });

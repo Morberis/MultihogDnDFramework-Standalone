@@ -24,6 +24,7 @@ import {
     resolveAdventureStageConnections,
 } from '../../multihog/adventure-wizard-client.js';
 import { startOpeningNarrative } from '../../chat-submission-service.js';
+import { isServerGenerationFailureHandled } from '../../multihog/generation-failure.js';
 import { CALENDAR_FIELDS } from '../../multihog/calendar-configuration-contract.js';
 import { refreshCalendarConfiguration } from '../../multihog/calendar-configuration.js';
 import { readOnboardingDraft, patchOnboardingDraft } from '../../multihog/onboarding-draft-state.js';
@@ -719,7 +720,9 @@ export function bindAdventureWizardEvents(rootEl) {
             } else if (outcome?.cancelled) {
                 toastr.info('Create Adventure cancelled. Committed lore was preserved.', 'Create Adventure');
             } else if (outcome?.failedStage) {
-                toastr.error(`Stopped at ${outcome.failedStage.stage}: ${outcome.failedStage.message}`, 'Create Adventure', { timeOut: 8000 });
+                if (!isServerGenerationFailureHandled(outcome.error)) {
+                    toastr.error(`Stopped at ${outcome.failedStage.stage}: ${outcome.failedStage.message}`, 'Create Adventure', { timeOut: 8000 });
+                }
             }
         } finally {
             portraits?.endAutoGenerationHold?.(view?.refreshAll || null);

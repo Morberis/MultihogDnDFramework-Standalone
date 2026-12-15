@@ -1729,6 +1729,7 @@ The last guard falls and a loose stone reveals a niche.
     it('lists existing maps for the narrator without requiring a matching footer', () => {
         expect(buildMappedSitesInjection({})).toContain('[MAPPED_SITES — INTERNAL]');
         expect(buildMappedSitesInjection({})).toContain('- None.');
+        expect(buildMappedSitesInjection({})).toContain('LOC IDs are lore references, never proof of a map');
         expect(buildMappedSitesInjection({})).toContain('CreateAreaMap is allowed');
 
         const sites = {
@@ -1748,6 +1749,7 @@ The last guard falls and a loose stone reveals a niche.
         ]);
         const index = buildMappedSitesInjection(sites);
         expect(index).toContain('- Ember Mine (DUNGEON)');
+        expect(index).toContain('Only the site entries below have maps');
         expect(index).toContain('- Thornbrook (SETTLEMENT)');
         expect(index).toContain('attachTo.site');
         expect(index).toContain('attachTo.cell choices: Site Overview');

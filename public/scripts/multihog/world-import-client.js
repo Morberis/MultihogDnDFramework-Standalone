@@ -12,7 +12,7 @@ import {
     WORLD_IMPORT_SOURCE_LIMIT,
 } from './world-import-limits.js';
 
-const TITLE = 'Import World';
+const TITLE = 'Expand World';
 const FILE_LIMIT = 8 * 1024 * 1024;
 const MAX_CHUNK_CHARACTERS = 64 * 1024;
 const encoder = new TextEncoder();
@@ -124,7 +124,7 @@ export function createWorldImportControls(root, {
     showNote = true,
 } = {}) {
     root.innerHTML = `
-        ${showHeading ? '<h3>Create or Import World</h3><p>Choose a SillyTavern character card, one or more World Info books, or type or paste setting text.</p>' : ''}
+        ${showHeading ? '<h3>Expand World</h3><p>Add lore to this campaign without creating a character or starting a new scene. Describe a place, faction or character, paste setting text, or import a SillyTavern character card or World Info books.</p>' : ''}
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
             <button type="button" class="menu_button" data-browse style="width:max-content;white-space:nowrap">Choose files</button>
             <button type="button" class="menu_button" data-clear style="width:max-content;white-space:nowrap;display:none">Clear import</button>

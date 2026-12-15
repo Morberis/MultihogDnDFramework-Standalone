@@ -43,7 +43,7 @@ it('a failed uncertain deletion retains the row and exposes an exact retry inste
 });
 it('renders literal custom text, stock category labels, and no writable world category', () => {
     const f = fixture();
-    expect(f.stock.children.map(row => row.children[0].children[1].textContent)).toEqual(['NPCs (NPC)', 'Locations (LOC)', 'Factions (FAC)', 'Quests (QUEST)', 'Events (EVENT)']);
+    expect(f.stock.children.map(row => row.children[0].children[1].textContent)).toEqual(['NPCs (NPC)', 'Locations (LOC)', 'Factions (FAC)', 'Quests (QUEST)', 'Lore (WI)', 'Situations (SITUATION)', 'Events (EVENT)']);
     expect(f.custom.children[0].children[2].value).toBe('<literal>');
 });
 it('a late lifecycle refresh cannot replace local typing before its change event and acknowledgement', async () => {

@@ -99,7 +99,13 @@ If the party is traveling through a dangerous area, you can narrate enemy encoun
         ];
 
         for (const source of sources) {
-            expect(source).toContain('When an unmapped site warrants a stable graph');
+            expect(source).toContain('already inside an unmapped qualifying site, call `CreateAreaMap` now');
+            expect(source).toContain('even without combat, danger or a roll');
+            expect(source).toContain('Create one INTERIOR for the workshop');
+            expect(source).toContain('LOC IDs (e.g. LOC:123) identify lore records');
+            expect(source).toContain('Skip single-room stops');
+            expect(source).toContain('Keep the actual current room in the footer');
+            expect(source).not.toContain('Create the map before the party is inside');
             expect(source).toContain('DUNGEON: high-risk room graph');
             expect(source).toContain('INTERIOR: significant lower-risk multi-room site');
             expect(source).toContain('SETTLEMENT: town/city/village as a whole, district-scale');
@@ -127,8 +133,8 @@ If the party is traveling through a dangerous area, you can narrate enemy encoun
             expect(source).toContain('optional settlement-only include[]');
             expect(source).toContain('creation-only for SETTLEMENT absorption');
             expect(source).toContain('BUILDING has no map unless explicitly promoted');
-            expect(source).toContain('Invent `site` as this new place\'s name');
-            expect(source).toContain('it does not need to already appear in the live Location footer');
+            expect(source).toContain('Invent `site` only for an unnamed place');
+            expect(source).toContain('Reuse the exact established site name');
             expect(source).toContain('the exact names this map will use');
             expect(source).toContain('BUILDING keeps its parent map active');
             expect(source).toContain('mapped child becomes active at the deepest complete matching footer path');

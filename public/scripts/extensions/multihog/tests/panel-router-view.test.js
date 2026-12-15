@@ -134,7 +134,7 @@ describe('panel router view', () => {
         expect(refreshImmersionView).toHaveBeenCalledOnce();
     });
 
-    it('excludes stored MAP attachments from the displayed active token total', async () => {
+    it.each(['router', 'keyword', 'prompt'])('counts %s entries without stored MAP attachments', async source => {
         const keys = { innerHTML: '', querySelectorAll: () => [], style: {} };
         const log = { innerHTML: '', style: {} };
         const tokens = { textContent: '' };
@@ -145,9 +145,9 @@ describe('panel router view', () => {
         ]);
         const content = `[CORE]\nA compact location premise.\n[/CORE]\n\n[MAP]\n${'private-map-data '.repeat(200)}\n[/MAP]`;
         const settings = {
-            activeRouterKeys: ['LOC:7'],
+            activeRouterKeys: source === 'router' ? ['LOC:7'] : [],
             pinnedRouterKeys: [],
-            keywordActivatedKeys: [],
+            keywordActivatedKeys: source === 'keyword' ? ['LOC:7'] : [],
             routerLog: [],
             worldProgressionEnabled: false,
         };
@@ -162,7 +162,7 @@ describe('panel router view', () => {
             refreshManifest: vi.fn(),
             parseInWorldTime: () => null,
             saveSettings: vi.fn(),
-            inspect: vi.fn().mockResolvedValue({ scopeState: { value: settings }, entries: [{
+            inspect: vi.fn().mockResolvedValue({ scopeState: { value: settings }, promptKeywordIds: source === 'prompt' ? ['LOC:7'] : [], entries: [{
                 id: 'LOC:7',
                 entry: { uid: 7, key: ['Old Keep'], comment: 'Old Keep', content },
             }] }),
@@ -170,6 +170,9 @@ describe('panel router view', () => {
 
         await render();
 
+        expect(keys.innerHTML).toContain('Old Keep');
+        if (source !== 'router') expect(keys.innerHTML).toContain('Keyword-triggered');
+        if (source === 'prompt') expect(keys.innerHTML).not.toContain('Deactivate');
         const expected = Math.round(stripDungeonMapSection(content).length / 4);
         expect(tokens.textContent).toBe(`(~${expected}t)`);
         expect(expected).toBeLessThan(Math.round(content.length / 4));

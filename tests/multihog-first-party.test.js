@@ -1,3 +1,4 @@
+import { composeNarratorMessages } from '../public/scripts/multihog/prompt-snapshot.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -791,6 +792,30 @@ describe('first-party Multihog state', () => {
         expect(completion.componentWrites.map(write => write.component)).toEqual(['map']);
     });
 
+    test('player keywords reach the first narrator prompt before post-turn activation', () => {
+        const site = 'Väinölän Työpaja';
+        const book = lorebooks.replaceBook('Locations', { entries: {
+            0: { uid: 0, key: [site, 'woodshop'], comment: site, content: 'Workshop records.', extensions: { rpgCategory: 'LOC' } },
+            1: { uid: 1, key: ['Storage'], comment: site + '::Storage', content: 'Hidden stash.', extensions: { rpgCategory: 'LOC' } },
+        } }, { scopeId: chat.chatId });
+        const before = lorebooks.getScopeState(chat.chatId);
+        const queued = chats.queueGeneration({ chatId: chat.chatId, expectedRevision: 1, loadToken: chat.loadToken,
+            mutationId: 'queue-workshop', userMessage: { mes: "I'm at " + site + '. Begin.', is_user: true } });
+        new GenerationCoordinator(multihog).runOnce();
+        const { promptSnapshot } = multihog.getGenerationRun(queued.runId);
+        expect(promptSnapshot.lore.keywordActivatedKeys).toEqual([book.data.entries[0].extensions.multihogStableId]);
+        const live = lorebooks.getScopeView(chat.chatId, chat.chatId);
+        expect(live.promptKeywordIds).toEqual(promptSnapshot.lore.keywordActivatedKeys);
+        expect(live.entries.map(row => row.id)).toEqual(live.promptKeywordIds);
+        expect(lorebooks.getScopeView(chat.chatId, 'another-chat').entries).toEqual([]);
+        const prompt = JSON.stringify(composeNarratorMessages(promptSnapshot));
+        expect(prompt).toContain(site + ' [MAPPED = NO');
+        expect(prompt).toContain('Workshop records.');
+        expect(prompt).toContain('Child locations (lore only): Storage');
+        expect(prompt).not.toContain('Hidden stash.');
+        expect(lorebooks.getScopeState(chat.chatId)).toEqual(before);
+    });
+
     function claimKeywordTurn() {
         const { queued, id, job } = claimRelationshipTurn('state_tracker', false);
         const completion = executePostTurnJob({ repository: multihog, chats, lore: lorebooks, job });
@@ -807,6 +832,7 @@ describe('first-party Multihog state', () => {
         expect(result.jobs.find(item => item.id === job.id)).toMatchObject({ status: 'succeeded',
             output: { matched: [id], scopeRevision: before.revision + 1 } });
         expect(lorebooks.getScopeState(chat.chatId).value.keywordActivatedKeys).toEqual([id]);
+        expect(lorebooks.getScopeView(chat.chatId).entries.map(row => row.id)).toEqual([id]);
         multihog.completeJob({ jobId: job.id, leaseToken: job.leaseToken, ...completion });
         expect(lorebooks.getScopeState(chat.chatId).revision).toBe(before.revision + 1);
     });

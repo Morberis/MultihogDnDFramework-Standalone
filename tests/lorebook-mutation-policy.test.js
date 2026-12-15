@@ -1,7 +1,13 @@
 import { describe, expect, test } from '@jest/globals';
-import { prepareLorebookRewrite, validateLorebookAppend, validateLorebookConsolidation, validateLorebookRecord } from '../src/multihog/lorebook-mutation-policy.js';
+import { violatesLoreSummaryPolicy, prepareLorebookRewrite, validateLorebookAppend, validateLorebookConsolidation, validateLorebookRecord } from '../src/multihog/lorebook-mutation-policy.js';
 
 describe('first-party Lorebook tool ownership', () => {
+    test('automatic summaries reject append and timestamped lines, but allow dates in prose', () => {
+        expect(violatesLoreSummaryPolicy('update', { content: 'Another step.' })).toBe(true);
+        expect(violatesLoreSummaryPolicy('rewrite', { content: 'Plan.\n[Day 1, 10:27 AM] Another step.' })).toBe(true);
+        expect(violatesLoreSummaryPolicy('record', { label: '[01/02/2026, 14:00] Strike' })).toBe(true);
+        expect(violatesLoreSummaryPolicy('rewrite', { content: 'The vote on Day 3 ended the strike.' })).toBe(false);
+    });
     test('new chronicle entries reject CORE and MAP markers', () => {
         expect(validateLorebookRecord('Ordinary narrative.')).toBe('Ordinary narrative.');
         expect(validateLorebookRecord('[Day 1] Captain arrived at the docks.')).toBe('[Day 1] Captain arrived at the docks.');

@@ -132,7 +132,7 @@ export const GLOBAL_CONFIG_KEYS = Object.freeze([
     'routerEnabled', 'routerExistingNpcNudgeTemplate', 'routerIncludeHidden', 'routerLookbackSinceLastRun',
     'routerLookbackSinceLastUser', 'routerManualPassRestrictionTemplate', 'routerMaxActivations', 'routerMaxKeywordOverflow',
     'routerMaxTokens', 'routerMaxTurns', 'routerModularPromptTemplate', 'routerModules',
-    'routerNativeKeywordActivation', 'routerPaused', 'routerPromptForPrefix', 'routerRelSectionAgentTemplate',
+    'routerPaused', 'routerPromptForPrefix', 'routerRelSectionAgentTemplate',
     'routerRelSectionBasicTemplate', 'routerRunEvery', 'routerSwipeRollback', 'routerSystemPromptTemplate',
     'routerUndockHintShown', 'savedMapThemePresets', 'savedPortraitPromptPresets',
     'savedThemes', 'settingsOverlayAppearance', 'sillyTavernChangesNoticeSeen', 'stateTrackerRunEvery', 'stateTrackerSwipeRollback',

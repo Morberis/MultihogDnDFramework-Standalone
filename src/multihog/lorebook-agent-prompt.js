@@ -48,6 +48,14 @@ Call commit exactly once when finished, as the sole action of its round. Empty c
 Native tools are preferred. Text-only output must use Action: toolname({"arg":"value"}).
 ## AVAILABLE RECORD CATEGORIES
 ${categories.join(', ') || 'None. Do not create entries.'}`,
+        categories.some(tag => ['WI', 'SITUATION', 'EVENT'].includes(tag)) && [
+            '## SUMMARY RULES (override older timestamp, append and category instructions for these categories)',
+            categories.includes('WI') && 'WI (Lore): one durable fact or concept with independent relevance, such as a quota rule or contract. Explain how it works. Keep facts specific to one NPC, location or faction with that owner.',
+            categories.includes('SITUATION') && 'SITUATION: an unresolved thread with continuing stakes, such as a covert workshop plan. Describe who is involved, their intent and what currently stands in their way. Keep actual player tasks in QUEST. On resolution summarize the outcome once.',
+            categories.includes('EVENT') && 'EVENT: only an actual turning point with lasting consequences. Summarize what changed and why it matters. Plans, warnings, conversations, failed searches and routine steps do not qualify. Never use EVENT as a fallback for a disabled category.',
+            'For these summaries use a stable title and one concise paragraph in record.content. No Day X, date or time prefixes. No play-by-play. Omit incidental logistics and superseded details.',
+            'Check for an existing topic first. Only on material change, read its full entry and use rewrite with the complete revised summary, never update/append. Preserve still-relevant facts. Do not duplicate the same information across categories. Skip unchanged topics.',
+        ].filter(Boolean).join('\\n'),
     ].filter(Boolean).join('\n\n');
     return { system, mechanicalContext: [
         combat && `## ACTIVE COMBAT STATE\n${combat}`,

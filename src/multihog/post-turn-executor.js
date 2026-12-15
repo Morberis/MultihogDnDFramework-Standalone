@@ -1,3 +1,4 @@
+import { keywordHits } from './lore-keywords.js';
 import { MULTIHOG_COMPONENTS } from '../../public/scripts/multihog/schema-registry.js';
 import { getJobGenerationRun } from './derived-rebuild.js';
 import {
@@ -27,16 +28,6 @@ export const MODELED_AGENT_KINDS = Object.freeze([
 
 function asObject(value) {
     return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-}
-
-function escapeRegExp(value) {
-    return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function keywordHits(haystack, keyword) {
-    const needle = String(keyword || '').trim();
-    if (needle.length < 2) return false;
-    return new RegExp(`(?:^|\\W)${escapeRegExp(needle)}(?:$|\\W)`, 'i').test(haystack);
 }
 
 function turnMessages(chats, run) {

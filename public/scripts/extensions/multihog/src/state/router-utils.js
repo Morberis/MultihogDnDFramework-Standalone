@@ -97,6 +97,8 @@ const STOCK_ROUTER_CATEGORY_BOOKS = Object.freeze({
     QUEST: 'Quests',
     FAC: 'Factions',
     EVENT: 'Events',
+    WI: 'Lore',
+    SITUATION: 'Situations',
     WORLD: 'World',
 });
 

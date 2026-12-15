@@ -34,7 +34,7 @@ function fixture(initialTarget = { state: 'loaded', chatId: 'a' }) {
     Object.assign(values['global-config'], { enabled: true, routerEnabled: true, routerPaused: false, lookbackSinceLastUser: true,
         lookbackMessages: 2, trackerHistoryCount: 1, fullAuditMaxTokens: 32000, stateTrackerRunEvery: 1, stateTrackerSwipeRollback: true,
         routerLookbackSinceLastRun: true, routerLookbackSinceLastUser: false, routerRunEvery: 3, routerMaxTurns: 5, routerMaxActivations: 12,
-        routerMaxKeywordOverflow: 6, routerNativeKeywordActivation: false, routerIncludeHidden: false, routerSwipeRollback: true });
+        routerMaxKeywordOverflow: 6, routerIncludeHidden: false, routerSwipeRollback: true });
     Object.assign(values['campaign-config'], { routerLookback: 4, loreInjectionPosition: 4, loreInjectionRole: 0, loreInjectionDepth: 4,
         routerDefaultPosition: 4, routerDefaultRole: 0, routerDefaultDepth: 4, routerDefaultOrder: 100 });
     const defaults = buildDefaultSettings();

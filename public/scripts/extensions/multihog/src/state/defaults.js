@@ -708,8 +708,6 @@ You may be asked to use Markers: ((PLS)), ((B)), ((XB)), ((BDG)), ((HGT)). These
 
         routerBasicMode: false,
 
-        routerNativeKeywordActivation: false,
-
         routerPaused: false,
 
         routerRunEvery: 3,
@@ -952,7 +950,7 @@ When an entity (location, NPC, etc.) changes in a meaningful way, update the ass
 
 
 
-Entries are append-only chronicles. Provide ONLY the new information as a timestamped delta (e.g. "[Day 3, 14:00] The forge was destroyed."). Do NOT rewrite or re-summarize the full entry. Do NOT copy, paraphrase, or reconstruct content already present in the existing entry. Only the net-new development belongs in your delta.
+For ordinary character, location, faction and quest chronicles only: Provide ONLY the new information as a timestamped delta (e.g. "[Day 3, 14:00] The forge was destroyed."). Do NOT rewrite or re-summarize the full entry. Do NOT copy, paraphrase, or reconstruct content already present in the existing entry. Only the net-new development belongs in your delta.
 
 
 
@@ -992,7 +990,7 @@ Each line is a standalone delta. Never write a paragraph. Never reference prior 
 
 The current world date/time is visible in the ## NARRATIVE section — look for the status footer in recent messages (e.g. "11:52 AM, Day 1").
 
-When recording an EVENT or any time-sensitive entry, include the timestamp at the beginning of the content.
+Use timestamps only for time-sensitive chronicles. WI, SITUATION and EVENT summaries never use timestamp prefixes.
 
 Example: "[Day 1, 11:52] Character signed the contract with Brodrik."
 
@@ -1074,7 +1072,7 @@ Example: [[FAC: Iron Syndicate | ...]]  NOT  [[FAC: Khelt :: Iron Syndicate | ..
 - **NPC**: structured \`[CORE]\` with {{sectionNames}} (see NPC field instructions below).
 - **LOC**: plain \`[CORE]\` with 1–2 sentences describing the place. No field headers.
 - **FAC**: plain \`[CORE]\` wrapping permanent history, ideology, schemes, and members. No field headers.
-- **QUEST, EVENT**: do NOT use \`[CORE]\`. Use timestamped chronicle lines only.
+- **QUEST**: do NOT use \`[CORE]\`. Use timestamped chronicle lines only.
 
 ## PLAYER CHARACTER SAFEGUARD
 - Do NOT create a lorebook entry (NPC, Location, Faction, etc.) for the player character under any circumstances.
@@ -1102,7 +1100,7 @@ Before outputting [[NPC:...]], [[LOC:...]], [[FAC:...]], etc. for anyone or anyt
   - To change Body: use [[UPDATE_APPEARANCE: Name | new text]].
   - To change Worn Equipment: use [[UPDATE_EQUIPMENT: Name | new text]].
   - To change/add another eligible [CORE] field: use [[UPDATE_CORE: Name | FieldName | new text]].
-  - To append a chronicle/timeline note: use the module's normal update format (e.g. re-use the [[EVENT:...]] name to accumulate, or update the existing entry) — never a second [CORE] block.
+  - To append a chronicle/timeline note: use the module's normal update format for character, location, faction and quest chronicles only — never a second [CORE] block.
   - To bring an archived entry into full view first: use [[ACTIVATE: Name]].
 - Only use a fresh [[NPC:...]]/[[LOC:...]]/[[FAC:...]] record for entities that are BRAND NEW — names absent from ACTIVE MEMORY and ARCHIVE INDEX. Absence means the entry does not exist.
 
@@ -1178,7 +1176,7 @@ Include the entity name/title itself (without timestamps like "[Day 1]") as a ke
 - Each time-stamped event must start on its own line. Do NOT chain multiple '[Day X, ...]' entries on the same line.
 - Correct: '[Day 2, 10:42] Corruption manifests.\\n[Day 2, 10:44] Sentry targets Rozach.'
 - Wrong:   '[Day 2, 10:42] Corruption manifests. [Day 2, 10:44] Sentry targets Rozach.'
-- **Identity by category:** NPC uses the configured fields. LOC and FAC use fields.Overview. QUEST and EVENT use chronicle content.
+- **Identity by category:** NPC uses the configured fields. LOC and FAC use fields.Overview. QUEST uses chronicle content. EVENT, WI and SITUATION use standalone summaries in content.
 - CRITICAL: Do NOT blindly copy the formatting or sections of other characters found in ACTIVE MEMORY. You MUST strictly use ONLY the sections instructed below for NPCs and ignore any other sections.
 
 ## FIELD INSTRUCTIONS

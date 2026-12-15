@@ -91,6 +91,30 @@ describe('first-party prompt composer', () => {
         snapshot.components['campaign-config'].value.cyoaConfig.stripOldChoicesFromPrompt = false;
         expect(composeNarratorMessages(snapshot).filter(message => message.role === 'assistant')[0].content).toContain('<choices>');
     });
+    test('marks only the owning LOC as mapped, even with identical names or child lore', () => {
+        const snapshot = {
+            components: { 'global-config': { value: { enabled: true } } },
+            chat: { messages: [{ payload: { is_user: true, mes: 'Begin.' } }] },
+            lore: {
+                keywordActivatedKeys: ['LOC:2'],
+                activeEntries: [
+                    { id: 'LOC:1', label: 'Workshop' },
+                    { id: 'LOC:2', label: 'Workshop', childLocations: ['Entrance', 'Storage'] },
+                    { id: 'LOC:3', label: 'Workshop :: Office' },
+                    { id: 'NPC:1', label: 'Owner' },
+                ],
+                maps: { workshop: { siteRoot: 'Workshop', entryId: 'LOC:1', document: { kind: 'INTERIOR', areas: [] },
+                    locationEntries: [{ id: 'LOC:3' }] } },
+            },
+        };
+        const prompt = JSON.stringify(composeNarratorMessages(snapshot));
+        expect(prompt).toContain('Workshop [MAPPED = YES');
+        expect(prompt).toContain('Workshop [MAPPED = NO');
+        expect(prompt).toContain('Workshop :: Office [MAPPED = NO');
+        expect(prompt).not.toContain('Owner [MAPPED');
+        expect(prompt).toContain('call CreateAreaMap before narration');
+    });
+
     test('orders named contributions and prepends the user-core block', () => {
         const snapshot = {
             profile: { config: { systemPrompt: 'You are the GM.' } },

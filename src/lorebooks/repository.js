@@ -1358,7 +1358,7 @@ export class LorebookRepository {
     }
 
     /** Consistent panel view: scoped active bodies only; inactive entries remain outside this read. */
-    getScopeView(scopeId) {
+    getScopeView(scopeId, chatId) {
         const scope = typeof scopeId === 'string' ? scopeId.trim() : '';
         if (!scope) throw new LorebookError('An explicit lore scope is required.', 'SCOPE_REQUIRED', 400);
         const ownTransaction = !this.database.isTransaction;
@@ -1366,10 +1366,19 @@ export class LorebookRepository {
         try {
             const scopeState = this.getScopeState(scope);
             const state = scopeState.value;
-            const ids = [...new Set([...(state.activeRouterKeys || []), ...(state.activeWorldKeys || []), ...(state.pinnedRouterKeys || [])])];
+            const ids = [...new Set([...(state.activeRouterKeys || []), ...(state.activeWorldKeys || []), ...(state.pinnedRouterKeys || []), ...(state.keywordActivatedKeys || [])])];
             const scoped = new Set(this.database.prepare(`SELECT e.public_id FROM entries e
                 JOIN scope_books s ON s.lorebook_id = e.lorebook_id WHERE s.scope_id = ?`).all(scope).map(row => row.public_id));
-            const result = { scopeId: scope, scopeState, entries: this.readEntries(ids.filter(id => scoped.has(id))) };
+            // Current prompt matches are read-only until the post-turn scope commit.
+            const run = typeof chatId === 'string' && chatId && this.database.prepare(`
+                SELECT json_extract(prompt_snapshot_json, '$.lore.keywordActivatedKeys') AS keys
+                FROM multihog_generation_runs WHERE chat_id = ?
+                AND status IN ('queued', 'streaming', 'awaiting_client_tool')
+                AND json_extract(prompt_snapshot_json, '$.lore.scopeId') = ?
+                ORDER BY created_at DESC LIMIT 1`).get(chatId, scope);
+            const promptKeywordIds = JSON.parse(run?.keys || '[]').filter(id => scoped.has(id) && !ids.includes(id));
+            const result = { scopeId: scope, scopeState, ...(promptKeywordIds.length ? { promptKeywordIds } : {}),
+                entries: this.readEntries([...ids.filter(id => scoped.has(id)), ...promptKeywordIds]) };
             if (ownTransaction) this.database.exec('COMMIT');
             return result;
         } catch (error) {

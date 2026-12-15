@@ -14,8 +14,6 @@ export const AGENT_POLICY_CONTROLS = [
     ['rpg_tracker_state_run_every', 'stateTrackerRunEvery', 'number', 1, Number.MAX_SAFE_INTEGER, 1],
     ['rpg_tracker_state_swipe_rollback', 'stateTrackerSwipeRollback', 'checkbox'],
     ['rpg_tracker_router_enabled', 'routerEnabled', 'checkbox'],
-    ['rpg_tracker_router_native_keyword_activation', 'routerNativeKeywordActivation', 'checkbox'],
-    ['rt-agent-router-native-kw', 'routerNativeKeywordActivation', 'checkbox'],
     ['rpg_tracker_router_include_hidden', 'routerIncludeHidden', 'checkbox'],
     ['rt-agent-router-include-hidden', 'routerIncludeHidden', 'checkbox'],
     ['rpg_tracker_router_swipe_rollback', 'routerSwipeRollback', 'checkbox'],

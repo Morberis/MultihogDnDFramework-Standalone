@@ -506,7 +506,10 @@ export function mountCampaignRecordsView({ agentPanel, openMapsGuide, openNpcCre
                 importWorld.type = 'button';
                 importWorld.className = 'rt-npc-manager-btn';
                 importWorld.style.alignSelf = 'flex-end';
-                importWorld.textContent = 'Create or Import World';
+                importWorld.style.whiteSpace = 'nowrap';
+                importWorld.style.width = 'max-content';
+                importWorld.title = 'Add lore to this campaign from text, a character card or World Info books.';
+                importWorld.textContent = 'Expand World';
                 importWorld.onclick = () => void showWorldImport();
                 list.appendChild(importWorld);
             }

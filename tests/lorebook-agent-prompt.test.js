@@ -8,6 +8,20 @@ function compose(overrides = {}, manual = false) {
 }
 
 describe('committed Lorebook Agent prompt composer', () => {
+    test('summary rules take precedence over stored chronicle instructions and respect disabled categories', () => {
+        const settings = buildDefaultSettings();
+        settings.routerSystemPromptTemplate = 'Append Day X to every EVENT.';
+        const prompt = categories => composeLorebookAgentPrompt({ settings, categories }).system;
+        const system = prompt(['WI', 'EVENT', 'SITUATION']);
+        expect(system.indexOf('SUMMARY RULES')).toBeGreaterThan(system.indexOf('Append Day X'));
+        expect(system).toContain('WI (Lore)');
+        expect(system).toContain('SITUATION: an unresolved thread');
+        expect(system).toContain('EVENT: only an actual turning point');
+        expect(system).toContain('never update/append');
+        expect(prompt(['EVENT'])).not.toContain('SITUATION:');
+        expect(prompt(['NPC'])).not.toContain('SUMMARY RULES');
+    });
+
     test('factory NPC instructions follow each committed campaign without overwriting custom instruction text', () => {
         const a = compose({ npcMajorWords: 300, npcMinorWords: 100, npcRelationshipBars: true, npcRelationshipMax: 250 });
         const b = compose({ npcMajorWords: 200, npcMinorWords: 80, npcRelationshipBars: false, npcRelationshipMax: 50 });

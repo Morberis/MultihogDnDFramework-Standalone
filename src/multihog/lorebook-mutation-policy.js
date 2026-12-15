@@ -3,6 +3,12 @@ import { MultihogStateError } from './errors.js';
 const invalid = message => { throw new MultihogStateError(message, 'LOREBOOK_AGENT_INVALID_ACTION', 502); };
 const protectedTag = /\[\/?(?:CORE|MAP)\]/i;
 
+/** Automatic summary writes must replace a topic as a whole, without a session log. */
+export function violatesLoreSummaryPolicy(action, item) {
+    const prefix = /^\s*\[\s*(?:Day\s+\d+|\d{1,2}:\d{2}|\d{1,4}[/-]\d{1,2}[/-]\d{1,4})/im;
+    return action === 'update' || prefix.test(item.content || '') || prefix.test(item.label || '');
+}
+
 /** Generic lore tools own narrative chronicles, never structured field/map tables. */
 export function validateLorebookRecord(content) {
     if (/\[\/?MAP\]/i.test(content)) invalid('Only the map service can create objective MAP data.');

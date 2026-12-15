@@ -1060,10 +1060,6 @@
                                 <div class="flex-container flexFlowColumn gap-1">
                                     <button id="rpg_tracker_router_retire_basic" class="menu_button" style="display:none;">Disable retired Basic Mode to use the first-party Agent</button>
                                     <label class="checkbox_label">
-                                        <input id="rpg_tracker_router_native_keyword_activation" type="checkbox" />
-                                        <span>Native Keyword Activation</span>
-                                    </label>
-                                    <label class="checkbox_label">
                                         <input id="rpg_tracker_router_include_hidden" type="checkbox" />
                                         <span>Include hidden msgs (summarizer)</span>
                                     </label>
@@ -1153,7 +1149,7 @@
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
                                     <div style="font-size: 10px; opacity: 0.7; margin-bottom: 5px;">
-                                        Controls prompt injection position and depth when "Native Keyword Activation" is disabled (the extension's custom active lore injection path).
+                                        Controls prompt injection position and depth for the extension's custom active lore injection path.
                                     </div>
                                     <label>Injection Position</label>
                                     <select id="rpg_tracker_lore_injection_position" class="text_pole">
@@ -1178,13 +1174,13 @@
                         <!-- Agent Entry Creation defaults -->
                         <div class="inline-drawer">
                             <div class="inline-drawer-toggle inline-drawer-header">
-                                <b>New Entry Defaults (Native Keyword Activation)</b>
+                                <b>New Entry Defaults</b>
                                 <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
                                     <div style="font-size: 10px; opacity: 0.7; margin-bottom: 5px;">
-                                        Metadata written into newly created lorebook entries. When "Native Keyword Activation" is enabled in the Agent Panel, SillyTavern uses these defaults to determine injection position, depth, and order.
+                                        Metadata written into newly created lorebook entries for SillyTavern injection position, depth, and order.
                                     </div>
                                     <label>Default Position</label>
                                     <select id="rpg_tracker_router_default_position" class="text_pole">

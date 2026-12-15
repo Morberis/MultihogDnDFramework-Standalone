@@ -315,7 +315,7 @@ router.post('/scope/get', (request, response) => {
 router.post('/scope/view', (request, response) => {
     try {
         return response.json(getLorebookRepository(request.user.directories.root, request.user.directories.worlds)
-            .getScopeView(request.body?.scopeId));
+            .getScopeView(request.body?.scopeId, request.body?.chatId));
     } catch (error) { return sendLorebookError(response, error); }
 });
 
