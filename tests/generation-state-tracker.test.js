@@ -326,6 +326,58 @@ describe('server-owned State Tracker execution', () => {
         return { queued, job };
     }
 
+    function setTrackerPaused(paused, mutationId) {
+        const global = multihog.getComponent('global', 'current', 'global-config');
+        multihog.commitComponent({ scope: 'global', scopeId: 'current', component: 'global-config',
+            expectedRevision: global.revision, mutationId,
+            operations: [{ type: 'set', path: 'paused', value: paused }] });
+    }
+
+    for (const [timing, pauseBefore, pauseAfter] of [
+        ['before the turn', () => setTrackerPaused(true, 'pause-before-turn'), () => {}],
+        ['after the turn', () => {}, () => setTrackerPaused(true, 'pause-after-turn')],
+    ]) {
+        test(`skips automatic Tracker work when paused ${timing}`, async () => {
+            pauseBefore();
+            const { queued, job } = claimTracker();
+            pauseAfter();
+            const before = multihog.getComponent('campaign', chat.chatId, 'tracker');
+            const dispatch = jest.fn();
+            await executeStateTrackerJob({ repository: multihog, chats, lore, job,
+                provider: { dispatch }, directories, readSecret });
+            expect(dispatch).not.toHaveBeenCalled();
+            expect(multihog.getComponent('campaign', chat.chatId, 'tracker')).toEqual(before);
+            expect(multihog.getGenerationRun(queued.runId).jobs.find(item => item.id === job.id))
+                .toMatchObject({ status: 'succeeded', output: { skipped: 'paused', changed: false } });
+        });
+    }
+
+    test('discards an automatic Tracker result if paused while the provider is streaming', async () => {
+        const { queued, job } = claimTracker();
+        const before = multihog.getComponent('campaign', chat.chatId, 'tracker');
+        const provider = { async *dispatch() {
+            yield { type: 'delta', text: '[TIME]\nDay 1, 08:15\n[/TIME]' };
+            setTrackerPaused(true, 'pause-during-stream');
+        } };
+        await executeStateTrackerJob({ repository: multihog, chats, lore, job, provider, directories, readSecret });
+        expect(multihog.getComponent('campaign', chat.chatId, 'tracker')).toEqual(before);
+        expect(multihog.getGenerationRun(queued.runId).jobs.find(item => item.id === job.id))
+            .toMatchObject({ status: 'succeeded', output: { skipped: 'paused', changed: false } });
+    });
+
+    test('resuming permits automatic updates on a new turn', async () => {
+        setTrackerPaused(true, 'pause');
+        setTrackerPaused(false, 'resume');
+        const { queued, job } = claimTracker();
+        const capture = {};
+        await executeStateTrackerJob({ repository: multihog, chats, lore, job, directories, readSecret,
+            provider: scriptedProvider([{ type: 'delta', text: '[TIME]\nDay 1, 08:15\n[/TIME]' }], capture) });
+        expect(capture.last.purpose).toBe('state-tracker');
+        expect(multihog.getComponent('campaign', chat.chatId, 'tracker').value.currentMemo).toContain('08:15');
+        expect(multihog.getGenerationRun(queued.runId).jobs.find(item => item.id === job.id))
+            .toMatchObject({ status: 'succeeded', output: { changed: true } });
+    });
+
     test('registers the GM bench tool only in tool mode and commits one bench from duplicate calls', async () => {
         multihog.commitComponent({ scope: 'campaign', scopeId: chat.chatId, component: 'campaign-config',
             expectedRevision: 0, mutationId: 'tool-bench-mode',

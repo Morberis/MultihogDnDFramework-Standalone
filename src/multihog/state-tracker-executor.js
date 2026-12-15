@@ -38,6 +38,20 @@ function trackerSettings(repository, run) {
     ]));
 }
 
+// A queued turn retains its prompt policy, while a live pause also fences work
+// that was already queued or is still awaiting the provider.
+function trackerSkipReason(repository, run, settings) {
+    if (run.mode === 'manual') return null;
+    const live = repository.getComponent('global', 'current', MULTIHOG_COMPONENTS.GLOBAL_CONFIG).value;
+    if (settings.enabled === false || live.enabled === false) return 'disabled';
+    if (settings.paused || live.paused) return 'paused';
+    return null;
+}
+
+function completeSkippedTracker(repository, job, reason) {
+    return repository.completeJob({ jobId: job.id, leaseToken: job.leaseToken, output: { skipped: reason, changed: false } });
+}
+
 function turnLines(chats, run) {
     const chat = chats?.getChat?.(run.chatId);
     const messages = chat?.messages || [];
@@ -149,6 +163,9 @@ export async function executeStateTrackerJob({
 }) {
     const run = getJobGenerationRun(repository, job);
     if (run.status === 'aborted') return { status: 'aborted' };
+    const settings = trackerSettings(repository, run);
+    const skipReason = trackerSkipReason(repository, run, settings);
+    if (skipReason) return completeSkippedTracker(repository, job, skipReason);
     const generationProfile = generationProfileFor(run, STATE_TRACKER_JOB_KIND);
     resolveProviderEndpoint(generationProfile);
     const secrets = resolveGenerationSecrets(directories, generationProfile.secretRefs, { readSecret });
@@ -176,8 +193,13 @@ export async function executeStateTrackerJob({
         );
     }
 
+    // The pause may have been committed while the provider was streaming.
+    // No tracker effects are applied after that policy change.
+    const completionSkipReason = trackerSkipReason(repository, run, settings);
+    if (completionSkipReason) return completeSkippedTracker(repository, job, completionSkipReason);
+
     const cleaned = cleanTrackerOutput(text);
-    const hasTaggedSection = /\[[^\]\/][^\]]*\][\s\S]*?\[\/[^\]]+\]/.test(cleaned);
+    const hasTaggedSection = /\[[^\]/][^\]]*\][\s\S]*?\[\/[^\]]+\]/.test(cleaned);
     const noChanges = /^NO_CHANGES_DETECTED$/i.test(cleaned);
     const benchCommands = extractBenchCommands(cleaned);
     const hasBenchCommands = composed.memoPolicy.modules?.party !== false && composed.memoPolicy.modules?.['benched party'] !== false
