@@ -120,6 +120,7 @@
         "start:bun": "bun server.js",
         "start:no-csrf": "node server.js --disableCsrf",
         "lint": "eslint \"src/**/*.js\" \"public/**/*.js\" ./*.js",
+        "lint:multihog": "eslint --no-eslintrc --no-ignore --config .eslintrc-multihog.cjs \"public/scripts/extensions/multihog/**/*.js\"",
         "lint:fix": "eslint \"src/**/*.js\" \"public/**/*.js\" ./*.js --fix",
         "reset:user-content": "node scripts/reset-user-content.js",
         "plugins:update": "node plugins update",

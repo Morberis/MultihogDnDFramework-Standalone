@@ -307,7 +307,8 @@ describe('panel builder', () => {
         expect(css).toMatch(/\.rt-dungeon-map-raw\s*\{[\s\S]*?text-align:\s*left;[\s\S]*?white-space:\s*pre;/);
         expect(source).toContain('Map Evolution History');
         expect(source).toContain('Map Evolution: Run Now');
-        expect(source).toContain('Testing Ground');
+        const settings = readFileSync(new URL('../settings.html', import.meta.url), 'utf8');
+        expect(settings).toMatch(/id="rpg_map_evolution_testing_ground"[^>]*>\s*<i[^>]*><\/i>\s*Map Evolution Sandbox\s*<\/button>/);
         expect(source).toContain('data-map-graph');
         expect(source).toContain('await revealEditor.set(enabled)');
         expect(source).not.toContain('persistDungeonMapRevealAll');

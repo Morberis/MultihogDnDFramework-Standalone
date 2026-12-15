@@ -87,7 +87,7 @@ describe('Full Review State Mode', () => {
         expect(companionDoc).toMatch(/Local \/ weaker State Tracker models/i);
         expect(companionDoc).toMatch(/Gemma/i);
         expect(companionDoc).toContain('proactively recommend enabling **Full Review Mode**');
-        expect(companionDoc).toContain('State Tracker (local / smaller)');
+        expect(companionDoc).toMatch(/Local or smaller models are usable; enable \*\*Full Review Mode\*\*/);
         expect(companionDoc).toContain('Modules disappear / drift on a local or small tracker model');
     });
 });

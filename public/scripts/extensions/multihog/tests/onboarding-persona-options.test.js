@@ -111,7 +111,7 @@ describe('onboarding Player Card options', () => {
         expect(prefsIndex).toBeGreaterThan(agentsIndex);
         expect(rollIndex).toBeGreaterThan(prefsIndex);
         expect(imageIndex).toBeGreaterThan(rollIndex);
-        expect(html).toContain('40,000–100,000 context / 20,000 max response');
+        expect(html).toContain('Set context and maximum response limits to values your provider and model support');
         expect(html).toContain('Text command');
         expect(html).toContain('CreateAreaMap');
         expect(html).toContain('id="rt-onboarding-open-api-connections"');

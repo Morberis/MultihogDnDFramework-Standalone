@@ -13,7 +13,7 @@ it('preserves an explicit global mutation ID through the actual uncertain-write 
     vi.stubGlobal('fetch', vi.fn(async (url, init) => {
         if (url === '/api/app-state/status') return new Response(JSON.stringify({ healthy: true }));
         const body = JSON.parse(init.body);
-        if (url === '/api/multihog/bootstrap') return new Response(JSON.stringify({ global: { revision: 3, value: {} }, campaign: {}, history: { memoHistory: [], dungeonMapHistory: [] }, summary: {} }));
+        if (url === '/api/multihog/bootstrap') return new Response(JSON.stringify({ global: { revision: 3, value: { worldProgressionEnabled: false } }, campaign: {}, history: { memoHistory: [], dungeonMapHistory: [] }, summary: {} }));
         if (url === '/api/worldinfo/scope/get') return new Response(JSON.stringify({ scopeId: body.scopeId, scopeState: { revision: 0, value: {} } }));
         if (url !== '/api/multihog/global/commit') throw new Error(`Unexpected ${url}`);
         requests.push(body);
@@ -31,5 +31,6 @@ it('preserves an explicit global mutation ID through the actual uncertain-write 
     expect(appStateClient.writable).toBe(false);
     await flushStateSaves();
     expect(requests).toHaveLength(2); expect(requests[0]).toMatchObject({ mutationId: 'global-world-retry', expectedRevision: 3 });
+    expect(readStateComponent('global-config', { fields: ['worldProgressionEnabled'] }).value.worldProgressionEnabled).toBe(true);
     expect(appStateClient.writable).toBe(true); expect(getStateStoreStatus()).toMatchObject({ dirty: false, pending: false });
 });
