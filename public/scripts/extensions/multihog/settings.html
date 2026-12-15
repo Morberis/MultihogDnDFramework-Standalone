@@ -44,8 +44,8 @@
                         <div style="padding-left:20px;font-size:0.78em;opacity:0.65;">Campaign setup is always chat-owned. Modules and snippets retain their explicit Global or Chat-bound scope.</div>
 
                         <small style="display: block; margin-top: 10px; margin-bottom: 2px; font-weight: bold; opacity: 0.65; text-transform: uppercase; font-size: 0.7em; letter-spacing: 0.4px;">Branching</small>
-                        <button id="rpg_tracker_branch_campaign_btn" class="menu_button interactable" style="margin-top: 2px; margin-left: 4px; width: calc(100% - 4px); font-size: 0.9em;" title="Creates a SillyTavern branch chat, copies all Multihog campaign data, and clones lorebooks under the new chat prefix. The original chat stays intact."><i class="fa-solid fa-code-branch"></i> Branch Campaign</button>
-                        <div style="font-size: 0.75em; opacity: 0.6; line-height: 1.35; padding: 4px 4px 0 4px;">One-button fork: ST transcript branch + Multihog chat data + lorebook stack. Requires Chat-Linked Mode. Lorebook-only cloning remains under Lorebook Agent → Clone Stack.</div>
+                        <button id="rpg_tracker_branch_campaign_btn" class="menu_button interactable" style="margin-top: 2px; margin-left: 4px; width: calc(100% - 4px); font-size: 0.9em;" title="Creates a SillyTavern branch chat with an independent copy of the Multihog campaign and lore scope. The original chat stays intact."><i class="fa-solid fa-code-branch"></i> Branch Campaign</button>
+                        <div style="font-size: 0.75em; opacity: 0.6; line-height: 1.35; padding: 4px 4px 0 4px;">Branches the chat and creates an independent copy of its campaign and lore scope.</div>
 
                         <small style="display: block; margin-top: 10px; margin-bottom: 2px; font-weight: bold; opacity: 0.65; text-transform: uppercase; font-size: 0.7em; letter-spacing: 0.4px;">Help</small>
                         <button id="rpg_tracker_tutorial_help" class="menu_button interactable" style="margin-top: 2px; margin-left: 4px; width: calc(100% - 4px); font-size: 0.9em;"><i class="fa-solid fa-comments"></i> CHAT</button>
@@ -1663,7 +1663,7 @@
                         <label class="checkbox_label" style="font-size: 0.92em; font-weight: bold; margin-bottom: 6px;">
                             <input id="rpg_world_progression_enabled" type="checkbox" />
                             <span>Enable World Progression</span>
-                            <i class="fa-solid fa-circle-question interactable" style="font-size: 0.85em; opacity: 0.7; margin-left: 4px;" title="When enabled, World Progression fires automatically after State Tracker updates whenever the in-world interval has elapsed. Requires the Lorebook Agent to be enabled and a valid campaign prefix set."></i>
+                            <i class="fa-solid fa-circle-question interactable" style="font-size: 0.85em; opacity: 0.7; margin-left: 4px;" title="When enabled, World Progression fires automatically after State Tracker updates whenever the in-world interval has elapsed. Requires the Lorebook Agent to be enabled."></i>
                         </label>
 
                         <div id="rpg_world_progression_drift_menu"></div>
@@ -1697,7 +1697,7 @@
                                 <button id="rpg_world_progression_reset_timeline" class="menu_button interactable" title="Clears the last-fired timestamp so World Progression starts fresh from the current time" style="margin: 0; background: rgba(234, 67, 53, 0.08); border-color: rgba(234, 67, 53, 0.3); color: rgba(234,67,53,0.8); font-size: 0.8em; font-weight: bold; width: 100%;">
                                     <i class="fa-solid fa-clock-rotate-left" style="margin-right: 5px;"></i> Reset Timeline
                                 </button>
-                                <button id="rpg_world_progression_purge_history" class="menu_button interactable" title="Deletes all World Progression reports and skeleton data for this campaign prefix and resets timer state for this chat" style="margin: 0; background: rgba(234, 67, 53, 0.12); border-color: rgba(234, 67, 53, 0.38); color: rgba(234,67,53,0.92); font-size: 0.8em; font-weight: bold; width: 100%;">
+                                <button id="rpg_world_progression_purge_history" class="menu_button interactable" title="Deletes this campaign’s World Progression reports and skeleton entries and resets its World Progression timers." style="margin: 0; background: rgba(234, 67, 53, 0.12); border-color: rgba(234, 67, 53, 0.38); color: rgba(234,67,53,0.92); font-size: 0.8em; font-weight: bold; width: 100%;">
                                     <i class="fa-solid fa-trash-can" style="margin-right: 5px;"></i> Purge World History for this Chat
                                 </button>
                             </div>

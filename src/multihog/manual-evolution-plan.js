@@ -21,7 +21,7 @@ export function validateManualEvolutionOptions(value = {}) {
     return { siteIds, instruction: instruction.trim(), lookback, advanceMinutes, historyGroupId };
 }
 
-/** Resolve only immutable scoped entry IDs. No filename or campaign prefix owns a map. */
+/** Resolve only immutable scoped entry IDs. */
 export function composeManualEvolutionPlan(database, chatId, intent) {
     const config = database.prepare(`SELECT payload FROM multihog_components
         WHERE scope_type = 'campaign' AND scope_id = ? AND component_name = 'campaign-config'`).get(chatId);

@@ -1,4 +1,4 @@
-/** Returns true when a lorebook belongs to one campaign prefix. */
+/** Checks whether a book name matches the legacy naming convention. */
 export function bookBelongsToCampaignPrefix(bookName, prefix) {
     if (!prefix) return false;
     const lowerBook = String(bookName).toLowerCase();

@@ -8,8 +8,7 @@ import { buildNpcInstruction, buildLocInstruction, buildFacInstruction } from '.
 
 /**
  * Maps each stock module's prompt tag (used in [[TAG: ...]] agent output) to the
- * human-readable lorebook name suffix it actually gets recorded into, e.g. a
- * campaign prefix of "Simulator" + LOC → "Simulator_Locations". Kept alongside
+ * human-readable lorebook category, e.g. LOC → Locations. Kept alongside
  * DEFAULT_MODULES so the Modular Repertoire UI can show both side by side and
  * never mislead users about what their own lorebooks are actually named.
  */
