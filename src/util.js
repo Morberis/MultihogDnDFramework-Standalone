@@ -161,8 +161,13 @@ export async function getVersion() {
             runningGitVersion ??= readGitVersion(git);
             const info = await runningGitVersion;
             ({ gitRevision, gitBranch, commitDate } = info);
-            const tags = await git.raw(['tag', '--points-at', info.commit, '--sort=-version:refname', '--list', 'multihog-v*']);
-            const versionTag = tags.split(/\r?\n/).find(tag => /^multihog-v\d{4}\.(?:[1-9]|1[0-2])\.[1-9]\d*$/.test(tag));
+            const findVersionTag = output => output.split(/\r?\n/).find(tag => /^multihog-v\d{4}\.(?:[1-9]|1[0-2])\.[1-9]\d*$/.test(tag));
+            const exactTags = await git.raw(['tag', '--points-at', info.commit, '--sort=-version:refname', '--list', 'multihog-v*']);
+            let versionTag = findVersionTag(exactTags);
+            if (!versionTag) {
+                const reachableTags = await git.raw(['tag', '--merged', info.commit, '--sort=-version:refname', '--list', 'multihog-v*']);
+                versionTag = findVersionTag(reachableTags);
+            }
             pkgVersion = versionTag?.slice('multihog-v'.length) ?? pkgVersion;
         }
     } catch {
