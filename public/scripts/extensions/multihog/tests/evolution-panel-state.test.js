@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEvolutionPanelEditor, readEvolutionPanelState } from '../../../multihog/evolution-panel-state.js';
+import { MAP_EVOLUTION_CURVEBALL_DEFAULTS } from '../map-evolution-curveballs.js';
 afterEach(() => vi.useRealTimers());
 function fixture(component = 'scheduler') {
     let identity = { state: 'loaded', chatId: 'a' };
     const fence = new AbortController(), drains = new Set();
     const read = vi.fn(name => ({ component: name, scopeId: name === 'global-config' ? 'current' : 'a', revision: 3,
         value: name === 'global-config' ? { mapEvolutionEnabled: true, mapEvolutionIntervalHours: 8, mapEvolutionOnSiteIntervalHours: 1, mapEvolutionOnSiteIntervalMinutes: 0 }
-            : name === 'tracker' ? { currentMemo: 'Memo' } : { mapEvolutionLastSiteId: 'LOC:1', mapEvolutionLastFiredBySite: { 'LOC:1': 120 },
-                mapEvolutionTickScope: 'all', mapEvolutionTickCount: 2, mapEvolutionTickRandomize: true, mapEvolutionIntervalHoursBySite: {} } }));
+            : name === 'campaign-config' ? { mapEvolutionCurveballs: structuredClone(MAP_EVOLUTION_CURVEBALL_DEFAULTS) }
+                : name === 'tracker' ? { currentMemo: 'Memo' } : { mapEvolutionLastSiteId: 'LOC:1', mapEvolutionLastFiredBySite: { 'LOC:1': 120 },
+                    mapEvolutionTickScope: 'all', mapEvolutionTickCount: 2, mapEvolutionTickRandomize: true, mapEvolutionIntervalHoursBySite: {} } }));
     const commit = vi.fn(async (value, options) => ({ component, scopeId: component === 'global-config' ? 'current' : 'a', revision: options.expectedRevision + 1, value: structuredClone(value) }));
     const saved = vi.fn();
     const options = { identity: () => identity, signal: () => fence.signal, read, global: commit, campaign: commit,
@@ -61,9 +63,18 @@ describe('Evolution owning panel preferences', () => {
     it('reads explicit current-campaign schedule fields and never a map body or all settings', () => {
         const f = fixture(); const state = readEvolutionPanelState(f.options);
         expect(state.currentMemo).toBe('Memo'); expect(state.mapEvolutionLastSiteId).toBe('LOC:1');
-        expect(f.options.read.mock.calls.map(([name]) => name)).toEqual(['global-config', 'scheduler', 'tracker']);
-        expect(f.options.read.mock.calls[1][1].fields).toContain('mapEvolutionIntervalHoursBySite');
+        expect(state.mapEvolutionCurveballs).toEqual(MAP_EVOLUTION_CURVEBALL_DEFAULTS);
+        expect(f.options.read.mock.calls.map(([name]) => name)).toEqual(['global-config', 'campaign-config', 'scheduler', 'tracker']);
+        expect(f.options.read.mock.calls[2][1].fields).toContain('mapEvolutionIntervalHoursBySite');
         expect(readEvolutionPanelState({ ...f.options, identity: () => ({ state: 'failed' }) }).available).toBe(false);
         expect(() => readEvolutionPanelState({ ...f.options, read: () => ({ scopeId: 'foreign', value: {} }) })).toThrow('not loaded');
+    });
+    it('validates and commits curveball weights to campaign-config', async () => {
+        const f = fixture('campaign-config');
+        const custom = { enabled: true, meanHours: 48, weights: [40, 15, 15, 10, 10, 5, 5] };
+        await f.editor.save({ mapEvolutionCurveballs: custom });
+        expect(f.commit).toHaveBeenCalledExactlyOnceWith({ mapEvolutionCurveballs: custom },
+            expect.objectContaining({ chatId: 'a', component: 'campaign-config', expectedRevision: 3 }));
+        expect(() => f.editor.stage({ mapEvolutionCurveballs: { ...custom, weights: [50, 50, 1, 0, 0, 0, 0] } })).toThrow('owning Evolution');
     });
 });

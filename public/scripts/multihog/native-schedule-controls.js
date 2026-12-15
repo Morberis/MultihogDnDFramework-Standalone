@@ -3,7 +3,8 @@ import { readStateComponent } from '../extensions/multihog/src/state/sqlite-stat
 import { createOwnedPreferenceEditor } from './owned-preference-editor.js';
 import { readWorldPanelState, WORLD_PREFERENCE_SCHEMA as world } from './world-panel-state.js';
 import { wireExternalDrift } from './world-drift-controls.js';
-import { EVOLUTION_PREFERENCE_SCHEMA as evolution } from './evolution-panel-state.js';
+import { wireEvolutionCurveballs } from './evolution-curveball-controls.js';
+import { EVOLUTION_PREFERENCE_SCHEMA as evolution, readEvolutionPanelState } from './evolution-panel-state.js';
 import { renderWorldScheduleStatus, renderEvolutionScheduleStatus, holdScheduleControl, isScheduleControlBusy } from './schedule-status.js';
 
 const schemas = [world, evolution];
@@ -49,8 +50,10 @@ export function bindNativeScheduleControls(root = globalThis.document, { identit
 } = {}) {
     const nodes = [...controls, ...resets].map(([id]) => root?.querySelector?.(`#${id}`));
     const driftMenu = root?.querySelector?.('#rpg_world_progression_drift_menu [data-world-drift-menu]');
+    const curveballMenu = root?.querySelector?.('#rpg_map_evolution_curveball_menu [data-evolution-curveball-menu]');
     const previous = bindings.get(root);
-    if (previous && driftMenu === previous.driftMenu && nodes.every((node, index) => node === previous.nodes[index])) return previous;
+    if (previous && driftMenu === previous.driftMenu && curveballMenu === previous.curveballMenu
+        && nodes.every((node, index) => node === previous.nodes[index])) return previous;
     previous?.dispose();
     const editors = new Map(), listeners = [], reported = new WeakSet();
     const fail = error => {
@@ -77,6 +80,8 @@ export function bindNativeScheduleControls(root = globalThis.document, { identit
         for (const node of nodes.slice(controls.length)) if (node) node.disabled = isScheduleControlBusy(node) || target.state !== 'loaded';
         drift?.paint({ chatId: target.chatId, available: target.state === 'loaded' && Boolean(target.chatId),
             worldProgressionDrift: values.worldProgressionDrift });
+        curveballs?.paint({ chatId: target.chatId, available: target.state === 'loaded' && Boolean(target.chatId),
+            mapEvolutionCurveballs: values.mapEvolutionCurveballs });
         const countRow = root?.querySelector?.('#rpg_map_evolution_n_row');
         const hint = root?.querySelector?.('#rpg_map_evolution_interval_selected_hint');
         if (countRow) countRow.style.display = values.mapEvolutionTickScope === 'active' ? 'none' : '';
@@ -96,6 +101,20 @@ export function bindNativeScheduleControls(root = globalThis.document, { identit
             try {
                 editor = owner('campaign-config');
                 await editor.save({ worldProgressionDrift: policy });
+            } catch (error) {
+                if (!editor || editor.isCurrent()) fail(error);
+                throw error;
+            }
+        },
+    });
+    const curveballs = curveballMenu && wireEvolutionCurveballs(curveballMenu, {
+        listen,
+        readState: () => readEvolutionPanelState({ identity, read }),
+        savePolicy: async policy => {
+            let editor;
+            try {
+                editor = owner('campaign-config');
+                await editor.save({ mapEvolutionCurveballs: policy });
             } catch (error) {
                 if (!editor || editor.isCurrent()) fail(error);
                 throw error;
@@ -133,7 +152,7 @@ export function bindNativeScheduleControls(root = globalThis.document, { identit
             finally { release(); }
         });
     }
-    const record = { nodes, driftMenu, refresh, forceDevelopment: () => drift?.forceDevelopment() ?? false,
+    const record = { nodes, driftMenu, curveballMenu, refresh, forceDevelopment: () => drift?.forceDevelopment() ?? false,
         dispose: () => listeners.forEach(remove => remove()) };
     bindings.set(root, record); refresh(); return record;
 }

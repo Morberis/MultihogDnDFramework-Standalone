@@ -9,14 +9,46 @@ const DIRECTIONS = [
     ['Major disruption', 5, 'Use existing pressures to change what someone can reach, obtain or rely on. Show who loses or gains options and reflect the change in map state. If an existing route becomes impassable, use SET_CONNECTION on the affected link. Damage alone need not block passage. Let recovery depend on available time, labor and supplies.'],
 ];
 
-export function selectEvolutionCurveball(minutes, roll, choice) {
-    if (!Number.isFinite(minutes) || minutes <= 0) return null;
-    const chance = -Math.expm1(-minutes / (96 * 60));
+export const EVOLUTION_CURVEBALL_CATEGORIES = Object.freeze(DIRECTIONS.map(([category]) => category));
+export const EVOLUTION_CURVEBALL_DEFAULT_WEIGHTS = Object.freeze(DIRECTIONS.map(([, weight]) => weight));
+
+export const MAP_EVOLUTION_CURVEBALL_DEFAULTS = Object.freeze({
+    enabled: true,
+    meanHours: 96,
+    weights: EVOLUTION_CURVEBALL_DEFAULT_WEIGHTS,
+});
+
+export function validEvolutionCurveballWeights(weights) {
+    return Array.isArray(weights) && weights.length === DIRECTIONS.length && [...weights].every(weight =>
+        Number.isFinite(weight) && weight >= 0 && weight <= 100
+        && Number(weight.toFixed(2)) === weight)
+        && weights.reduce((sum, weight) => sum + Math.round(weight * 100), 0) === 10000;
+}
+
+export function validEvolutionCurveballSettings(value) {
+    return Boolean(value && typeof value === 'object' && !Array.isArray(value)
+        && Object.keys(value).every(key => Object.hasOwn(MAP_EVOLUTION_CURVEBALL_DEFAULTS, key))
+        && typeof value.enabled === 'boolean'
+        && Number.isFinite(value.meanHours) && value.meanHours >= 0.01
+        && validEvolutionCurveballWeights(value.weights));
+}
+
+export function readEvolutionCurveballSettings(value) {
+    return validEvolutionCurveballSettings(value) ? value : MAP_EVOLUTION_CURVEBALL_DEFAULTS;
+}
+
+export function selectEvolutionCurveball(minutes, roll, choice, policy) {
+    const config = readEvolutionCurveballSettings(policy);
+    if (!config.enabled || !Number.isFinite(minutes) || minutes <= 0) return null;
+    const chance = -Math.expm1(-minutes / (config.meanHours * 60));
     if (roll >= chance) return { chance, roll };
-    let remaining = choice * 100;
-    for (const [category, weight, direction] of DIRECTIONS) {
-        remaining -= weight;
-        if (remaining < 0) return { chance, roll, category, direction };
+    let remaining = choice * 10000;
+    for (let i = 0; i < DIRECTIONS.length; i++) {
+        remaining -= Math.round(config.weights[i] * 100);
+        if (remaining < 0) {
+            const [category, , direction] = DIRECTIONS[i];
+            return { chance, roll, category, direction };
+        }
     }
     throw new RangeError('Curveball choice must be in [0, 1).');
 }

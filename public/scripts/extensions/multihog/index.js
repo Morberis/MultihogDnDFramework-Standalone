@@ -35,6 +35,7 @@ import { getTrackerHistoryIndex, selectTrackerHistoryIndex, resetTrackerHistoryS
 import { renderWorldScheduleStatus, renderEvolutionScheduleStatus } from '../../multihog/schedule-status.js';
 import { bindNativeScheduleControls, refreshNativeScheduleControls } from '../../multihog/native-schedule-controls.js';
 import { renderExternalDriftMenu } from '../../multihog/world-drift-controls.js';
+import { renderEvolutionCurveballMenu } from '../../multihog/evolution-curveball-controls.js';
 import { bindEvolutionSiteControls, refreshMapEvolutionSelectedList } from '../../multihog/evolution-site-controls.js';
 import { bindNativeAgentConfiguration, refreshNativeAgentConfiguration } from '../../multihog/native-agent-configuration.js';
 import { bindCalendarConfiguration } from '../../multihog/calendar-configuration.js';
@@ -724,6 +725,7 @@ export const multihogReady = (async function init() {
         bindCalendarConfiguration(document);
         bindNativePromptResets(document);
         document.getElementById('rpg_world_progression_drift_menu')?.insertAdjacentHTML('beforeend', renderExternalDriftMenu());
+        document.getElementById('rpg_map_evolution_curveball_menu')?.insertAdjacentHTML('beforeend', renderEvolutionCurveballMenu());
         const scheduleControls = bindNativeScheduleControls(document, { afterSaved: () => {
             trackerPanel?.refreshSchedules();
             void refreshMapEvolutionSelectedList();

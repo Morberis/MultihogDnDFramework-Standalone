@@ -4,7 +4,11 @@ import { DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT } from '../map-evolution-prompt.js'
 import { applyDungeonMapTransaction } from '../dungeon-reality.js';
 import { EVOLUTION_AUTHORITY_CONTRACT, initialUserPrompt, correctionPrompt } from '../map-evolution-prompt-builder.js';
 import { DEFAULT_MAP_UPDATER_SYSTEM_PROMPT } from '../map-updater-prompt.js';
-import { selectEvolutionCurveball } from '../map-evolution-curveballs.js';
+import {
+    MAP_EVOLUTION_CURVEBALL_DEFAULTS,
+    selectEvolutionCurveball,
+    validEvolutionCurveballSettings,
+} from '../map-evolution-curveballs.js';
 import { siteEvolutionDue as overrideDue, pickSitesForEvolutionTick as overridePick, summarizeMapEvolutionSchedule as overrideSummary } from '../map-evolution-lib.js';
 
 describe('explicit Evolution due times', () => {
@@ -20,6 +24,31 @@ describe('explicit Evolution due times', () => {
             counts[category] = (counts[category] || 0) + 1;
         }
         expect(Object.values(counts)).toEqual([25, 20, 20, 15, 10, 5, 5]);
+    });
+
+    it('applies configurable curveball rate, category weights, and enabled toggle', () => {
+        expect(validEvolutionCurveballSettings(MAP_EVOLUTION_CURVEBALL_DEFAULTS)).toBe(true);
+        expect(validEvolutionCurveballSettings({ enabled: true, meanHours: 48, weights: [0, 33.33, 33.33, 33.34, 0, 0, 0] })).toBe(true);
+        for (const invalid of [
+            null, {}, { ...MAP_EVOLUTION_CURVEBALL_DEFAULTS, extra: 1 },
+            { ...MAP_EVOLUTION_CURVEBALL_DEFAULTS, enabled: 'yes' },
+            { ...MAP_EVOLUTION_CURVEBALL_DEFAULTS, meanHours: 0 },
+            { ...MAP_EVOLUTION_CURVEBALL_DEFAULTS, meanHours: NaN },
+            { ...MAP_EVOLUTION_CURVEBALL_DEFAULTS, weights: [100] },
+            { ...MAP_EVOLUTION_CURVEBALL_DEFAULTS, weights: [25, 20, 20, 15, 10, 5, 6] },
+            { ...MAP_EVOLUTION_CURVEBALL_DEFAULTS, weights: [-5, 30, 20, 15, 10, 15, 15] },
+            { ...MAP_EVOLUTION_CURVEBALL_DEFAULTS, weights: [33.333, 33.333, 33.334, 0, 0, 0, 0] },
+        ]) {
+            expect(validEvolutionCurveballSettings(invalid)).toBe(false);
+        }
+        expect(selectEvolutionCurveball(720, 0, 0, { ...MAP_EVOLUTION_CURVEBALL_DEFAULTS, enabled: false })).toBeNull();
+        const custom = { enabled: true, meanHours: 24, weights: [0, 0, 0, 0, 0, 0, 100] };
+        const picked = selectEvolutionCurveball(720, 0, 0, custom);
+        expect(picked.chance).toBeCloseTo(-Math.expm1(-12 / 24), 12);
+        expect(picked.category).toBe('Major disruption');
+        const decimal = { enabled: true, meanHours: 96, weights: [33.33, 33.33, 33.34, 0, 0, 0, 0] };
+        expect(selectEvolutionCurveball(720, 0, 0.999999, decimal).category).toBe('Unintended consequence');
+        expect(selectEvolutionCurveball(720, 0, 0, { invalid: true }).chance).toBeCloseTo(-Math.expm1(-12 / 96), 12);
     });
 
     it('keeps the selected direction intact in the debugger for every category', () => {

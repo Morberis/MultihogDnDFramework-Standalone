@@ -15,6 +15,7 @@ import { DEFAULT_MAP_ARCHITECT_SYSTEM_PROMPT } from '../../map-architect-prompt.
 import { DEFAULT_MAP_UPDATER_SYSTEM_PROMPT } from '../../map-updater-prompt.js';
 import { DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT } from '../../map-evolution-prompt.js';
 import { DEFAULT_MAP_EVOLUTION_COMPRESS_SYSTEM_PROMPT } from '../../map-evolution-compress-prompt.js';
+import { MAP_EVOLUTION_CURVEBALL_DEFAULTS } from '../../map-evolution-curveballs.js';
 import { DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT } from '../../world-progression-prompt.js';
 import { WORLD_DRIFT_DEFAULTS } from '../../../../multihog/world-drift-config.js';
 import { DEFAULT_WORLD_SKELETON_SYSTEM_PROMPT } from '../../world-skeleton-prompt.js';
@@ -1268,6 +1269,8 @@ Include the entity name/title itself (without timestamps like "[Day 1]") as a ke
         mapEvolutionDirectPrompt: '',
 
         mapEvolutionDirectLookback: 10,
+
+        mapEvolutionCurveballs: structuredClone(MAP_EVOLUTION_CURVEBALL_DEFAULTS),
 
         mapArchitectDirectPrompt: '',
 

@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import { MULTIHOG_COMPONENTS, stateAuthorityForKey } from '../../public/scripts/multihog/schema-registry.js';
+import { validEvolutionCurveballSettings } from '../../public/scripts/extensions/multihog/map-evolution-curveballs.js';
 import { getRegisteredRecoveryLog } from '../user-state/recovery-log-registry.js';
 import { userStateDatabasePath } from '../user-state/paths.js';
 import { userStateQuickCheckFailures } from '../user-state/quick-check.js';
@@ -1345,6 +1346,11 @@ export class MultihogRepository {
             && !validWorldDriftSettings(value.worldProgressionDrift)) {
             throw new MultihogStateError('World drift requires valid controls and probability tables totaling 100%.',
                 'INVALID_WORLD_DRIFT_SETTINGS', 400);
+        }
+        if (component === MULTIHOG_COMPONENTS.CAMPAIGN_CONFIG && Object.hasOwn(value, 'mapEvolutionCurveballs')
+            && !validEvolutionCurveballSettings(value.mapEvolutionCurveballs)) {
+            throw new MultihogStateError('Map Evolution curveballs require a mean interval of at least 0.01 hours and weights totaling 100%.',
+                'INVALID_MAP_EVOLUTION_CURVEBALL_SETTINGS', 400);
         }
         if (value.benchTriggerMode !== undefined && !BENCH_TRIGGER_MODES.includes(value.benchTriggerMode)) {
             throw new MultihogStateError('Choose an inline tag or tool call for party benching.', 'INVALID_BENCH_TRIGGER_MODE', 400);

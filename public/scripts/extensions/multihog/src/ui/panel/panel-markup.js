@@ -2,6 +2,7 @@
 import { AGENT_TERMINAL_TABS, resolveActiveTerminalTab } from './agent-terminal.js';
 import { readPanelUiState } from '../../../../../multihog/panel-ui-state.js';
 import { renderExternalDriftMenu } from '../../../../../multihog/world-drift-controls.js';
+import { renderEvolutionCurveballMenu } from '../../../../../multihog/evolution-curveball-controls.js';
 
 export function buildPanelMarkup({ settings, agentPanelCollapsedClass, ui = readPanelUiState() }) {
     return `
@@ -342,6 +343,7 @@ export function buildPanelMarkup({ settings, agentPanelCollapsedClass, ui = read
                                 Selected maps use the checklist under Settings → Persistent Maps → Map Evolution.
                             </div>
                         </div>
+                        ${renderEvolutionCurveballMenu()}
                         <button id="rt-agent-map-evo-fire-now" style="width:100%; background:rgba(156,39,176,0.15); border:1px solid rgba(156,39,176,0.3); color:#ce93d8; border-radius:4px; padding:5px; font-size:0.769em; font-weight:bold; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:5px;">
                             <i class="fa-solid fa-map-location-dot"></i> Evolve Now
                         </button>

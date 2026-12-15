@@ -421,4 +421,36 @@ describe('durable manual Map Evolution', () => {
         expect(memory.mapEvolutionWorldReportApplications[siteId]['world-pressure-1'].status).toBe('materialized');
         expect(JSON.stringify(lore.getMap(siteId).document)).toContain('A ration notice.');
     });
+
+    test('applies configured curveball weights and rejects invalid curveball settings', async () => {
+        expect(() => field('campaign-config', 'mapEvolutionCurveballs',
+            { enabled: true, meanHours: 96, weights: [50, 50, 1, 0, 0, 0, 0] })).toThrow(/weights totaling 100%/i);
+
+        field('campaign-config', 'mapEvolutionCurveballs',
+            { enabled: true, meanHours: 0.01, weights: [0, 0, 0, 0, 0, 0, 100] });
+        const prompts = [];
+        chats.queueEvolutionTask(request({ advanceMinutes: 480 }));
+        await new GenerationCoordinator(state, { chats, lore, directories, readSecret: () => 'fixture-secret',
+            provider: { async *dispatch(input) {
+                prompts.push(input.messages[1].content);
+                yield { type: 'delta', text: JSON.stringify(transaction) };
+            } } }).waitForIdle();
+        const trace = state.getComponent('campaign', chat.chatId, 'map').value.mapEvolutionBacklogBySite[siteId].at(-1).rolls;
+        expect(trace).toHaveLength(1);
+        expect(trace[0].category).toBe('Major disruption');
+        expect(prompts[0]).toContain('CURVEBALL FOR THIS WINDOW');
+        expect(prompts[0]).toContain('Major disruption');
+
+        field('campaign-config', 'mapEvolutionCurveballs',
+            { enabled: false, meanHours: 96, weights: [25, 20, 20, 15, 10, 5, 5] });
+        const disabledPrompts = [];
+        chats.queueEvolutionTask({ ...request({ advanceMinutes: 480 }), mutationId: 'manual-map-disabled' });
+        await new GenerationCoordinator(state, { chats, lore, directories, readSecret: () => 'fixture-secret',
+            provider: { async *dispatch(input) {
+                disabledPrompts.push(input.messages[1].content);
+                yield { type: 'delta', text: JSON.stringify({ ...transaction, operation_id: 'op-disabled' }) };
+            } } }).waitForIdle();
+        expect(disabledPrompts[0]).not.toContain('CURVEBALL FOR THIS WINDOW');
+        expect(state.getComponent('campaign', chat.chatId, 'map').value.mapEvolutionBacklogBySite[siteId].at(-1).rolls).toHaveLength(1);
+    });
 });

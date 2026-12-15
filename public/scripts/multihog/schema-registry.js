@@ -71,7 +71,7 @@ const COMPONENT_KEYS = Object.freeze({
         'modulePageSizes', 'routerCampaignPrefix', 'routerLookback',
         'routerDirectPrompt', 'routerDirectLookback',
         'stateTrackerDirectPrompt', 'mapUpdaterDirectPrompt', 'mapUpdaterDirectLookback',
-        'mapUpdaterDirectPromptOpen', 'mapEvolutionDirectPrompt', 'mapEvolutionDirectLookback',
+        'mapUpdaterDirectPromptOpen', 'mapEvolutionDirectPrompt', 'mapEvolutionDirectLookback', 'mapEvolutionCurveballs',
         'mapArchitectDirectPrompt', 'mapArchitectDirectLookback', 'routerDefaultPosition',
         'routerDefaultDepth', 'routerDefaultOrder', 'routerDefaultRole', 'loreInjectionPosition',
         'loreInjectionDepth', 'loreInjectionRole', 'worldProgressionLookback',

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bindNativeScheduleControls, createNativeScheduleEditor, refreshNativeScheduleControls } from '../../../multihog/native-schedule-controls.js';
 import { WORLD_DRIFT_DEFAULTS } from '../../../multihog/world-drift-config.js';
+import { MAP_EVOLUTION_CURVEBALL_DEFAULTS } from '../map-evolution-curveballs.js';
 afterEach(() => vi.useRealTimers());
 class Control extends EventTarget { value = ''; checked = false; disabled = false; style = {}; }
 function fixture() {
@@ -36,6 +37,31 @@ function fixture() {
             '[data-drift-force]': drift.force, '[data-drift-custom]': drift.custom,
         })[selector] || null,
     });
+    const curveballs = {
+        toggle: Object.assign(new Control(), { type: 'checkbox' }),
+        mean: Object.assign(new Control(), { type: 'number', value: '96' }),
+        weights: MAP_EVOLUTION_CURVEBALL_DEFAULTS.weights.map((value, index) => Object.assign(new Control(), {
+            type: 'number', value: String(value), dataset: { index: String(index) },
+        })),
+        total: new Control(),
+        save: new Control(),
+        reset: new Control(),
+    };
+    const curveballFields = Object.assign(new Control(), {
+        querySelectorAll: selector => selector === '[data-curveball-weight]' ? curveballs.weights : [],
+        querySelector: selector => ({
+            '[data-curveball-field="meanHours"]': curveballs.mean,
+            '[data-curveball-total]': curveballs.total,
+            '[data-curveball-save]': curveballs.save,
+            '[data-curveball-reset]': curveballs.reset,
+        })[selector] || null,
+    });
+    nodes.set('#rpg_map_evolution_curveball_menu [data-evolution-curveball-menu]', {
+        querySelector: selector => ({
+            '[data-curveball-settings]': curveballFields,
+            '[data-curveball-field="enabled"]': curveballs.toggle,
+        })[selector] || null,
+    });
     const root = { querySelector: selector => nodes.get(selector) || null };
     const render = vi.fn(), report = vi.fn(), notify = vi.fn(), afterSaved = vi.fn(), createEditor = vi.fn((component, hooks) =>
         createNativeScheduleEditor(component, { ...hooks, identity: () => target, signal: () => fence.signal, read,
@@ -45,7 +71,7 @@ function fixture() {
     const options = { read, identity: () => target, signal: () => fence.signal, createEditor, render, report, notify, afterSaved };
     const binding = bindNativeScheduleControls(root, options);
     const input = (id, value, event = 'input') => { const node = nodes.get('#' + id); node.value = value; node.dispatchEvent(new Event(event)); return node; };
-    return { root, options, binding, nodes, drift, values, read, write, render, report, notify, drains, createEditor, input, afterSaved, fence,
+    return { root, options, binding, nodes, drift, curveballs, values, read, write, render, report, notify, drains, createEditor, input, afterSaved, fence,
         navigate() { target = { state: 'loaded', chatId: 'b' }; fence.abort(); },
         async flush() { for (const drain of [...drains]) await drain(); } };
 }
@@ -80,6 +106,28 @@ describe('native owning schedule inputs', () => {
         reset.dispatchEvent(new Event('click'));
         await vi.waitFor(() => expect(toggle.checked).toBe(true));
         expect(preset.value).toBe(WORLD_DRIFT_DEFAULTS.preset);
+    });
+    it('saves the Map Evolution curveball menu through campaign configuration', async () => {
+        const f = fixture();
+        const { toggle, mean, weights, save, reset } = f.curveballs;
+        expect(toggle.checked).toBe(true);
+        mean.value = '48';
+        weights[0].value = '40';
+        weights[1].value = '5';
+        save.dispatchEvent(new Event('click'));
+        await vi.waitFor(() => expect(toggle.disabled).toBe(false));
+        expect(f.write).toHaveBeenLastCalledWith('campaign-config', {
+            mapEvolutionCurveballs: { enabled: true, meanHours: 48, weights: [40, 5, 20, 15, 10, 5, 5] },
+        }, expect.objectContaining({ chatId: 'a', expectedRevision: 4 }));
+
+        toggle.checked = false;
+        toggle.dispatchEvent(new Event('change'));
+        await vi.waitFor(() => expect(toggle.checked).toBe(false));
+        expect(f.afterSaved).toHaveBeenCalledTimes(2);
+
+        reset.dispatchEvent(new Event('click'));
+        await vi.waitFor(() => expect(toggle.checked).toBe(true));
+        expect(mean.value).toBe(String(MAP_EVOLUTION_CURVEBALL_DEFAULTS.meanHours));
     });
     it('coalesces World and Evolution global edits in one owning editor for 600ms', async () => {
         vi.useFakeTimers(); const f = fixture();

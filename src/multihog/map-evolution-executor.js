@@ -240,7 +240,7 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
             const elapsed = prompt.options.timeWindow.elapsedMinutes;
             const seed = createHash('sha256').update(JSON.stringify([run.id, key])).digest();
             const curveball = manual?.instruction ? null : selectEvolutionCurveball(elapsed,
-                seed.readUInt32BE(0) / 2 ** 32, seed.readUInt32BE(4) / 2 ** 32);
+                seed.readUInt32BE(0) / 2 ** 32, seed.readUInt32BE(4) / 2 ** 32, settings.mapEvolutionCurveballs);
             prompt.options.curveball = curveball;
             const request = { purpose: MAP_EVOLUTION_JOB_KIND, runId: run.id, jobId: job.id, profile, secrets };
             let userPrompt = `EVOLVE THIS MAP\n${initialUserPrompt(prompt.options)}`;

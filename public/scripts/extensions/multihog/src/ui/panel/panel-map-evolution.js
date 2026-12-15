@@ -2,6 +2,7 @@ import { readPanelUi, togglePanelUi } from '../../../../../multihog/panel-ui-sta
 import { renderEvolutionScheduleStatus, holdScheduleControl } from '../../../../../multihog/schedule-status.js';
 import { flushStateSaves } from '../../state/sqlite-state-store.js';
 import { createEvolutionPanelEditor, readEvolutionPanelState } from '../../../../../multihog/evolution-panel-state.js';
+import { wireEvolutionCurveballs } from '../../../../../multihog/evolution-curveball-controls.js';
 import { refreshNativeScheduleControls } from '../../../../../multihog/native-schedule-controls.js';
 import { getChatIdentity, getChatViewSignal } from '../../../../../chat-state-client.js';
 import { isUpdaterTaskRunning, isLorebookTaskRunning } from '../../../../../chat-submission-service.js';
@@ -40,6 +41,9 @@ export function wireAgentMapEvolution({
         try { editor(component).stage({ [key]: value }); }
         catch (error) { report(error); }
     };
+    const curveballs = wireEvolutionCurveballs(agentPanel, {
+        savePolicy: policy => editor('campaign-config').save({ mapEvolutionCurveballs: policy }),
+    });
     const paintDrawer = () => {
         const drawerOpen = readPanelUi('agentMapEvolutionOpen');
         const drawer = agentPanel.querySelector('#rt-agent-map-evo-drawer');
@@ -76,6 +80,7 @@ export function wireAgentMapEvolution({
     function updateAgentMapEvolutionStatus() {
         const s = readEvolutionPanelState();
         renderEvolutionScheduleStatus(agentPanel, { state: s });
+        curveballs.paint(s);
 
         const intervalInp = /** @type {HTMLInputElement|null} */ (agentPanel.querySelector('#rt-agent-map-evo-interval'));
         if (intervalInp && document.activeElement !== intervalInp && !pending('mapEvolutionIntervalHours')) {

@@ -9,6 +9,7 @@ vi.mock('../../../chat-state-client.js', () => ({ getChatIdentity: () => mocks.i
 vi.mock('../../../chat-submission-service.js', () => ({ isUpdaterTaskRunning: () => false, isLorebookTaskRunning: () => false }));
 vi.mock('../map-evolution.js', () => ({ isMapEvolutionRunning: () => false, runMapEvolutionPass: (...args) => mocks.run(...args) }));
 import { wireAgentMapEvolution } from '../src/ui/panel/panel-map-evolution.js';
+import { MAP_EVOLUTION_CURVEBALL_DEFAULTS } from '../map-evolution-curveballs.js';
 
 class Control extends EventTarget { value = ''; checked = false; disabled = false; style = {}; textContent = ''; }
 beforeEach(() => {
@@ -23,10 +24,11 @@ beforeEach(() => {
     vi.stubGlobal('toastr', { info: vi.fn(), success: vi.fn(), error: vi.fn(), warning: vi.fn() });
 });
 afterEach(() => vi.unstubAllGlobals());
-function fixture() {
+function fixture(extraControls = {}) {
     const controls = Object.fromEntries(['enabled-badge', 'interval', 'onsite-interval', 'onsite-minutes', 'tick-scope', 'tick-count',
         'tick-randomize', 'reset-timeline', 'last-fired', 'next-fire', 'fire-now', 'drawer', 'toggle-icon', 'n-row', 'selected-hint']
         .map(key => [`#rt-agent-map-evo-${key}`, new Control()]));
+    Object.assign(controls, extraControls);
     const panel = { querySelector: key => controls[key] || null };
     const result = wireAgentMapEvolution({ agentPanel: panel, parseInWorldTime: () => -1, formatInWorldTime: String, extractCurrentTimeStr: String });
     return { controls, result };
@@ -84,4 +86,67 @@ it('restores browser-local drawer state without a writer and contains no legacy 
     const source = readFileSync(new URL('../src/ui/panel/panel-map-evolution.js', import.meta.url), 'utf8');
     expect(source).not.toContain('getSettings'); expect(source).not.toContain('saveSettingsFields');
     expect(source).not.toContain('applyMapEvolutionTickSettingsToUiRef');
+});
+it('wires curveball RNG controls in the Map Evolution drawer through campaign-config', async () => {
+    const toggle = Object.assign(new Control(), { type: 'checkbox', checked: false });
+    const mean = Object.assign(new Control(), { type: 'number', value: '96' });
+    const weights = MAP_EVOLUTION_CURVEBALL_DEFAULTS.weights.map((value, index) => Object.assign(new Control(), {
+        type: 'number', value: String(value), dataset: { index: String(index) },
+    }));
+    const total = new Control();
+    const saveBtn = new Control();
+    const resetBtn = new Control();
+    const fieldset = Object.assign(new Control(), {
+        querySelectorAll: selector => selector === '[data-curveball-weight]' ? weights : [],
+        querySelector: selector => ({
+            '[data-curveball-field="meanHours"]': mean,
+            '[data-curveball-total]': total,
+            '[data-curveball-save]': saveBtn,
+            '[data-curveball-reset]': resetBtn,
+        })[selector] || null,
+    });
+    const save = vi.fn(async fields => {
+        Object.assign(mocks.state, fields);
+        mocks.hooks.get('campaign-config').onSaved();
+    });
+    mocks.editors.set('campaign-config', { isCurrent: () => true, hasPending: () => false, save });
+    const { result } = fixture({
+        '[data-curveball-settings]': fieldset,
+        '[data-curveball-field="enabled"]': toggle,
+    });
+    mocks.state.available = false;
+    result.updateStatus();
+    expect(toggle.disabled).toBe(true);
+
+    mocks.state = { ...mocks.state, available: true, chatId: 'a' };
+    result.updateStatus();
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.checked).toBe(true);
+
+    mean.value = '48';
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event('change'));
+    expect(save).toHaveBeenCalledExactlyOnceWith({ mapEvolutionCurveballs: { ...MAP_EVOLUTION_CURVEBALL_DEFAULTS, enabled: false } });
+    await vi.waitFor(() => expect(toggle.disabled).toBe(false));
+    expect(toggle.checked).toBe(false);
+    expect(mean.value).toBe('48');
+
+    weights[0].value = '50';
+    weights[0].dispatchEvent(new Event('input'));
+    expect(total.textContent).toContain('125%');
+    saveBtn.dispatchEvent(new Event('click'));
+    expect(toastr.error).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledTimes(1);
+
+    weights[0].value = '40';
+    weights[1].value = '5';
+    saveBtn.dispatchEvent(new Event('click'));
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save).toHaveBeenLastCalledWith({
+        mapEvolutionCurveballs: { enabled: false, meanHours: 48, weights: [40, 5, 20, 15, 10, 5, 5] },
+    });
+
+    resetBtn.dispatchEvent(new Event('click'));
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(3));
+    expect(save).toHaveBeenLastCalledWith({ mapEvolutionCurveballs: MAP_EVOLUTION_CURVEBALL_DEFAULTS });
 });
