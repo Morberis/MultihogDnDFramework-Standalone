@@ -4,67 +4,7 @@ import { renderWorldScheduleStatus, holdScheduleControl } from '../../../../../m
 import { createWorldPanelEditor, readWorldPanelState } from '../../../../../multihog/world-panel-state.js';
 import { refreshNativeScheduleControls } from '../../../../../multihog/native-schedule-controls.js';
 import { captureWorldTask } from '../../../../../multihog/world-actions.js';
-import { readWorldDriftSettings, validWorldDriftSettings, WORLD_DRIFT_DEFAULTS } from '../../../../../multihog/world-drift-config.js';
-
-function wireExternalDrift(agentPanel, savePolicy) {
-    const driftPanel = agentPanel.querySelector('#rt-agent-world-drift');
-    const forceDrift = agentPanel.querySelector('#rt-agent-world-force-drift');
-    const customPanel = agentPanel.querySelector('#rt-agent-world-drift-custom');
-    const driftFields = [...(driftPanel?.querySelectorAll('[data-drift-field]') || [])];
-    const weightFields = [...(driftPanel?.querySelectorAll('[data-drift-weight]') || [])];
-    let lastDriftView;
-    let driftSaving = false;
-    const showCustom = preset => { if (customPanel) customPanel.hidden = preset !== 'Custom'; };
-    function paintDrift(state) {
-        if (!driftPanel) return;
-        const policy = readWorldDriftSettings(state.worldProgressionDrift);
-        const view = JSON.stringify([state.chatId, policy]);
-        driftPanel.disabled = !state.available || driftSaving;
-        forceDrift.disabled = !state.available || !policy.enabled
-            || (policy.preset === 'Custom' && policy.developmentWeights[0] === 100);
-        if (forceDrift.disabled || lastDriftView?.chatId !== state.chatId) forceDrift.checked = false;
-        if (view === lastDriftView?.view) return;
-        lastDriftView = { view, chatId: state.chatId };
-        for (const input of driftFields) {
-            const value = policy[input.dataset.driftField];
-            if (input.type === 'checkbox') input.checked = value;
-            else input.value = String(value);
-        }
-        for (const input of weightFields) input.value = String(policy[input.dataset.driftWeight][input.dataset.index]);
-        showCustom(policy.preset);
-    }
-    async function saveDrift(policy) {
-        if (!validWorldDriftSettings(policy)) {
-            toastr.error('Set a reference interval of at least 0.01 hours and make each probability table total 100%. Use up to two decimals per weight.', 'World Progression');
-            return;
-        }
-        if (driftSaving) return;
-        driftSaving = true;
-        driftPanel.disabled = true;
-        try {
-            await savePolicy(policy);
-            lastDriftView = { chatId: lastDriftView?.chatId };
-        } catch { /* The owning editor reports acknowledgement failures. */ } finally {
-            driftSaving = false;
-            paintDrift(readWorldPanelState());
-        }
-    }
-    driftFields.find(input => input.dataset.driftField === 'preset')?.addEventListener('change', event => showCustom(event.target.value));
-    driftPanel?.querySelector('#rt-agent-world-drift-save')?.addEventListener('click', () => {
-        const current = readWorldDriftSettings(readWorldPanelState().worldProgressionDrift);
-        const policy = {
-            ...structuredClone(current),
-            ...Object.fromEntries(driftFields.map(input => [input.dataset.driftField,
-                input.type === 'checkbox' ? input.checked : input.type === 'number' ? input.valueAsNumber : input.value])),
-        };
-        if (policy.preset === 'Custom') {
-            for (const input of weightFields) policy[input.dataset.driftWeight][Number(input.dataset.index)] = input.valueAsNumber;
-        }
-        void saveDrift(policy);
-    });
-    driftPanel?.querySelector('#rt-agent-world-drift-reset')?.addEventListener('click', () => { void saveDrift(WORLD_DRIFT_DEFAULTS); });
-    return { paint: paintDrift, forceDevelopment: () => Boolean(forceDrift?.checked && !forceDrift.disabled) };
-}
+import { wireExternalDrift } from '../../../../../multihog/world-drift-controls.js';
 
 /** Wires the Lorebook Agent's World Progression controls and status readout. */
 export function wireAgentWorldProgression({
@@ -87,7 +27,9 @@ export function wireAgentWorldProgression({
             }));
             return editors.get(component);
         };
-        const drift = wireExternalDrift(agentPanel, policy => editor('campaign-config').save({ worldProgressionDrift: policy }));
+        const drift = wireExternalDrift(agentPanel, {
+            savePolicy: policy => editor('campaign-config').save({ worldProgressionDrift: policy }),
+        });
         const paintWorldOpen = () => {
             const worldOpen = readPanelUi('agentWorldOpen');
             const drawer = agentPanel.querySelector('#rt-agent-world-drawer');

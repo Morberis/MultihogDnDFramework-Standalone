@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { applyAdventureCompanionSnapshot, loadAdventureCompanionForChat } from '../adventure-companion.js';
 import { createChatStateLoader } from '../src/features/chat/chat-state-loader.js';
-vi.mock('../../../multihog/native-schedule-controls.js', () => ({ refreshNativeScheduleControls: vi.fn() }));
 const scene = vi.hoisted(() => ({ refresh: vi.fn(async () => {}), sync: vi.fn() }));
 vi.mock('../src/ui/panel/panel-scene-view.js', () => ({ refreshImmersionView: scene.refresh, syncAgentImmersionUi: scene.sync }));
 
@@ -25,12 +24,13 @@ describe('chat state loader', () => {
         expect(typeof createChatStateLoader({})).toBe('function');
     });
     it('does not reset UI or schedule work when the acknowledged campaign read fails', () => {
-        const resetAutoGenerationTracking = vi.fn(), scheduleAutoApply = vi.fn();
+        const resetAutoGenerationTracking = vi.fn(), scheduleAutoApply = vi.fn(), refreshScheduleControls = vi.fn();
         const load = createChatStateLoader({ readChatLoadState: () => { throw new Error('Campaign not loaded'); },
-            resetAutoGenerationTracking, scheduleAutoApply });
+            resetAutoGenerationTracking, scheduleAutoApply, refreshScheduleControls });
         expect(() => load('chat-one')).toThrow('Campaign not loaded');
         expect(resetAutoGenerationTracking).not.toHaveBeenCalled();
         expect(scheduleAutoApply).not.toHaveBeenCalled();
+        expect(refreshScheduleControls).not.toHaveBeenCalled();
     });
 
     it('re-probes the mapped site after a chat load even if Lorebook Agent is closed', () => {
@@ -96,6 +96,7 @@ describe('chat state loader', () => {
             readChatLoadState: () => settings,
             isAgentPanelVisible: () => false, normalizeStockPromptOverrides: vi.fn(value => value),
             parseInWorldTime: vi.fn(() => null), refreshOrderList: vi.fn(),
+            refreshScheduleControls: vi.fn(),
             resetAutoGenerationTracking: vi.fn(), sanitizeRouterState: vi.fn(),
             scheduleAgentManifestRefresh: vi.fn(), scheduleAutoApply: vi.fn(),
             renderRouter: vi.fn(),
@@ -115,6 +116,7 @@ describe('chat state loader', () => {
         expect(dependencies.applyQuestSyncAndStripMemo).not.toHaveBeenCalled();
         expect(dependencies.scheduleAgentManifestRefresh).toHaveBeenCalledOnce();
         expect(dependencies.renderRouter).toHaveBeenCalledOnce();
+        expect(dependencies.refreshScheduleControls).toHaveBeenCalledOnce();
         expect(dependencies.syncMemoView).toHaveBeenCalledOnce();
         expect(scene.refresh).toHaveBeenCalledOnce();
         expect(scene.sync).toHaveBeenCalledOnce();

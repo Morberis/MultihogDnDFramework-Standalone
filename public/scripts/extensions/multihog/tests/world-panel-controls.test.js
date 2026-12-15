@@ -7,6 +7,7 @@ vi.mock('../../../multihog/world-panel-state.js', () => ({
     createWorldPanelEditor: (component, hooks) => { state.hooks.set(component, hooks); return state.editors.get(component); },
 }));
 import { wireAgentWorldProgression } from '../src/ui/panel/panel-world-progression.js';
+import { WORLD_DRIFT_DEFAULTS } from '../../../multihog/world-drift-config.js';
 
 class Control extends EventTarget { value = ''; disabled = false; style = {}; textContent = ''; }
 beforeEach(() => {
@@ -18,9 +19,10 @@ beforeEach(() => {
     vi.stubGlobal('toastr', { info: vi.fn(), error: vi.fn() });
 });
 afterEach(() => vi.unstubAllGlobals());
-function fixture() {
+function fixture(extraControls = {}) {
     const controls = Object.fromEntries(['enabled-badge', 'interval', 'locations', 'reset-timeline', 'last-fired', 'next-fire', 'drawer', 'toggle-icon']
         .map(key => [`#rt-agent-world-${key}`, new Control()]));
+    Object.assign(controls, extraControls);
     const panel = { querySelector: key => controls[key] || null };
     const result = wireAgentWorldProgression({ agentPanel: panel, parseInWorldTime: () => -1, formatInWorldTime: String, extractCurrentTimeStr: String });
     return { controls, result };
@@ -36,6 +38,55 @@ it('waits for toggle acknowledgement, blocks overlapping clicks and does not opt
     expect(save).toHaveBeenCalledExactlyOnceWith({ worldProgressionEnabled: true }); expect(badge.textContent).toBe('OFF');
     expect(badge.disabled).toBe(true); finish();
     await vi.waitFor(() => expect(badge.disabled).toBe(false)); expect(badge.textContent).toBe('ON');
+});
+it('saves External Drift immediately in either direction and preserves unsaved advanced edits', async () => {
+    const toggle = Object.assign(new Control(), { type: 'checkbox', checked: false });
+    const force = Object.assign(new Control(), { checked: false });
+    const preset = Object.assign(new Control(), { dataset: { driftField: 'preset' } });
+    const fieldset = Object.assign(new Control(), {
+        querySelectorAll: selector => selector === '[data-drift-field]' ? [preset] : [],
+        querySelector: () => null,
+    });
+    const save = vi.fn(async fields => {
+        Object.assign(state.value, fields);
+        state.hooks.get('campaign-config').onSaved();
+    });
+    state.editors.set('campaign-config', { isCurrent: () => true, hasPending: () => false, save });
+    const { result } = fixture({
+        '[data-drift-settings]': fieldset,
+        '[data-drift-field="enabled"]': toggle,
+        '[data-drift-force]': force,
+    });
+    state.value.available = false;
+    result.updateStatus();
+    expect(toggle.disabled).toBe(true);
+
+    state.value = { ...state.value, available: true, chatId: 'campaign-a' };
+    result.updateStatus();
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.checked).toBe(true);
+
+    preset.value = 'Stable';
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event('change'));
+    expect(save).toHaveBeenCalledExactlyOnceWith({ worldProgressionDrift: { ...WORLD_DRIFT_DEFAULTS, enabled: false } });
+    await vi.waitFor(() => expect(toggle.disabled).toBe(false));
+    expect(toggle.checked).toBe(false);
+    expect(force.disabled).toBe(true);
+    expect(preset.value).toBe('Stable');
+
+    save.mockRejectedValueOnce(new Error('conflict'));
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(toggle.disabled).toBe(false));
+    expect(toggle.checked).toBe(false);
+
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change'));
+    expect(save).toHaveBeenLastCalledWith({ worldProgressionDrift: WORLD_DRIFT_DEFAULTS });
+    await vi.waitFor(() => expect(toggle.disabled).toBe(false));
+    expect(toggle.checked).toBe(true);
+    expect(force.disabled).toBe(false);
 });
 it('stages interval and location edits in their separate owning controllers', () => {
     const globalStage = vi.fn(), campaignStage = vi.fn();

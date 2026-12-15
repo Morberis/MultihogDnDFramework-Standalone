@@ -6,7 +6,6 @@ import { resetTrackerHistorySelection } from '../../../../../multihog/tracker-hi
 import { loadAdventureCompanionForChat } from '../../../adventure-companion.js';
 import { readAcknowledgedChatLoadState } from '../../../../../multihog/chat-load-state.js';
 import { renderEvolutionScheduleStatus, renderWorldScheduleStatus } from '../../../../../multihog/schedule-status.js';
-import { refreshNativeScheduleControls } from '../../../../../multihog/native-schedule-controls.js';
 import { refreshNativeAgentConfiguration } from '../../../../../multihog/native-agent-configuration.js';
 import { refreshCalendarConfiguration } from '../../../../../multihog/calendar-configuration.js';
 import { refreshSkeletonSourceControls } from '../../../../../multihog/skeleton-source-controls.js';
@@ -16,6 +15,7 @@ export function createChatStateLoader({
     readChatLoadState = readAcknowledgedChatLoadState,
     isAgentPanelVisible,
     refreshOrderList,
+    refreshScheduleControls = () => {},
     renderRouter = () => {},
     resetAutoGenerationTracking,
     scheduleAgentManifestRefresh,
@@ -31,7 +31,7 @@ export function createChatStateLoader({
     // browser-side campaign copy.
     refreshCalendarConfiguration();
 
-    refreshNativeScheduleControls();
+    refreshScheduleControls();
     refreshNativeAgentConfiguration();
     void refreshSkeletonSourceControls();
 

@@ -1,7 +1,8 @@
 import { getChatIdentity, getChatViewSignal } from '../chat-state-client.js';
 import { readStateComponent } from '../extensions/multihog/src/state/sqlite-state-store.js';
 import { createOwnedPreferenceEditor } from './owned-preference-editor.js';
-import { WORLD_PREFERENCE_SCHEMA as world } from './world-panel-state.js';
+import { readWorldPanelState, WORLD_PREFERENCE_SCHEMA as world } from './world-panel-state.js';
+import { wireExternalDrift } from './world-drift-controls.js';
 import { EVOLUTION_PREFERENCE_SCHEMA as evolution } from './evolution-panel-state.js';
 import { renderWorldScheduleStatus, renderEvolutionScheduleStatus, holdScheduleControl, isScheduleControlBusy } from './schedule-status.js';
 
@@ -47,8 +48,9 @@ export function bindNativeScheduleControls(root = globalThis.document, { identit
     render = () => { renderWorldScheduleStatus(); renderEvolutionScheduleStatus(); },
 } = {}) {
     const nodes = [...controls, ...resets].map(([id]) => root?.querySelector?.(`#${id}`));
+    const driftMenu = root?.querySelector?.('#rpg_world_progression_drift_menu [data-world-drift-menu]');
     const previous = bindings.get(root);
-    if (previous && nodes.every((node, index) => node === previous.nodes[index])) return previous;
+    if (previous && driftMenu === previous.driftMenu && nodes.every((node, index) => node === previous.nodes[index])) return previous;
     previous?.dispose();
     const editors = new Map(), listeners = [], reported = new WeakSet();
     const fail = error => {
@@ -73,6 +75,8 @@ export function bindNativeScheduleControls(root = globalThis.document, { identit
             else if (values[key] !== undefined) node.value = String(values[key]);
         }
         for (const node of nodes.slice(controls.length)) if (node) node.disabled = isScheduleControlBusy(node) || target.state !== 'loaded';
+        drift?.paint({ chatId: target.chatId, available: target.state === 'loaded' && Boolean(target.chatId),
+            worldProgressionDrift: values.worldProgressionDrift });
         const countRow = root?.querySelector?.('#rpg_map_evolution_n_row');
         const hint = root?.querySelector?.('#rpg_map_evolution_interval_selected_hint');
         if (countRow) countRow.style.display = values.mapEvolutionTickScope === 'active' ? 'none' : '';
@@ -84,6 +88,20 @@ export function bindNativeScheduleControls(root = globalThis.document, { identit
         }));
         return editors.get(component);
     };
+    const drift = driftMenu && wireExternalDrift(driftMenu, {
+        listen,
+        readState: () => readWorldPanelState({ identity, read }),
+        savePolicy: async policy => {
+            let editor;
+            try {
+                editor = owner('campaign-config');
+                await editor.save({ worldProgressionDrift: policy });
+            } catch (error) {
+                if (!editor || editor.isCurrent()) fail(error);
+                throw error;
+            }
+        },
+    });
     for (const [index, [, key, kind, minimum, maximum, fallback]] of controls.entries()) {
         const node = nodes[index]; if (!node) continue;
         if (kind === 'number') {
@@ -115,6 +133,7 @@ export function bindNativeScheduleControls(root = globalThis.document, { identit
             finally { release(); }
         });
     }
-    const record = { nodes, refresh, dispose: () => listeners.forEach(remove => remove()) };
+    const record = { nodes, driftMenu, refresh, forceDevelopment: () => drift?.forceDevelopment() ?? false,
+        dispose: () => listeners.forEach(remove => remove()) };
     bindings.set(root, record); refresh(); return record;
 }

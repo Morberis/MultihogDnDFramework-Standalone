@@ -34,6 +34,7 @@ import { moveTrackerHistoryCursor } from '../../multihog/tracker-history-view.js
 import { getTrackerHistoryIndex, selectTrackerHistoryIndex, resetTrackerHistorySelection } from '../../multihog/tracker-history-selection.js';
 import { renderWorldScheduleStatus, renderEvolutionScheduleStatus } from '../../multihog/schedule-status.js';
 import { bindNativeScheduleControls, refreshNativeScheduleControls } from '../../multihog/native-schedule-controls.js';
+import { renderExternalDriftMenu } from '../../multihog/world-drift-controls.js';
 import { bindEvolutionSiteControls, refreshMapEvolutionSelectedList } from '../../multihog/evolution-site-controls.js';
 import { bindNativeAgentConfiguration, refreshNativeAgentConfiguration } from '../../multihog/native-agent-configuration.js';
 import { bindCalendarConfiguration } from '../../multihog/calendar-configuration.js';
@@ -271,10 +272,16 @@ function sleepMs(ms) {
 // The entrypoint mounts controllers after acknowledged campaign state loads.
 let trackerPanel = null;
 let displayedChatId = null;
+function refreshScheduleControls() {
+    refreshNativeScheduleControls();
+    trackerPanel?.refreshSchedules();
+}
+
 const loadChatState = createChatStateLoader({
     isAgentPanelVisible,
     normalizeStockPromptOverrides,
     refreshOrderList,
+    refreshScheduleControls,
     renderRouter: () => trackerPanel?.renderRouter(),
     resetAutoGenerationTracking,
     sanitizeRouterState,
@@ -288,8 +295,12 @@ const loadChatState = createChatStateLoader({
 export async function openCommittedChat(identity) {
     if (identity?.state !== 'loaded' && identity?.state !== 'unloaded') return;
     const resolvedId = String(identity.chatId || '');
-    const oldChatId = displayedChatId;
-    if (oldChatId === resolvedId) { refreshNativeAgentConfiguration(); bindNativeNarratorOptions(); return; }
+    if (displayedChatId === resolvedId) {
+        refreshScheduleControls();
+        refreshNativeAgentConfiguration();
+        bindNativeNarratorOptions();
+        return;
+    }
     await ensureDatabaseCampaignLoaded(resolvedId);
     if (getActiveDatabaseCampaignId() !== resolvedId) return;
     displayedChatId = resolvedId;
@@ -297,6 +308,7 @@ export async function openCommittedChat(identity) {
     resetServerGenerationProgress();
     loadChatState(resolvedId);
     if (!resolvedId) {
+        refreshScheduleControls();
         resetTrackerHistorySelection();
         syncMemoView();
         void trackerPanel?.renderRouter();
@@ -711,7 +723,8 @@ export const multihogReady = (async function init() {
         bindNativeAgentConfiguration(document, { afterSaved: onNativeConfigurationSaved });
         bindCalendarConfiguration(document);
         bindNativePromptResets(document);
-        bindNativeScheduleControls(document, { afterSaved: () => {
+        document.getElementById('rpg_world_progression_drift_menu')?.insertAdjacentHTML('beforeend', renderExternalDriftMenu());
+        const scheduleControls = bindNativeScheduleControls(document, { afterSaved: () => {
             trackerPanel?.refreshSchedules();
             void refreshMapEvolutionSelectedList();
         } });
@@ -1662,7 +1675,7 @@ export const multihogReady = (async function init() {
             const task = captureWorldTask();
             $wpGenerateNow.prop('disabled', true).text('Generating…');
             try {
-                const result = await task.run();
+                const result = await task.run({ forceDevelopment: scheduleControls.forceDevelopment() });
                 if (!result.success) return;
                 updateWorldProgressionLastFiredDisplay();
                 toastr['success']('World Progression report generated.', 'World Progression');
@@ -1701,7 +1714,7 @@ export const multihogReady = (async function init() {
             if (!choice || !task.isCurrent()) return;
             $wpFireWithInstructions.prop('disabled', true).text('Generating…');
             try {
-                const result = await task.run({ instruction: extraInstructions });
+                const result = await task.run({ instruction: extraInstructions, forceDevelopment: scheduleControls.forceDevelopment() });
                 if (!result.success) return;
                 updateWorldProgressionLastFiredDisplay();
                 toastr['success']('World Progression report generated.', 'World Progression');

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bindNativeScheduleControls, createNativeScheduleEditor, refreshNativeScheduleControls } from '../../../multihog/native-schedule-controls.js';
+import { WORLD_DRIFT_DEFAULTS } from '../../../multihog/world-drift-config.js';
 afterEach(() => vi.useRealTimers());
 class Control extends EventTarget { value = ''; checked = false; disabled = false; style = {}; }
 function fixture() {
@@ -23,6 +24,18 @@ function fixture() {
         'rpg_map_evolution_enabled', 'rpg_map_evolution_interval_hours', 'rpg_map_evolution_onsite_interval_hours', 'rpg_map_evolution_onsite_interval_minutes',
         'rpg_map_evolution_tick_scope', 'rpg_map_evolution_tick_count', 'rpg_map_evolution_tick_randomize',
         'rpg_world_progression_reset_timeline', 'rpg_map_evolution_reset_timeline', 'rpg_map_evolution_n_row', 'rpg_map_evolution_interval_selected_hint']) nodes.set('#' + id, new Control());
+    const drift = { toggle: new Control(), force: new Control(), custom: new Control(), save: new Control(), reset: new Control(),
+        preset: Object.assign(new Control(), { dataset: { driftField: 'preset' } }) };
+    const driftFields = Object.assign(new Control(), {
+        querySelectorAll: selector => selector === '[data-drift-field]' ? [drift.preset] : [],
+        querySelector: selector => ({ '[data-drift-save]': drift.save, '[data-drift-reset]': drift.reset })[selector] || null,
+    });
+    nodes.set('#rpg_world_progression_drift_menu [data-world-drift-menu]', {
+        querySelector: selector => ({
+            '[data-drift-settings]': driftFields, '[data-drift-field="enabled"]': drift.toggle,
+            '[data-drift-force]': drift.force, '[data-drift-custom]': drift.custom,
+        })[selector] || null,
+    });
     const root = { querySelector: selector => nodes.get(selector) || null };
     const render = vi.fn(), report = vi.fn(), notify = vi.fn(), afterSaved = vi.fn(), createEditor = vi.fn((component, hooks) =>
         createNativeScheduleEditor(component, { ...hooks, identity: () => target, signal: () => fence.signal, read,
@@ -32,7 +45,7 @@ function fixture() {
     const options = { read, identity: () => target, signal: () => fence.signal, createEditor, render, report, notify, afterSaved };
     const binding = bindNativeScheduleControls(root, options);
     const input = (id, value, event = 'input') => { const node = nodes.get('#' + id); node.value = value; node.dispatchEvent(new Event(event)); return node; };
-    return { root, options, binding, nodes, values, read, write, render, report, notify, drains, createEditor, input, afterSaved, fence,
+    return { root, options, binding, nodes, drift, values, read, write, render, report, notify, drains, createEditor, input, afterSaved, fence,
         navigate() { target = { state: 'loaded', chatId: 'b' }; fence.abort(); },
         async flush() { for (const drain of [...drains]) await drain(); } };
 }
@@ -41,6 +54,32 @@ describe('native owning schedule inputs', () => {
         const f = fixture(); expect(f.write).not.toHaveBeenCalled(); expect(f.createEditor).not.toHaveBeenCalled();
         expect(f.nodes.get('#rpg_world_progression_interval').value).toBe('24');
         expect(f.nodes.get('#rpg_map_evolution_enabled').checked).toBe(true);
+    });
+    it('saves the drift menu through campaign configuration and refreshes the manual override', async () => {
+        const f = fixture();
+        const { toggle, preset, custom, save, reset, force } = f.drift;
+        expect(toggle.checked).toBe(true);
+        preset.value = 'Custom';
+        preset.dispatchEvent(new Event('change'));
+        expect(custom.hidden).toBe(false);
+        preset.value = 'Stable';
+        preset.dispatchEvent(new Event('change'));
+        save.dispatchEvent(new Event('click'));
+        await vi.waitFor(() => expect(toggle.disabled).toBe(false));
+        expect(f.write).toHaveBeenLastCalledWith('campaign-config', { worldProgressionDrift: { ...WORLD_DRIFT_DEFAULTS, preset: 'Stable' } },
+            expect.objectContaining({ chatId: 'a', expectedRevision: 4 }));
+
+        force.checked = true;
+        expect(f.binding.forceDevelopment()).toBe(true);
+        toggle.checked = false;
+        toggle.dispatchEvent(new Event('change'));
+        await vi.waitFor(() => expect(toggle.checked).toBe(false));
+        expect(f.binding.forceDevelopment()).toBe(false);
+        expect(f.afterSaved).toHaveBeenCalledTimes(2);
+
+        reset.dispatchEvent(new Event('click'));
+        await vi.waitFor(() => expect(toggle.checked).toBe(true));
+        expect(preset.value).toBe(WORLD_DRIFT_DEFAULTS.preset);
     });
     it('coalesces World and Evolution global edits in one owning editor for 600ms', async () => {
         vi.useFakeTimers(); const f = fixture();
