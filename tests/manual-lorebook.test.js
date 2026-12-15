@@ -98,6 +98,58 @@ describe('durable manual Lorebook Agent foundation', () => {
         expect(chats.getChat(chat.chatId).messages).toHaveLength(4);
     });
 
+    test('world import excludes Day N / dated session logs and instructs against copying book playthrough history', async () => {
+        const queued = chats.queueLorebookTask(request({
+            mode: 'world-import',
+            instruction: '### Seraphina\nHuman druid.\n[Day 1, 08:25 AM] Seraphina joined Gimli.\n[Day 2, 12:15 PM] Seraphina challenged Gimli.',
+        }));
+        const job = state.claimNextJob({ kinds: ['lorebook-agent'] });
+        const result = await executeLorebookAgentJob({
+            repository: state,
+            chats,
+            lore,
+            job,
+            directories,
+            readSecret: () => 'fixture-secret',
+            provider: {
+                async *dispatch({ messages }) {
+                    expect(messages[0].content).toContain('DO NOT IMPORT SESSION LOGS OR PLAY-BY-PLAY BOOK HISTORY');
+                    yield {
+                        type: 'tool_call',
+                        name: 'commit',
+                        arguments: JSON.stringify({
+                            record: [
+                                {
+                                    label: 'Seraphina',
+                                    category: 'NPC',
+                                    fields: { Species: 'Human woman', Personality: 'Watchful forest druid.' },
+                                    content: '[Day 1, 08:25 AM] Seraphina joined Gimli.\n[02/01/2026, 12:15 PM] Cast Moonbeam.',
+                                },
+                                {
+                                    label: 'Pure Log',
+                                    category: 'EVENT',
+                                    content: '[Day 4, 2:40 PM] Paid the cheese toll.',
+                                },
+                            ],
+                            update: [
+                                { id, content: '[Day 1, 09:00 AM] Spoke to the guard.' },
+                            ],
+                        }),
+                    };
+                },
+            },
+        });
+        expect(result.status).toBe('finalized');
+        expect(state.getGenerationRun(queued.runId).status).toBe('finalized');
+        const catalog = lore.catalog({ scopeId: chat.chatId });
+        const seraphina = catalog.find(e => e.label === 'Seraphina');
+        expect(seraphina).toBeDefined();
+        expect(catalog.find(e => e.label === 'Pure Log')).toBeUndefined();
+        const stored = lore.readEntries([seraphina.id])[0];
+        expect(stored.entry.content).toBe('');
+        expect(stored.fields.find(f => f.key === 'Species')?.value).toBe('Human woman');
+    });
+
     test.each([
         { mode: 'world-import', extraInstructions: [] },
         { mode: 'world-import', extraInstructions: 'a'.repeat(8001) },
