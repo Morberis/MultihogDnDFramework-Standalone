@@ -86,6 +86,7 @@ const COMPONENT_KEYS = Object.freeze({
 export const GLOBAL_CONFIG_KEYS = Object.freeze([
     '_activePreset_npcSectionPresets', '_activePreset_pcSectionPresets', 'activeMapThemePresetId', 'activePortraitPromptPresetId',
     'adventureCompanionCompletionPresetId', 'adventureCompanionConnectionProfileId', 'adventureCompanionConnectionSource', 'adventureCompanionMaxTokens', 'adventureCompanionPreferences',
+    'adventureWizardEntitySystemPrompt', 'adventureWizardIntegrationSystemPrompt', 'adventureWizardScenarioSystemPrompt',
     'agentFontSize', 'agentImmersionMode', 'agentPanelBgImage', 'agentPanelBgImageNight',
     'agentPanelBgOverlayStrength', 'animateAllCustomBarChanges', 'animateHpBarChanges', 'apiSetupGateSeen', 'autoResetPromptsOnUpdate',
     'barColors', 'categoryRenderOptions', 'characterCreationCompletionPresetId', 'characterCreationConnectionProfileId',

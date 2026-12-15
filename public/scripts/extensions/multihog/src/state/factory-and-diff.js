@@ -198,6 +198,9 @@ export function buildBundledPromptsSnapshot() {
             mapEvolutionCompressSystemPrompt: defaults.mapEvolutionCompressSystemPrompt || '',
             worldProgressionSystemPrompt: defaults.worldProgressionSystemPrompt || '',
             worldProgressionSkeletonSystemPrompt: defaults.worldProgressionSkeletonSystemPrompt || '',
+            adventureWizardEntitySystemPrompt: defaults.adventureWizardEntitySystemPrompt || '',
+            adventureWizardIntegrationSystemPrompt: defaults.adventureWizardIntegrationSystemPrompt || '',
+            adventureWizardScenarioSystemPrompt: defaults.adventureWizardScenarioSystemPrompt || '',
         },
         // Edit NPC / Edit PC Sections schemas — these drive persona generation and
         // Lorebook Agent [CORE] field lists, so shipped changes must participate in

@@ -7,6 +7,11 @@ import { DEFAULT_MAP_ARCHITECT_SYSTEM_PROMPT } from '../extensions/multihog/map-
 import { DEFAULT_MAP_UPDATER_SYSTEM_PROMPT } from '../extensions/multihog/map-updater-prompt.js';
 import { DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT } from '../extensions/multihog/world-progression-prompt.js';
 import { DEFAULT_WORLD_SKELETON_SYSTEM_PROMPT } from '../extensions/multihog/world-skeleton-prompt.js';
+import {
+    DEFAULT_ADVENTURE_ENTITY_SYSTEM_PROMPT,
+    DEFAULT_ADVENTURE_INTEGRATION_SYSTEM_PROMPT,
+    DEFAULT_ADVENTURE_SCENARIO_SYSTEM_PROMPT,
+} from '../extensions/multihog/adventure-wizard-prompts.js';
 import { stateAuthorityForKey } from './schema-registry.js';
 import { createOwnedPreferenceEditor } from './owned-preference-editor.js';
 import { holdScheduleControl, isScheduleControlBusy } from './schedule-status.js';
@@ -73,6 +78,9 @@ const controls = [
     ['rpg_map_evolution_world_report_lookback', 'mapEvolutionWorldReportLookback', 'number', 1, 20, 5],
     ['rpg_map_evolution_system_prompt', 'mapEvolutionSystemPrompt', 'text'],
     ['rpg_map_evolution_compress_prompt', 'mapEvolutionCompressSystemPrompt', 'text'],
+    ['rpg_adventure_entity_system_prompt', 'adventureWizardEntitySystemPrompt', 'text'],
+    ['rpg_adventure_integration_system_prompt', 'adventureWizardIntegrationSystemPrompt', 'text'],
+    ['rpg_adventure_scenario_system_prompt', 'adventureWizardScenarioSystemPrompt', 'text'],
 ];
 const resets = [
     ['rpg_portrait_npc_btn_reset_prompt', 'portraitNpcSystemPrompt', null, 'NPC/PC Portrait', 'Reset NPC/PC Portrait Prompt to default?'],
@@ -86,6 +94,12 @@ const resets = [
     ['rpg_map_updater_reset_prompt', 'mapUpdaterSystemPrompt', DEFAULT_MAP_UPDATER_SYSTEM_PROMPT, 'Map Updater'],
     ['rpg_map_evolution_reset_prompt', 'mapEvolutionSystemPrompt', DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT, 'Map Evolution'],
     ['rpg_map_evolution_reset_compress_prompt', 'mapEvolutionCompressSystemPrompt', DEFAULT_MAP_EVOLUTION_COMPRESS_SYSTEM_PROMPT, 'Map Evolution compression'],
+    ['rpg_adventure_entity_reset_prompt', 'adventureWizardEntitySystemPrompt', DEFAULT_ADVENTURE_ENTITY_SYSTEM_PROMPT,
+        'Adventure Entity Generation', 'Reset Create Adventure entity generation prompt to default?'],
+    ['rpg_adventure_integration_reset_prompt', 'adventureWizardIntegrationSystemPrompt', DEFAULT_ADVENTURE_INTEGRATION_SYSTEM_PROMPT,
+        'Adventure World Integration', 'Reset Create Adventure world integration prompt to default?'],
+    ['rpg_adventure_scenario_reset_prompt', 'adventureWizardScenarioSystemPrompt', DEFAULT_ADVENTURE_SCENARIO_SYSTEM_PROMPT,
+        'Adventure Scenario Generation', 'Reset Create Adventure scenario generation prompt to default?'],
 ];
 const authority = stateAuthorityForKey;
 const narratorFields = ['narrativePacing', 'npcRelationshipBars', ...RNG_FIELDS];

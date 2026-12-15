@@ -1,0 +1,692 @@
+import { ADVENTURE_ENTITY_BATCH_LIMIT, ADVENTURE_ENTITY_CATEGORIES } from '../../adventure-wizard-prompts.js';
+import { generateUuid } from '../../../../multihog/uuid.js';
+
+const CATEGORY_LABELS = Object.freeze({
+    LOC: 'Locations',
+    FAC: 'Factions',
+    NPC: 'NPCs',
+});
+
+function fingerprint(value) {
+    return JSON.stringify(value ?? null);
+}
+
+function isAbortError(error) {
+    return error?.name === 'AbortError' || error?.code === 'ABORTED' || error?.code === 'ADVENTURE_CANCELLED';
+}
+
+function isUncertainWriteError(error) {
+    if (!error || isAbortError(error)) return false;
+    const status = Number(error.status || 0);
+    // Network failures (status 0) or 5xx timeouts might have committed server-side.
+    if (status === 0 || status >= 500) return true;
+    return false;
+}
+
+function isNonRetriableError(error) {
+    if (isAbortError(error)) return true;
+    const code = String(error?.code || '');
+    return [
+        'CHARACTER_SETUP_DETACHED',
+        'CHAT_CHANGED',
+        'CAMPAIGN_CHANGED',
+        'LOAD_TOKEN_REQUIRED',
+        'REVISION_CONFLICT',
+        'CHAT_NOT_EMPTY',
+        'ADVENTURE_SCOPE_CONFLICT',
+        'ENTRY_SCOPE_CONFLICT',
+        'ENTRY_BOOK_SHARED',
+    ].includes(code);
+}
+
+function normalizeCounts(raw = {}) {
+    const clamp = v => Math.max(0, Math.min(20, Math.floor(Number(v) || 0)));
+    return {
+        LOC: clamp(raw.LOC),
+        FAC: clamp(raw.FAC),
+        NPC: clamp(raw.NPC),
+    };
+}
+
+function hasImportSource(importInput) {
+    if (!importInput) return false;
+    return Boolean((Array.isArray(importInput.worldBooks) && importInput.worldBooks.length > 0)
+        || String(importInput.source || '').trim());
+}
+
+/**
+ * In-memory sequential coordinator for the Create Adventure wizard.
+ * Retains acknowledged campaign work across failures/checkpoints, enforces
+ * strict stage order, zero calls for skipped stages, at most one automatic
+ * retry per failed generation batch (never Stage 7), uncertain-write
+ * reconciliation, cancellation, and chat/scope safety fences.
+ */
+export function createAdventureWizardCoordinator(deps) {
+    const {
+        ensureSession,
+        flushState,
+        applyConfiguration,
+        saveGenre,
+        readScopeState,
+        readLoreEntries,
+        runWorldImport,
+        generateEntityBatch,
+        commitEntities,
+        generateIntegration,
+        commitIntegration,
+        generateScenario,
+        createCharacter,
+        createPlayerCard,
+        commitPlayerCard,
+        startOpening,
+        refreshManifest = () => Promise.resolve(),
+        createMutationId = () => generateUuid(),
+        now = () => Date.now(),
+        onStateChange = () => {},
+    } = deps;
+
+    const state = {
+        running: false,
+        startedAt: null,
+        finishedAt: null,
+        currentOperation: '',
+        phase: 'idle', // idle | running | checkpoint-scenario | checkpoint-character | failed | cancelled | completed
+        chatId: null,
+        scopeId: null,
+        session: null,
+        importDone: false,
+        importFingerprint: '',
+        importedIds: [],
+        importArtwork: null,
+        generatedEntities: [],
+        generatedCounts: { LOC: 0, FAC: 0, NPC: 0 },
+        requestedCounts: { LOC: 4, FAC: 2, NPC: 6 },
+        entitiesDone: false,
+        integrationDone: false,
+        integratedEntityCount: 0,
+        scenario: null,
+        scenarioFingerprint: '',
+        scenarioStale: false,
+        character: null,
+        characterFingerprint: '',
+        characterStale: false,
+        openingDone: false,
+        failedStage: null,
+        lastError: null,
+    };
+
+    /** @type {AbortController|null} */
+    let abortController = null;
+
+    function snapshot() {
+        return {
+            running: state.running,
+            startedAt: state.startedAt,
+            finishedAt: state.finishedAt,
+            currentOperation: state.currentOperation,
+            phase: state.phase,
+            chatId: state.chatId,
+            scopeId: state.scopeId,
+            importDone: state.importDone,
+            importedIds: [...state.importedIds],
+            importArtwork: state.importArtwork,
+            generatedEntities: state.generatedEntities.map(e => ({ ...e })),
+            generatedCounts: { ...state.generatedCounts },
+            requestedCounts: { ...state.requestedCounts },
+            entitiesDone: state.entitiesDone,
+            integrationDone: state.integrationDone,
+            scenario: state.scenario ? structuredClone(state.scenario) : null,
+            scenarioStale: state.scenarioStale,
+            character: state.character ? { ...state.character } : null,
+            characterStale: state.characterStale,
+            openingDone: state.openingDone,
+            failedStage: state.failedStage ? { ...state.failedStage } : null,
+            lastError: state.lastError,
+        };
+    }
+
+    function notify() {
+        onStateChange(snapshot());
+    }
+
+    function setOperation(text) {
+        state.currentOperation = text;
+        notify();
+    }
+
+    function assertSafe(signal) {
+        if (signal?.aborted) {
+            throw new DOMException('Create Adventure was cancelled.', 'AbortError');
+        }
+        state.session?.assertCurrent?.();
+    }
+
+    async function assertScopeSafe(signal) {
+        assertSafe(signal);
+        const scope = await readScopeState();
+        assertSafe(signal);
+        if (state.chatId && scope.chatId !== state.chatId) {
+            throw Object.assign(new Error('The target campaign changed during Create Adventure.'), { code: 'CHAT_CHANGED' });
+        }
+        if (state.scopeId && scope.scopeId !== state.scopeId) {
+            throw Object.assign(new Error('The campaign lore scope changed during Create Adventure.'), { code: 'ADVENTURE_SCOPE_CONFLICT' });
+        }
+        return scope;
+    }
+
+    /** Reconcile uncertain entity commit by checking live scope catalog before retrying with the same mutationId. */
+    async function commitEntitiesWithReconcile(entities, scopeBefore, signal) {
+        const mutationId = createMutationId();
+        try {
+            return await commitEntities({
+                scopeId: scopeBefore.scopeId,
+                expectedScopeRevision: scopeBefore.scopeRevision,
+                expectedBookRevisions: scopeBefore.bookRevisions,
+                entities,
+                mutationId,
+            });
+        } catch (error) {
+            if (!isUncertainWriteError(error)) throw error;
+            const live = await assertScopeSafe(signal);
+            const beforeIds = new Set((scopeBefore.entries || []).map(e => e.id));
+            const newlyCreated = (live.entries || []).filter(e => !beforeIds.has(e.id));
+            const expectedLabels = new Set(entities.map(e => e.label.toLowerCase()));
+            const matched = newlyCreated.filter(e => expectedLabels.has(String(e.label || '').toLowerCase()));
+            if (matched.length === entities.length) {
+                return {
+                    ok: true,
+                    created: matched.map(row => ({
+                        id: row.id,
+                        category: row.category,
+                        label: row.label,
+                        path: row.path || row.label,
+                        book: row.book || '',
+                    })),
+                    scopeRevision: live.scopeRevision,
+                    bookRevisions: live.bookRevisions,
+                };
+            }
+            // Retry once with the exact same mutationId (server receipt makes it idempotent if it had landed).
+            return commitEntities({
+                scopeId: scopeBefore.scopeId,
+                expectedScopeRevision: scopeBefore.scopeRevision,
+                expectedBookRevisions: scopeBefore.bookRevisions,
+                entities,
+                mutationId,
+            });
+        }
+    }
+
+    async function commitIntegrationWithReconcile(allowedEntryIds, updates, scopeBefore, signal) {
+        const mutationId = createMutationId();
+        try {
+            return await commitIntegration({
+                scopeId: scopeBefore.scopeId,
+                expectedScopeRevision: scopeBefore.scopeRevision,
+                expectedBookRevisions: scopeBefore.bookRevisions,
+                allowedEntryIds,
+                updates,
+                mutationId,
+            });
+        } catch (error) {
+            if (!isUncertainWriteError(error)) throw error;
+            const live = await assertScopeSafe(signal);
+            if (live.scopeRevision > scopeBefore.scopeRevision) {
+                return { ok: true, updatedIds: updates.map(u => u.id), scopeRevision: live.scopeRevision };
+            }
+            return commitIntegration({
+                scopeId: scopeBefore.scopeId,
+                expectedScopeRevision: scopeBefore.scopeRevision,
+                expectedBookRevisions: scopeBefore.bookRevisions,
+                allowedEntryIds,
+                updates,
+                mutationId,
+            });
+        }
+    }
+
+    async function withSingleAutoRetry(stageName, operation, signal) {
+        let attempts = 0;
+        while (true) {
+            assertSafe(signal);
+            try {
+                return await operation(attempts);
+            } catch (error) {
+                if (isNonRetriableError(error) || attempts >= 1) throw error;
+                attempts += 1;
+                setOperation(`${stageName} failed — automatic retry (1/1)…`);
+            }
+        }
+    }
+
+    function scenarioKeyFor(config) {
+        return fingerprint({
+            genre: config.genre,
+            premise: config.premise || '',
+            startingCircumstances: config.startingCircumstances || '',
+            extraInstructions: config.adventureInstructions || '',
+            importedIds: state.importedIds,
+            generatedIds: state.generatedEntities.map(e => e.id),
+        });
+    }
+
+    function characterKeyFor(config) {
+        return fingerprint({
+            genre: config.genre,
+            character: config.character || {},
+            connectToWorld: config.connectToWorld !== false,
+            scenarioText: state.scenario?.scenario || '',
+            referenceIds: state.scenario?.referenceIds || [],
+        });
+    }
+
+    /** Record upstream edits to invalidate dependent unfinished stages without deleting committed data. */
+    function noteUpstreamChange(config) {
+        if (state.scenario && !state.openingDone) {
+            const key = scenarioKeyFor(config);
+            if (state.scenarioFingerprint && state.scenarioFingerprint !== key) {
+                state.scenarioStale = true;
+            }
+        }
+        if (!state.character && state.characterFingerprint) {
+            state.characterStale = true;
+        }
+        notify();
+    }
+
+    function updateScenarioDraft(text) {
+        if (!state.scenario) return;
+        const trimmed = String(text ?? '');
+        if (state.scenario.scenario === trimmed) return;
+        state.scenario = { ...state.scenario, scenario: trimmed };
+        // Scenario text changed; mark unfinished character generation stale without deleting a committed character.
+        if (!state.character) state.characterStale = true;
+        notify();
+    }
+
+    function cancel() {
+        if (abortController && !abortController.signal.aborted) {
+            abortController.abort();
+        }
+    }
+
+    async function ensureTargetSession(config, signal) {
+        if (!state.session) {
+            setOperation('Preparing campaign…');
+            const session = await ensureSession({ genre: config.genre, prepare: config.prepare });
+            if (signal.aborted) {
+                throw new DOMException('Create Adventure was cancelled.', 'AbortError');
+            }
+            session.assertCurrent();
+            await flushState();
+            session.assertCurrent();
+            await applyConfiguration();
+            session.assertCurrent();
+            await saveGenre(config.genre);
+            session.assertCurrent();
+            state.session = session;
+            state.chatId = session.chatId;
+            const scope = await readScopeState();
+            session.assertCurrent();
+            state.scopeId = scope.scopeId;
+        } else {
+            await assertScopeSafe(signal);
+        }
+    }
+
+    async function runStage2Import(config, signal) {
+        if (!hasImportSource(config.importInput) || state.importDone) return;
+        const fp = fingerprint({
+            source: config.importInput.source || '',
+            extraInstructions: config.importInput.extraInstructions || '',
+            worldBooks: (config.importInput.worldBooks || []).map(b => [b.name, b.entries?.length || 0]),
+            chunkTokens: config.importInput.chunkTokens,
+        });
+        setOperation('Stage 2/7 — Importing world material…');
+        const outcome = await runWorldImport(config.importInput, {
+            connectionSettings: config.connections?.import || null,
+            targetChatId: state.chatId,
+            stopSignal: signal,
+        });
+        assertSafe(signal);
+        if (outcome.detached) {
+            throw Object.assign(new Error('The campaign changed during world import.'), { code: 'CHAT_CHANGED' });
+        }
+        const affected = [...(outcome.affectedIds || [])];
+        if (affected.length) {
+            state.importedIds = [...new Set([...state.importedIds, ...affected])];
+            void refreshManifest().catch(() => {});
+        }
+        if (!outcome.ok) {
+            const msg = outcome.message || 'World import failed before completing all chunks.';
+            throw Object.assign(new Error(msg), { code: outcome.code || 'WORLD_IMPORT_FAILED' });
+        }
+        state.importDone = true;
+        state.importFingerprint = fp;
+        state.importArtwork = config.importInput.artwork || null;
+        notify();
+    }
+
+    async function runStage3Entities(config, signal) {
+        const counts = normalizeCounts(config.counts);
+        state.requestedCounts = counts;
+        const totalRequested = counts.LOC + counts.FAC + counts.NPC;
+        if (totalRequested === 0) {
+            state.entitiesDone = true;
+            return;
+        }
+        const needsMore = ADVENTURE_ENTITY_CATEGORIES.some(cat => state.generatedCounts[cat] < counts[cat]);
+        if (!needsMore) {
+            state.entitiesDone = true;
+            return;
+        }
+
+        for (const category of ADVENTURE_ENTITY_CATEGORIES) {
+            const target = counts[category];
+            if (target <= 0) continue;
+            const totalBatches = Math.ceil(target / ADVENTURE_ENTITY_BATCH_LIMIT);
+            let batchIndex = 0;
+
+            while (state.generatedCounts[category] < target) {
+                const remainingForCategory = target - state.generatedCounts[category];
+                const batchTarget = Math.min(ADVENTURE_ENTITY_BATCH_LIMIT, remainingForCategory);
+                let remainingInBatch = batchTarget;
+                let autoRetriesUsed = 0;
+
+                while (remainingInBatch > 0) {
+                    assertSafe(signal);
+                    setOperation(`Stage 3/7 — Generating ${CATEGORY_LABELS[category]} (${state.generatedCounts[category]}/${target}, batch ${Math.min(batchIndex + 1, totalBatches)}/${totalBatches})…`);
+                    let batchResult;
+                    try {
+                        batchResult = await generateEntityBatch({
+                            category,
+                            count: remainingInBatch,
+                            genre: config.genre,
+                            premise: config.premise || '',
+                            extraInstructions: config.worldInstructions || '',
+                            batchIndex,
+                            batchCount: totalBatches,
+                            connectionSettings: config.connections?.world || null,
+                            signal,
+                        });
+                    } catch (error) {
+                        if (isNonRetriableError(error) || autoRetriesUsed >= 1) throw error;
+                        autoRetriesUsed += 1;
+                        setOperation(`Stage 3/7 — Retrying ${CATEGORY_LABELS[category]} batch (1/1)…`);
+                        continue;
+                    }
+                    assertSafe(signal);
+
+                    const accepted = Array.isArray(batchResult?.entities) ? batchResult.entities : [];
+                    if (accepted.length > 0) {
+                        const scopeBefore = await assertScopeSafe(signal);
+                        const committed = await commitEntitiesWithReconcile(accepted, scopeBefore, signal);
+                        assertSafe(signal);
+                        const created = committed.created || [];
+                        state.generatedEntities.push(...created);
+                        state.generatedCounts[category] += created.length;
+                        remainingInBatch = Math.max(0, remainingInBatch - created.length);
+                        void refreshManifest().catch(() => {});
+                        notify();
+                    }
+
+                    if (remainingInBatch > 0) {
+                        if (autoRetriesUsed >= 1) {
+                            throw Object.assign(
+                                new Error(`Could not generate all requested ${CATEGORY_LABELS[category]} (${state.generatedCounts[category]}/${target} created). Retry to finish the remaining entries.`),
+                                { code: 'ADVENTURE_ENTITY_BATCH_INCOMPLETE' },
+                            );
+                        }
+                        autoRetriesUsed += 1;
+                        setOperation(`Stage 3/7 — Retrying ${remainingInBatch} missing ${CATEGORY_LABELS[category]} (1/1)…`);
+                    }
+                }
+                batchIndex += 1;
+            }
+        }
+        state.entitiesDone = true;
+        notify();
+    }
+
+    async function runStage4Integration(config, signal) {
+        if (state.generatedEntities.length === 0) {
+            state.integrationDone = true;
+            return;
+        }
+        if (state.integrationDone && state.integratedEntityCount === state.generatedEntities.length) return;
+        const generatedEntryIds = state.generatedEntities.map(e => e.id);
+
+        await withSingleAutoRetry('Stage 4/7 — World integration', async () => {
+            setOperation('Stage 4/7 — Connecting world entities…');
+            const integration = await generateIntegration({
+                genre: config.genre,
+                premise: config.premise || '',
+                extraInstructions: config.worldInstructions || '',
+                generatedEntryIds,
+                connectionSettings: config.connections?.world || null,
+                signal,
+            });
+            assertSafe(signal);
+            const scopeBefore = await assertScopeSafe(signal);
+            await commitIntegrationWithReconcile(generatedEntryIds, integration.updates, scopeBefore, signal);
+            assertSafe(signal);
+            void refreshManifest().catch(() => {});
+        }, signal);
+
+        state.integrationDone = true;
+        state.integratedEntityCount = state.generatedEntities.length;
+        notify();
+    }
+
+    async function runStage5Scenario(config, signal, { force = false } = {}) {
+        const key = scenarioKeyFor(config);
+        if (!force && state.scenario && !state.scenarioStale && state.scenarioFingerprint === key) return;
+
+        const scenario = await withSingleAutoRetry('Stage 5/7 — Scenario generation', async () => {
+            setOperation('Stage 5/7 — Generating initial scenario…');
+            return generateScenario({
+                genre: config.genre,
+                premise: config.premise || '',
+                startingCircumstances: config.startingCircumstances || '',
+                extraInstructions: config.adventureInstructions || '',
+                connectionSettings: config.connections?.scenario || null,
+                signal,
+            });
+        }, signal);
+
+        assertSafe(signal);
+        state.scenario = scenario;
+        state.scenarioFingerprint = key;
+        state.scenarioStale = false;
+        if (!state.character) state.characterStale = true;
+        notify();
+    }
+
+    async function runStage6Character(config, signal) {
+        if (state.character) return;
+        const connectToWorld = config.connectToWorld !== false;
+        let openingLoreEntries = [];
+        if (connectToWorld && state.scenario?.referenceIds?.length) {
+            setOperation('Stage 6/7 — Loading opening lore for character creation…');
+            openingLoreEntries = await readLoreEntries(state.scenario.referenceIds);
+            assertSafe(signal);
+        }
+
+        setOperation('Stage 6/7 — Creating player character…');
+        const created = await createCharacter({
+            session: state.session,
+            genre: config.genre,
+            character: config.character || {},
+            connectToWorld,
+            scenario: connectToWorld ? state.scenario : null,
+            openingLoreEntries: connectToWorld ? openingLoreEntries : [],
+            connectionSettings: config.connections?.character || null,
+            signal,
+        });
+        assertSafe(signal);
+
+        setOperation('Stage 6/7 — Writing Lorebook Agent Player Card…');
+        const bio = await createPlayerCard({
+            charName: created.charName,
+            wordCount: created.wordCount,
+            character: config.character || {},
+            connectToWorld,
+            scenario: connectToWorld ? state.scenario : null,
+            openingLoreEntries: connectToWorld ? openingLoreEntries : [],
+            connectionSettings: config.connections?.character || null,
+            signal,
+        });
+        assertSafe(signal);
+        if (!bio) throw Object.assign(new Error('Player Card generation returned empty.'), { code: 'EMPTY_PLAYER_CARD' });
+
+        const ok = await commitPlayerCard(created.charName, bio, created.wordCount);
+        assertSafe(signal);
+        if (!ok) throw Object.assign(new Error('Could not add Player Card — no active chat.'), { code: 'PLAYER_CARD_COMMIT_FAILED' });
+
+        state.character = {
+            charName: created.charName,
+            bio,
+            wordCount: created.wordCount,
+            memo: created.memo || '',
+        };
+        state.characterFingerprint = characterKeyFor(config);
+        state.characterStale = false;
+        notify();
+    }
+
+    async function runStage7Opening(config, signal) {
+        if (state.openingDone) return;
+        // Stage 7 is NEVER automatically retried so an opening message is never replayed.
+        setOperation('Stage 7/7 — Narrating opening scene…');
+        const openingLoreEntries = state.scenario?.referenceIds?.length
+            ? await readLoreEntries(state.scenario.referenceIds)
+            : [];
+        assertSafe(signal);
+
+        await startOpening({
+            targetChatId: state.chatId,
+            scenario: state.scenario,
+            character: state.character,
+            openingLoreEntries,
+            openingInstructions: config.openingInstructions || '',
+            signal,
+        });
+        assertSafe(signal);
+
+        // Discard temporary scenario after successful opening generation so later turns stay clean.
+        state.openingDone = true;
+        state.scenario = null;
+        state.scenarioFingerprint = '';
+        state.scenarioStale = false;
+        notify();
+    }
+
+    async function execute(config, { stopAfter = null, regenerateScenarioOnly = false } = {}) {
+        if (state.running) return { ignored: true, state: snapshot() };
+        state.running = true;
+        state.startedAt = state.startedAt || now();
+        state.finishedAt = null;
+        state.failedStage = null;
+        state.lastError = null;
+        state.phase = 'running';
+        abortController = new AbortController();
+        const { signal } = abortController;
+        notify();
+
+        let currentStage = 'setup';
+        try {
+            await ensureTargetSession(config, signal);
+
+            if (regenerateScenarioOnly) {
+                currentStage = 'scenario';
+                await runStage5Scenario(config, signal, { force: true });
+                state.phase = state.character ? 'checkpoint-character' : 'checkpoint-scenario';
+                state.currentOperation = 'Scenario regenerated — review before continuing.';
+                return { ok: true, paused: true, state: snapshot() };
+            }
+
+            currentStage = 'import';
+            await runStage2Import(config, signal);
+
+            currentStage = 'entities';
+            await runStage3Entities(config, signal);
+
+            currentStage = 'integration';
+            await runStage4Integration(config, signal);
+
+            currentStage = 'scenario';
+            await runStage5Scenario(config, signal);
+
+            if (stopAfter === 'scenario' || (config.reviewBeforeContinuing && !state.character && stopAfter !== 'character' && stopAfter !== 'opening')) {
+                state.phase = 'checkpoint-scenario';
+                state.currentOperation = 'Checkpoint 1 — Review world and scenario before creating your character.';
+                return { ok: true, paused: true, checkpoint: 'post-scenario', state: snapshot() };
+            }
+
+            currentStage = 'character';
+            await runStage6Character(config, signal);
+
+            if (stopAfter === 'character' || (config.reviewBeforeContinuing && stopAfter !== 'opening')) {
+                state.phase = 'checkpoint-character';
+                state.currentOperation = 'Checkpoint 2 — Review your character before opening narration.';
+                return { ok: true, paused: true, checkpoint: 'post-character', state: snapshot() };
+            }
+
+            currentStage = 'opening';
+            await runStage7Opening(config, signal);
+
+            state.phase = 'completed';
+            state.finishedAt = now();
+            state.currentOperation = `Adventure started — ${state.character?.charName || 'Ready'}`;
+            return { ok: true, completed: true, state: snapshot() };
+        } catch (error) {
+            if (isAbortError(error)) {
+                state.phase = 'cancelled';
+                state.currentOperation = 'Cancelled — committed lore has been kept.';
+                state.lastError = null;
+                return { ok: false, cancelled: true, state: snapshot() };
+            }
+            state.phase = 'failed';
+            state.failedStage = {
+                stage: currentStage,
+                message: error?.message || String(error),
+                code: error?.code || 'ADVENTURE_WIZARD_FAILED',
+            };
+            state.lastError = state.failedStage.message;
+            state.currentOperation = `Stopped at ${currentStage}: ${state.failedStage.message}`;
+            return { ok: false, error, failedStage: state.failedStage, state: snapshot() };
+        } finally {
+            state.running = false;
+            abortController = null;
+            notify();
+        }
+    }
+
+    return {
+        getState: snapshot,
+        isRunning: () => state.running,
+        cancel,
+        noteUpstreamChange,
+        updateScenarioDraft,
+        runFull: config => execute(config),
+        continueFromCheckpoint: (config, target = null) => {
+            if (state.phase === 'checkpoint-scenario') {
+                return execute(config, { stopAfter: config.reviewBeforeContinuing ? 'character' : 'opening' });
+            }
+            if (state.phase === 'checkpoint-character') {
+                return execute(config, { stopAfter: 'opening' });
+            }
+            return execute(config, { stopAfter: target });
+        },
+        retryFailedStage: config => {
+            const stage = state.failedStage?.stage;
+            const stopAfter = stage === 'opening'
+                ? 'opening'
+                : stage === 'character'
+                    ? (config.reviewBeforeContinuing ? 'character' : 'opening')
+                    : (state.character ? 'opening' : null);
+            return execute(config, { stopAfter });
+        },
+        regenerateScenario: config => execute(config, { regenerateScenarioOnly: true }),
+    };
+}

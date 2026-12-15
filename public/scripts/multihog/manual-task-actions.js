@@ -9,10 +9,12 @@ export function captureManualTask({ submit, label, getIdentity = getChatIdentity
     const detached = () => ({ success: false, status: 'detached', detached: true, chatId });
     return {
         isCurrent,
-        async run(options = {}) {
+        async run(options = {}, extra = undefined) {
             if (!isCurrent()) return detached();
             try {
-                const result = await submit(structuredClone(options));
+                const result = extra !== undefined
+                    ? await submit(structuredClone(options), extra)
+                    : await submit(structuredClone(options));
                 if (!isCurrent() || result.detached) return detached();
                 return { ...result, success: result.status === 'finalized' };
             } catch (error) {

@@ -1,0 +1,752 @@
+import { refreshManagedMain } from '../../multihog/main-prompt-runtime.js';
+import { refreshPromptConfigurationViews } from '../../multihog/prompt-configuration-views.js';
+import { readCreatorPreferences, readCharacterCreationMemo } from '../../multihog/character-creator-state.js';
+import { saveCharacterCreatorValues } from '../../multihog/character-creator-editor.js';
+import { CHARACTER_CREATION_GENRES, ensureCharacterSetupSession } from '../../multihog/character-setup-client.js';
+import { refreshAgentManifestNow } from '../../multihog/agent-view-refresh.js';
+import { captureLorebookTask } from '../../multihog/lorebook-actions.js';
+import { attachCardArtwork, createWorldImportControls, executeWorldImport } from '../../multihog/world-import-client.js';
+import {
+    WIZARD_CONNECTION_GLOBAL_FIELDS,
+    buildCharacterWorldContext,
+    buildWizardOpeningInstruction,
+    commitAdventureEntityBatch,
+    commitAdventureIntegrationBatch,
+    estimateAdventureModelCalls,
+    generateAdventureEntityBatch,
+    generateAdventureIntegration,
+    generateAdventureScenario,
+    inspectAdventureScopeState,
+    loadAdventureWizardProfiles,
+    readAdventureLoreEntries,
+    readLiveNarratorConnectionInfo,
+    resolveAdventureStageConnections,
+} from '../../multihog/adventure-wizard-client.js';
+import { startOpeningNarrative } from '../../chat-submission-service.js';
+import { readStateComponent, flushStateSaves } from './src/state/sqlite-state-store.js';
+import { pickGenreCharacterName } from './src/state/character-names.js';
+import {
+    buildInstantActionPromptSection,
+    normalizeInstantActionInstructions,
+    resolveInstantActionPlayerCardWords,
+    resolveInstantActionStartingLevel,
+} from './src/state/instant-action-instructions.js';
+import { createAdventureWizardCoordinator } from './src/state/adventure-wizard-coordinator.js';
+import { ADVENTURE_DEFAULT_COUNTS } from './adventure-wizard-prompts.js';
+import {
+    addPlayerCardToLorebookAgent,
+    generatePersonaBio,
+    generateQuickStartCharacter,
+    getArchetypesForGenre,
+} from './character-creator.js';
+import { escapeHtml } from './memo-processor.js';
+
+function secureRandom() {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    return buf[0] / (0xFFFFFFFF + 1);
+}
+
+function pickRandomArchetype(list) {
+    if (!list.length) return 'Fighter';
+    const idx = Math.floor(secureRandom() * list.length);
+    return list[idx] || list[0];
+}
+
+function formatElapsed(ms) {
+    const totalSeconds = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+function clampCount(raw) {
+    const n = Number.parseInt(String(raw ?? '0'), 10);
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(0, Math.min(20, n));
+}
+
+function populateArchetypeSelect(select, genre) {
+    if (!select) return;
+    const prev = select.value;
+    select.innerHTML = '';
+    const auto = document.createElement('option');
+    auto.value = '__random__';
+    auto.textContent = '✨ Random archetype';
+    select.appendChild(auto);
+    for (const cls of getArchetypesForGenre(genre)) {
+        const opt = document.createElement('option');
+        opt.value = cls;
+        opt.textContent = cls;
+        select.appendChild(opt);
+    }
+    if ([...select.options].some(o => o.value === prev)) select.value = prev;
+    else select.value = '__random__';
+}
+
+function buildLiveCoordinator(rootEl, onStateChange) {
+    return createAdventureWizardCoordinator({
+        ensureSession: ({ genre, prepare }) => ensureCharacterSetupSession({ genre, prepare }),
+        flushState: () => flushStateSaves(),
+        applyConfiguration: async () => {
+            await refreshManagedMain();
+            refreshPromptConfigurationViews(document);
+        },
+        saveGenre: genre => saveCharacterCreatorValues(rootEl || {}, { onboardingGenre: genre }),
+        readScopeState: () => inspectAdventureScopeState(),
+        readLoreEntries: ids => readAdventureLoreEntries(ids),
+        runWorldImport: async (input, { connectionSettings, targetChatId, stopSignal }) => {
+            const task = captureLorebookTask({ label: 'Create Adventure Import', notifyError: () => {} });
+            return executeWorldImport(input, { task, connectionSettings, targetChatId, stopSignal });
+        },
+        generateEntityBatch: opts => generateAdventureEntityBatch(opts),
+        commitEntities: opts => commitAdventureEntityBatch(opts),
+        generateIntegration: opts => generateAdventureIntegration(opts),
+        commitIntegration: opts => commitAdventureIntegrationBatch(opts),
+        generateScenario: opts => generateAdventureScenario(opts),
+        createCharacter: async ({ session, genre, character, connectToWorld, scenario, openingLoreEntries, connectionSettings }) => {
+            const prefs = readCreatorPreferences([
+                'onboardingLevel', 'onboardingGearTier', 'onboardingPersonaWords', 'onboardingPersonaWordsCustom',
+            ]);
+            const className = character.className && character.className !== '__random__'
+                ? character.className
+                : pickRandomArchetype(getArchetypesForGenre(genre));
+            const levelSel = character.level ?? prefs.onboardingLevel ?? '1';
+            const noLevel = levelSel === 'none';
+            const level = noLevel
+                ? null
+                : (character.randomLevel
+                    ? resolveInstantActionStartingLevel({ noLevel: false, randomLevel: true, random: secureRandom })
+                    : Math.max(1, Math.min(20, Number.parseInt(String(levelSel), 10) || 1)));
+            const gearTier = character.gearTier || prefs.onboardingGearTier || 'auto';
+            const wordCount = resolveInstantActionPlayerCardWords(
+                character.personaWords || prefs.onboardingPersonaWords || '150',
+                character.personaWordsCustom ?? prefs.onboardingPersonaWordsCustom,
+            );
+            const instantActionInstructions = normalizeInstantActionInstructions(character.instructions || '');
+            const worldContext = connectToWorld
+                ? buildCharacterWorldContext({ scenario, openingLoreEntries })
+                : '';
+
+            const { charName } = await generateQuickStartCharacter({
+                session,
+                genre,
+                className,
+                level,
+                gearTier,
+                nameVal: character.nameVal || '',
+                instantActionInstructions,
+                worldContext,
+                connectionSettings,
+            });
+            const memo = readCharacterCreationMemo(session.chatId);
+            return { charName, wordCount, memo };
+        },
+        createPlayerCard: async ({ charName, wordCount, character, connectToWorld, scenario, openingLoreEntries, connectionSettings, signal }) => {
+            const instantActionInstructions = normalizeInstantActionInstructions(character.instructions || '');
+            const worldContext = connectToWorld
+                ? buildCharacterWorldContext({ scenario, openingLoreEntries })
+                : '';
+            return generatePersonaBio(
+                charName,
+                wordCount,
+                buildInstantActionPromptSection(instantActionInstructions),
+                { worldContext, connectionSettings, signal, throwOnError: true },
+            );
+        },
+        commitPlayerCard: (charName, bio, wordCount) => addPlayerCardToLorebookAgent(charName, bio, wordCount),
+        startOpening: async ({ targetChatId, scenario, character, openingLoreEntries, openingInstructions, signal }) => {
+            const instruction = buildWizardOpeningInstruction({
+                scenario,
+                characterName: character?.charName || '',
+                characterMemo: character?.memo || '',
+                playerBio: character?.bio || '',
+                openingLoreEntries,
+                openingInstructions,
+            });
+            await startOpeningNarrative({
+                instruction,
+                source: 'adventure-wizard-opening',
+                signal,
+                targetChatId,
+                allowLegacyGreeting: false,
+            });
+        },
+        refreshManifest: () => refreshAgentManifestNow(),
+        onStateChange,
+    });
+}
+
+/**
+ * Bind Create Adventure wizard controls inside the onboarding panel.
+ * Keeps temporary wizard state in memory for the current panel lifetime.
+ * @param {HTMLElement} rootEl
+ */
+export function bindAdventureWizardEvents(rootEl) {
+    if (!rootEl) return;
+    const section = /** @type {HTMLElement|null} */ (rootEl.querySelector('#rt-adventure-wizard'));
+    if (!section || /** @type {any} */ (section)._awBound) return;
+    /** @type {any} */ (section)._awBound = true;
+
+    const toggleBtn = /** @type {HTMLButtonElement|null} */ (section.querySelector('#rt-aw-toggle'));
+    const bodyEl = /** @type {HTMLElement|null} */ (section.querySelector('#rt-aw-body'));
+    const tabButtons = [...section.querySelectorAll('.rt-aw-tab-btn')];
+    const panes = [...section.querySelectorAll('.rt-aw-pane')];
+
+    // World controls
+    const genreButtons = [...section.querySelectorAll('.rt-aw-genre-btn')];
+    const premiseInput = /** @type {HTMLTextAreaElement|null} */ (section.querySelector('#rt-aw-premise'));
+    const importHost = /** @type {HTMLElement|null} */ (section.querySelector('#rt-aw-import-host'));
+    const locCountInput = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-count-loc'));
+    const facCountInput = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-count-fac'));
+    const npcCountInput = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-count-npc'));
+    const worldInstructionsInput = /** @type {HTMLTextAreaElement|null} */ (section.querySelector('#rt-aw-world-instructions'));
+
+    // Character controls
+    const connectWorldCb = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-connect-world'));
+    const charNameInput = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-char-name'));
+    const rollNameBtn = /** @type {HTMLButtonElement|null} */ (section.querySelector('#rt-aw-roll-name'));
+    const charClassSelect = /** @type {HTMLSelectElement|null} */ (section.querySelector('#rt-aw-char-class'));
+    const charLevelSelect = /** @type {HTMLSelectElement|null} */ (section.querySelector('#rt-aw-char-level'));
+    const randomLevelCb = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-random-level'));
+    const gearTierSelect = /** @type {HTMLSelectElement|null} */ (section.querySelector('#rt-aw-gear-tier'));
+    const personaWordsSelect = /** @type {HTMLSelectElement|null} */ (section.querySelector('#rt-aw-persona-words'));
+    const personaWordsCustom = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-persona-words-custom'));
+    const charInstructionsInput = /** @type {HTMLTextAreaElement|null} */ (section.querySelector('#rt-aw-char-instructions'));
+
+    // Adventure controls
+    const startingCircumstancesInput = /** @type {HTMLTextAreaElement|null} */ (section.querySelector('#rt-aw-starting-circumstances'));
+    const openingInstructionsInput = /** @type {HTMLTextAreaElement|null} */ (section.querySelector('#rt-aw-opening-instructions'));
+    const reviewModeCb = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-review-mode'));
+
+    // Generation Models controls
+    const worldModelSelect = /** @type {HTMLSelectElement|null} */ (section.querySelector('#rt-aw-model-world'));
+    const scenarioModelSelect = /** @type {HTMLSelectElement|null} */ (section.querySelector('#rt-aw-model-scenario'));
+    const refreshModelsBtn = /** @type {HTMLButtonElement|null} */ (section.querySelector('#rt-aw-refresh-models'));
+    const modelsPreviewEl = /** @type {HTMLElement|null} */ (section.querySelector('#rt-aw-models-preview'));
+    const narratorWarningEl = /** @type {HTMLElement|null} */ (section.querySelector('#rt-aw-narrator-warning'));
+    const profileErrorEl = /** @type {HTMLElement|null} */ (section.querySelector('#rt-aw-profile-error'));
+
+    // Review controls
+    const reviewWorldSummary = /** @type {HTMLElement|null} */ (section.querySelector('#rt-aw-review-world'));
+    const attachArtworkBtn = /** @type {HTMLButtonElement|null} */ (section.querySelector('#rt-aw-attach-artwork'));
+    const scenarioTitleEl = /** @type {HTMLElement|null} */ (section.querySelector('#rt-aw-scenario-title'));
+    const scenarioEditor = /** @type {HTMLTextAreaElement|null} */ (section.querySelector('#rt-aw-scenario-editor'));
+    const scenarioRefsEl = /** @type {HTMLElement|null} */ (section.querySelector('#rt-aw-scenario-refs'));
+    const regenScenarioBtn = /** @type {HTMLButtonElement|null} */ (section.querySelector('#rt-aw-regen-scenario'));
+    const reviewCharEl = /** @type {HTMLElement|null} */ (section.querySelector('#rt-aw-review-char'));
+    const continueCharBtn = /** @type {HTMLButtonElement|null} */ (section.querySelector('#rt-aw-continue-char'));
+    const beginOpeningBtn = /** @type {HTMLButtonElement|null} */ (section.querySelector('#rt-aw-begin-opening'));
+    const retryStageBtn = /** @type {HTMLButtonElement|null} */ (section.querySelector('#rt-aw-retry-stage'));
+
+    // Footer & status controls
+    const callEstimateEl = /** @type {HTMLElement|null} */ (section.querySelector('#rt-aw-call-estimate'));
+    const elapsedEl = /** @type {HTMLElement|null} */ (section.querySelector('#rt-aw-elapsed'));
+    const entityProgressEl = /** @type {HTMLElement|null} */ (section.querySelector('#rt-aw-entity-progress'));
+    const statusEl = /** @type {HTMLElement|null} */ (section.querySelector('#rt-aw-status'));
+    const generateBtn = /** @type {HTMLButtonElement|null} */ (section.querySelector('#rt-aw-generate-play'));
+    const cancelBtn = /** @type {HTMLButtonElement|null} */ (section.querySelector('#rt-aw-cancel'));
+
+    let selectedGenre = section.querySelector('.rt-aw-genre-btn.is-selected')?.getAttribute('data-genre') || 'fantasy';
+    let countsTouchedByUser = false;
+    let prevHadImport = false;
+    let profilesData = { all: [], selectable: [] };
+    let profilesLoaded = false;
+    let profilesLoading = false;
+    let timerId = null;
+    let latestResolvedConnections = null;
+    let latestState = null;
+
+    const importControls = importHost
+        ? createWorldImportControls(importHost, {
+            compact: true,
+            showHeading: false,
+            showNote: true,
+            onChange: () => {
+                const hasImport = importControls.hasSource();
+                if (hasImport && !prevHadImport && !countsTouchedByUser) {
+                    if (locCountInput) locCountInput.value = '0';
+                    if (facCountInput) facCountInput.value = '0';
+                    if (npcCountInput) npcCountInput.value = '0';
+                } else if (!hasImport && prevHadImport && !countsTouchedByUser) {
+                    if (locCountInput) locCountInput.value = String(ADVENTURE_DEFAULT_COUNTS.LOC);
+                    if (facCountInput) facCountInput.value = String(ADVENTURE_DEFAULT_COUNTS.FAC);
+                    if (npcCountInput) npcCountInput.value = String(ADVENTURE_DEFAULT_COUNTS.NPC);
+                }
+                prevHadImport = hasImport;
+                refreshMeta();
+                coordinator.noteUpstreamChange(readWizardConfig());
+            },
+        })
+        : null;
+
+    function switchTab(name) {
+        tabButtons.forEach(btn => {
+            const active = btn.getAttribute('data-aw-tab') === name;
+            btn.classList.toggle('is-active', active);
+            btn.setAttribute('aria-selected', String(active));
+        });
+        panes.forEach(pane => {
+            const active = pane.getAttribute('data-aw-pane') === name;
+            pane.style.display = active ? '' : 'none';
+        });
+    }
+
+    function readCounts() {
+        return {
+            LOC: clampCount(locCountInput?.value),
+            FAC: clampCount(facCountInput?.value),
+            NPC: clampCount(npcCountInput?.value),
+        };
+    }
+
+    function readSavedConnectionSettings() {
+        try {
+            return readStateComponent('global-config', { fields: WIZARD_CONNECTION_GLOBAL_FIELDS }).value || {};
+        } catch {
+            return {};
+        }
+    }
+
+    function refreshModelSelectors() {
+        const selectable = profilesData.selectable || [];
+        const populate = (select, builtins) => {
+            if (!select) return;
+            const prev = select.value;
+            select.innerHTML = '';
+            for (const [value, label] of builtins) {
+                const opt = document.createElement('option');
+                opt.value = value;
+                opt.textContent = label;
+                select.appendChild(opt);
+            }
+            for (const profile of selectable) {
+                const opt = document.createElement('option');
+                opt.value = `profile:${profile.id}`;
+                const modelTag = profile.config?.model ? ` (${profile.config.model})` : '';
+                opt.textContent = `Profile: ${profile.name}${modelTag}`;
+                select.appendChild(opt);
+            }
+            if (prev && ![...select.options].some(o => o.value === prev)) {
+                const missing = document.createElement('option');
+                missing.value = prev;
+                missing.textContent = `Unavailable (${prev.replace(/^profile:/, '')})`;
+                select.appendChild(missing);
+            }
+            select.value = prev || builtins[0][0];
+        };
+
+        populate(worldModelSelect, [
+            ['agent:lorebook', 'Lorebook Agent (default)'],
+            ['agent:tracker', 'State Tracker'],
+            ['narrator', 'Narrator'],
+        ]);
+        populate(scenarioModelSelect, [
+            ['same:world', 'Same as World Generation (default)'],
+            ['narrator', 'Narrator'],
+        ]);
+    }
+
+    function refreshMeta() {
+        const counts = readCounts();
+        const importInput = importControls?.hasSource() ? importControls.getValue() : null;
+        const estimate = estimateAdventureModelCalls({ importInput, counts });
+        if (callEstimateEl) {
+            const approx = estimate.uncertain ? '~' : '';
+            const suffix = estimate.uncertain ? ' (estimated — includes import chunks)' : '';
+            callEstimateEl.textContent = `Estimated model calls: ${approx}${estimate.total}${suffix}`;
+        }
+
+        const totalEntities = counts.LOC + counts.FAC + counts.NPC;
+        const resolved = resolveAdventureStageConnections({
+            worldChoice: worldModelSelect?.value || 'agent:lorebook',
+            scenarioChoice: scenarioModelSelect?.value || 'same:world',
+            savedSettings: readSavedConnectionSettings(),
+            profiles: profilesData.all || [],
+            narrator: readLiveNarratorConnectionInfo(),
+            enabledStages: {
+                import: Boolean(importInput),
+                world: totalEntities > 0,
+                scenario: true,
+                character: true,
+                opening: true,
+            },
+        });
+        latestResolvedConnections = resolved;
+
+        if (modelsPreviewEl) {
+            modelsPreviewEl.innerHTML = resolved.enabledList.map(stage => {
+                const statusClass = stage.available ? 'rt-aw-model-ok' : 'rt-aw-model-bad';
+                const modelText = stage.available
+                    ? `${escapeHtml(stage.profileName)} · ${escapeHtml(stage.model || 'default')}`
+                    : escapeHtml(stage.error || stage.profileName);
+                return `<div class="rt-aw-model-row ${statusClass}">
+                    <span class="rt-aw-model-stage">${escapeHtml(stage.label)}</span>
+                    <span class="rt-aw-model-value">${modelText}</span>
+                </div>`;
+            }).join('');
+        }
+
+        if (narratorWarningEl) {
+            if (resolved.sharedNarratorStages.length) {
+                const names = resolved.sharedNarratorStages.map(s => s.label.replace(/^Stage[s]?\s+[\d–]+\s+—\s+/, '')).join(', ');
+                narratorWarningEl.textContent = `Shared Narrator model across: ${names}.`;
+                narratorWarningEl.style.display = '';
+            } else {
+                narratorWarningEl.textContent = '';
+                narratorWarningEl.style.display = 'none';
+            }
+        }
+
+        if (profileErrorEl) {
+            if (resolved.unavailableStages.length) {
+                profileErrorEl.textContent = resolved.unavailableStages.map(s => s.error).join(' ');
+                profileErrorEl.style.display = '';
+            } else {
+                profileErrorEl.textContent = '';
+                profileErrorEl.style.display = 'none';
+            }
+        }
+
+        updateButtons(latestState || coordinator.getState());
+    }
+
+    async function loadProfiles() {
+        if (profilesLoading) return;
+        profilesLoading = true;
+        if (refreshModelsBtn) refreshModelsBtn.disabled = true;
+        try {
+            profilesData = await loadAdventureWizardProfiles();
+            profilesLoaded = true;
+            refreshModelSelectors();
+            refreshMeta();
+        } catch (error) {
+            if (profileErrorEl) {
+                profileErrorEl.textContent = error.message || 'Could not load saved generation profiles.';
+                profileErrorEl.style.display = '';
+            }
+        } finally {
+            profilesLoading = false;
+            if (refreshModelsBtn) refreshModelsBtn.disabled = false;
+        }
+    }
+
+    function readWizardConfig() {
+        const counts = readCounts();
+        const importInput = importControls?.hasSource() ? importControls.getValue() : null;
+        const resolved = latestResolvedConnections || resolveAdventureStageConnections({
+            worldChoice: worldModelSelect?.value || 'agent:lorebook',
+            scenarioChoice: scenarioModelSelect?.value || 'same:world',
+            savedSettings: readSavedConnectionSettings(),
+            profiles: profilesData.all || [],
+            narrator: readLiveNarratorConnectionInfo(),
+            enabledStages: {
+                import: Boolean(importInput),
+                world: (counts.LOC + counts.FAC + counts.NPC) > 0,
+                scenario: true,
+                character: true,
+                opening: true,
+            },
+        });
+        return {
+            genre: selectedGenre,
+            premise: premiseInput?.value?.trim() || '',
+            worldInstructions: worldInstructionsInput?.value?.trim() || '',
+            importInput,
+            counts,
+            connectToWorld: connectWorldCb ? Boolean(connectWorldCb.checked) : true,
+            character: {
+                nameVal: charNameInput?.value?.trim() || '',
+                className: charClassSelect?.value || '__random__',
+                level: charLevelSelect?.value || '1',
+                randomLevel: Boolean(randomLevelCb?.checked),
+                gearTier: gearTierSelect?.value || 'auto',
+                personaWords: personaWordsSelect?.value || '150',
+                personaWordsCustom: personaWordsCustom?.value || '',
+                instructions: charInstructionsInput?.value || '',
+            },
+            startingCircumstances: startingCircumstancesInput?.value?.trim() || '',
+            adventureInstructions: '',
+            openingInstructions: openingInstructionsInput?.value?.trim() || '',
+            reviewBeforeContinuing: Boolean(reviewModeCb?.checked),
+            connections: {
+                import: resolved.stages.import?.connectionSettings || null,
+                world: resolved.stages.world?.connectionSettings || null,
+                scenario: resolved.stages.scenario?.connectionSettings || null,
+                character: resolved.stages.character?.connectionSettings || null,
+            },
+        };
+    }
+
+    function updateElapsed(s) {
+        if (!elapsedEl) return;
+        if (!s?.startedAt) {
+            elapsedEl.textContent = '0:00';
+            return;
+        }
+        const end = s.running ? Date.now() : (s.finishedAt || Date.now());
+        elapsedEl.textContent = formatElapsed(end - s.startedAt);
+    }
+
+    function updateButtons(s) {
+        const running = Boolean(s?.running);
+        const canLaunch = Boolean(latestResolvedConnections?.canLaunch ?? true);
+
+        if (generateBtn) {
+            generateBtn.disabled = running || !canLaunch || Boolean(s?.openingDone);
+            generateBtn.textContent = reviewModeCb?.checked ? '🗺️ Generate & Review' : '🗺️ Generate & Play';
+        }
+        if (cancelBtn) {
+            cancelBtn.style.display = running ? '' : 'none';
+            cancelBtn.disabled = !running;
+        }
+        if (continueCharBtn) {
+            continueCharBtn.style.display = (!running && s?.phase === 'checkpoint-scenario') ? '' : 'none';
+            continueCharBtn.disabled = running || !canLaunch;
+        }
+        if (beginOpeningBtn) {
+            beginOpeningBtn.style.display = (!running && s?.phase === 'checkpoint-character') ? '' : 'none';
+            beginOpeningBtn.disabled = running || !canLaunch;
+        }
+        if (retryStageBtn) {
+            retryStageBtn.style.display = (!running && s?.phase === 'failed') ? '' : 'none';
+            retryStageBtn.disabled = running || !canLaunch;
+        }
+        if (regenScenarioBtn) {
+            regenScenarioBtn.style.display = (!running && Boolean(s?.scenario) && !s?.openingDone) ? '' : 'none';
+            regenScenarioBtn.disabled = running || !canLaunch;
+        }
+        if (attachArtworkBtn) {
+            attachArtworkBtn.style.display = (!running && Boolean(s?.importArtwork) && (s?.importedIds?.length > 0)) ? '' : 'none';
+        }
+
+        // Disable configuration inputs during active generation
+        const lockFields = running;
+        section.querySelectorAll('.rt-aw-pane input, .rt-aw-pane textarea, .rt-aw-pane select').forEach(el => {
+            if (el === scenarioEditor) {
+                /** @type {HTMLTextAreaElement} */ (el).disabled = lockFields || !s?.scenario || Boolean(s?.openingDone);
+                return;
+            }
+            /** @type {HTMLInputElement} */ (el).disabled = lockFields;
+        });
+        genreButtons.forEach(btn => { /** @type {HTMLButtonElement} */ (btn).disabled = lockFields; });
+        if (rollNameBtn) rollNameBtn.disabled = lockFields;
+        if (worldModelSelect) worldModelSelect.disabled = lockFields;
+        if (scenarioModelSelect) scenarioModelSelect.disabled = lockFields;
+        importControls?.setDisabled(lockFields);
+    }
+
+    function renderReview(s) {
+        if (reviewWorldSummary) {
+            const importedCount = s.importedIds.length;
+            const gen = s.generatedEntities;
+            if (!importedCount && !gen.length) {
+                reviewWorldSummary.innerHTML = '<div class="rt-aw-muted">No world entries committed yet.</div>';
+            } else {
+                const items = gen.map(e => `<li><strong>[${escapeHtml(e.category)}]</strong> ${escapeHtml(e.path || e.label)}</li>`).join('');
+                reviewWorldSummary.innerHTML = `
+                    <div class="rt-aw-review-stats">Imported entries: <strong>${importedCount}</strong> · Generated entries: <strong>${gen.length}</strong> (LOC ${s.generatedCounts.LOC}, FAC ${s.generatedCounts.FAC}, NPC ${s.generatedCounts.NPC})</div>
+                    ${items ? `<ul class="rt-aw-entity-list">${items}</ul>` : ''}`;
+            }
+        }
+
+        if (scenarioTitleEl) {
+            scenarioTitleEl.textContent = s.scenario?.title
+                ? `${s.scenario.title}${s.scenarioStale ? ' (inputs changed — regenerate to refresh)' : ''}`
+                : (s.openingDone ? 'Scenario delivered to opening narration (discarded).' : 'Not generated yet.');
+        }
+
+        if (scenarioEditor && document.activeElement !== scenarioEditor) {
+            scenarioEditor.value = s.scenario?.scenario || '';
+        }
+
+        if (scenarioRefsEl) {
+            const refs = s.scenario?.references || [];
+            if (!refs.length) {
+                scenarioRefsEl.innerHTML = '<span class="rt-aw-muted">No lore references attached.</span>';
+            } else {
+                scenarioRefsEl.innerHTML = refs.map(r => `<span class="rt-aw-ref-pill">[${escapeHtml(r.category)}] ${escapeHtml(r.path || r.label)}</span>`).join('');
+            }
+        }
+
+        if (reviewCharEl) {
+            if (!s.character) {
+                reviewCharEl.innerHTML = '<div class="rt-aw-muted">Character not generated yet.</div>';
+            } else {
+                reviewCharEl.innerHTML = `<div><strong>${escapeHtml(s.character.charName)}</strong> (${s.character.wordCount}w Player Card)</div>
+                    <div class="rt-aw-char-preview">${escapeHtml(s.character.bio)}</div>`;
+            }
+        }
+    }
+
+    function renderState(s) {
+        latestState = s;
+        if (s.running && !timerId) {
+            timerId = setInterval(() => updateElapsed(latestState), 500);
+        } else if (!s.running && timerId) {
+            clearInterval(timerId);
+            timerId = null;
+        }
+        updateElapsed(s);
+
+        if (entityProgressEl) {
+            const req = s.requestedCounts || readCounts();
+            const gen = s.generatedCounts || { LOC: 0, FAC: 0, NPC: 0 };
+            const parts = [];
+            if (req.LOC > 0 || gen.LOC > 0) parts.push(`Locations ${gen.LOC}/${req.LOC}`);
+            if (req.FAC > 0 || gen.FAC > 0) parts.push(`Factions ${gen.FAC}/${req.FAC}`);
+            if (req.NPC > 0 || gen.NPC > 0) parts.push(`NPCs ${gen.NPC}/${req.NPC}`);
+            entityProgressEl.textContent = parts.length ? parts.join(' · ') : 'No additional entities requested';
+        }
+
+        if (statusEl) {
+            statusEl.textContent = s.currentOperation || 'Configure your adventure and click Generate & Play.';
+        }
+
+        renderReview(s);
+        updateButtons(s);
+
+        if (s.phase === 'checkpoint-scenario' || s.phase === 'checkpoint-character') {
+            switchTab('review');
+        }
+    }
+
+    const coordinator = buildLiveCoordinator(rootEl, renderState);
+
+    async function runWithHold(action) {
+        if (!profilesLoaded) await loadProfiles();
+        refreshMeta();
+        if (!latestResolvedConnections?.canLaunch) {
+            toastr.error(latestResolvedConnections?.unavailableStages?.[0]?.error || 'Select an available generation profile before launching.', 'Create Adventure');
+            return;
+        }
+        if (importControls?.hasSource()) {
+            const check = importControls.validate({ allowEmpty: false });
+            if (!check.ok) {
+                switchTab('world');
+                toastr.error(check.error, 'Create Adventure');
+                return;
+            }
+        }
+
+        const [portraits, view] = await Promise.all([
+            import('./portraits.js').catch(() => null),
+            import('../../multihog/tracker-view.js').catch(() => null),
+        ]);
+        portraits?.beginAutoGenerationHold?.();
+        try {
+            const outcome = await action();
+            if (outcome?.ignored) return;
+            if (outcome?.completed) {
+                toastr.success(`Adventure ready: ${outcome.state?.character?.charName || 'Begin'}`, 'Create Adventure');
+            } else if (outcome?.cancelled) {
+                toastr.info('Create Adventure cancelled. Committed lore was preserved.', 'Create Adventure');
+            } else if (outcome?.failedStage) {
+                toastr.error(`Stopped at ${outcome.failedStage.stage}: ${outcome.failedStage.message}`, 'Create Adventure', { timeOut: 8000 });
+            }
+        } finally {
+            portraits?.endAutoGenerationHold?.(view?.refreshAll || null);
+        }
+    }
+
+    // Toggle drawer
+    toggleBtn?.addEventListener('click', () => {
+        const open = section.classList.toggle('is-open');
+        toggleBtn.setAttribute('aria-expanded', String(open));
+        if (bodyEl) bodyEl.style.display = open ? '' : 'none';
+        if (open && !profilesLoaded) void loadProfiles();
+    });
+
+    // Tabs
+    tabButtons.forEach(btn => {
+        btn.addEventListener('click', () => {
+            switchTab(btn.getAttribute('data-aw-tab') || 'world');
+        });
+    });
+
+    // Genre selection
+    genreButtons.forEach(btn => {
+        btn.addEventListener('click', () => {
+            selectedGenre = btn.getAttribute('data-genre') || 'fantasy';
+            genreButtons.forEach(b => {
+                const isSel = b === btn;
+                b.classList.toggle('is-selected', isSel);
+                b.setAttribute('aria-pressed', String(isSel));
+            });
+            populateArchetypeSelect(charClassSelect, selectedGenre);
+            coordinator.noteUpstreamChange(readWizardConfig());
+        });
+    });
+
+    populateArchetypeSelect(charClassSelect, selectedGenre);
+
+    rollNameBtn?.addEventListener('click', () => {
+        if (charNameInput) charNameInput.value = pickGenreCharacterName(selectedGenre);
+    });
+
+    for (const input of [locCountInput, facCountInput, npcCountInput]) {
+        input?.addEventListener('input', () => {
+            countsTouchedByUser = true;
+            refreshMeta();
+        });
+        input?.addEventListener('change', () => {
+            countsTouchedByUser = true;
+            input.value = String(clampCount(input.value));
+            refreshMeta();
+        });
+    }
+
+    personaWordsSelect?.addEventListener('change', () => {
+        if (personaWordsCustom) {
+            personaWordsCustom.style.display = personaWordsSelect.value === 'other' ? 'inline-block' : 'none';
+        }
+    });
+
+    for (const field of [premiseInput, worldInstructionsInput, startingCircumstancesInput, openingInstructionsInput, charInstructionsInput, connectWorldCb]) {
+        field?.addEventListener('input', () => coordinator.noteUpstreamChange(readWizardConfig()));
+        field?.addEventListener('change', () => coordinator.noteUpstreamChange(readWizardConfig()));
+    }
+
+    reviewModeCb?.addEventListener('change', () => updateButtons(latestState || coordinator.getState()));
+    worldModelSelect?.addEventListener('change', refreshMeta);
+    scenarioModelSelect?.addEventListener('change', refreshMeta);
+    refreshModelsBtn?.addEventListener('click', () => void loadProfiles());
+
+    scenarioEditor?.addEventListener('input', () => {
+        coordinator.updateScenarioDraft(scenarioEditor.value);
+    });
+
+    generateBtn?.addEventListener('click', () => {
+        void runWithHold(() => coordinator.runFull(readWizardConfig()));
+    });
+
+    continueCharBtn?.addEventListener('click', () => {
+        void runWithHold(() => coordinator.continueFromCheckpoint(readWizardConfig()));
+    });
+
+    beginOpeningBtn?.addEventListener('click', () => {
+        void runWithHold(() => coordinator.continueFromCheckpoint(readWizardConfig()));
+    });
+
+    retryStageBtn?.addEventListener('click', () => {
+        void runWithHold(() => coordinator.retryFailedStage(readWizardConfig()));
+    });
+
+    regenScenarioBtn?.addEventListener('click', () => {
+        void runWithHold(() => coordinator.regenerateScenario(readWizardConfig()));
+    });
+
+    cancelBtn?.addEventListener('click', () => {
+        coordinator.cancel();
+    });
+
+    attachArtworkBtn?.addEventListener('click', async () => {
+        const s = coordinator.getState();
+        if (!s.importArtwork || !s.importedIds.length) return;
+        await attachCardArtwork(s.importArtwork, new Set(s.importedIds), () => Boolean(section.isConnected));
+    });
+
+    refreshModelSelectors();
+    refreshMeta();
+    renderState(coordinator.getState());
+}

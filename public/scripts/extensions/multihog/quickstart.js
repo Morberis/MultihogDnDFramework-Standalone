@@ -216,11 +216,26 @@ export async function runQuickStart(genre, rootEl = null, selectedName = '', ins
 }
 
 /**
- * Wire Quick Start genre buttons inside an onboarding root.
+ * Lazily bind the Create Adventure wizard when its container is rendered.
+ * @param {HTMLElement} rootEl
+ */
+export async function bindAdventureWizard(rootEl) {
+    if (!rootEl?.querySelector?.('#rt-adventure-wizard')) return;
+    const mod = await import('./adventure-wizard.js');
+    mod.bindAdventureWizardEvents(rootEl);
+}
+
+/**
+ * Wire Quick Start genre buttons and Create Adventure wizard inside an onboarding root.
  * @param {HTMLElement} rootEl
  */
 export function bindQuickStartEvents(rootEl) {
     if (!rootEl) return;
+    if (rootEl.querySelector?.('#rt-adventure-wizard')) {
+        void bindAdventureWizard(rootEl).catch(error => {
+            console.error('[Create Adventure] Failed to initialize wizard:', error);
+        });
+    }
     const section = rootEl.querySelector('#rt-quickstart');
     if (!section || /** @type {any} */ (section)._qsBound) return;
     /** @type {any} */ (section)._qsBound = true;

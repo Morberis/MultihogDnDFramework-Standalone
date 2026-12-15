@@ -1,0 +1,507 @@
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../../multihog/character-creator-state.js', () => ({
+    readCreatorPreferences: () => ({}),
+    readCharacterCreationConfiguration: () => ({
+        onboardingGenre: 'fantasy',
+        onboardingLevel: '1',
+        onboardingGearTier: 'auto',
+        onboardingUseCombatScalingGuide: true,
+        modules: { xp: true, time: false, inventory: true, spells: false, abilities: false },
+    }),
+    readCharacterCreationMemo: () => '',
+    setCharacterCreatorPanelOpen: vi.fn(),
+}));
+vi.mock('../../../multihog/character-creator-editor.js', () => ({
+    saveCharacterCreatorValues: vi.fn(),
+    createCharacterPresetEditor: vi.fn(),
+}));
+vi.mock('../../../multihog/biography-generation-client.js', () => ({ generateCharacterBiography: vi.fn() }));
+vi.mock('../../../multihog/character-setup-client.js', () => ({
+    captureCharacterSetupSession: vi.fn(),
+    ensureCharacterSetupSession: vi.fn(),
+    runCharacterSetupInstruction: vi.fn(),
+}));
+vi.mock('../../../../script.js', () => ({ characters: [], this_chid: 0, getRequestHeaders: () => ({}), main_api: 'openai' }));
+vi.mock('../../../openai.js', () => ({ getChatCompletionModel: () => 'gpt-narrator', oai_settings: {} }));
+vi.mock('../../../generation-client.js', () => ({ buildGenerationProfileDraft: () => null }));
+vi.mock('../../../native-generation-profile.js', () => ({ resolveNativeUtilityProfile: vi.fn() }));
+vi.mock('../../../multihog/agent-view-refresh.js', () => ({ refreshAgentManifestNow: vi.fn() }));
+vi.mock('../../../multihog/tracker-view.js', () => ({ refreshRenderedView: vi.fn() }));
+vi.mock('../../../multihog/calendar-configuration.js', () => ({ bindCalendarConfiguration: vi.fn() }));
+vi.mock('../src/state/sqlite-state-store.js', () => ({ readStateComponent: vi.fn(), commitCampaignValues: vi.fn() }));
+vi.mock('../ui-editors.js', () => ({ openPcSectionEditor: vi.fn() }));
+vi.mock('../../../popup.js', () => ({ Popup: vi.fn(), POPUP_RESULT: { AFFIRMATIVE: 1 }, POPUP_TYPE: { CONFIRM: 2 } }));
+vi.mock('../../../multihog/world-import-client.js', () => ({
+    estimateWorldImportChunks: ({ source = '', worldBooks = null } = {}) => {
+        const has = Boolean(String(source || '').trim() || (Array.isArray(worldBooks) && worldBooks.length));
+        return has ? { chunks: 1, uncertain: true } : { chunks: 0, uncertain: false };
+    },
+}));
+
+import { createAdventureWizardCoordinator } from '../src/state/adventure-wizard-coordinator.js';
+import {
+    buildCharacterWorldContext,
+    buildWizardOpeningInstruction,
+    estimateAdventureModelCalls,
+    resolveAdventureStageConnections,
+} from '../../../multihog/adventure-wizard-client.js';
+import { buildCharacterGenerationPrompt } from '../character-creator.js';
+
+function makeHarness(overrides = {}) {
+    let chatId = 'chat-1';
+    let scopeId = 'scope-1';
+    let scopeRevision = 1;
+    let idSeq = 1;
+    const entries = [];
+    const calls = [];
+
+    const deps = {
+        ensureSession: vi.fn(async () => ({
+            chatId,
+            assertCurrent: () => {
+                if (deps._detached || chatId !== 'chat-1') {
+                    throw Object.assign(new Error('The chat changed during setup.'), { code: 'CHARACTER_SETUP_DETACHED' });
+                }
+            },
+        })),
+        flushState: vi.fn(async () => {}),
+        applyConfiguration: vi.fn(async () => {}),
+        saveGenre: vi.fn(async () => {}),
+        readScopeState: vi.fn(async () => ({
+            chatId,
+            scopeId,
+            scopeRevision,
+            bookRevisions: {},
+            entries: entries.map(e => ({ ...e })),
+        })),
+        readLoreEntries: vi.fn(async ids => ids.map(id => entries.find(e => e.id === id) || { id, category: 'LOC', label: id, body: `Lore for ${id}` })),
+        runWorldImport: vi.fn(async () => {
+            calls.push('import');
+            const id = `WI:${idSeq++}`;
+            entries.push({ id, category: 'WI', label: 'Imported World', body: 'Imported canon' });
+            scopeRevision += 1;
+            return { ok: true, detached: false, affectedIds: new Set([id]) };
+        }),
+        generateEntityBatch: vi.fn(async ({ category, count }) => {
+            calls.push(`entities:${category}:${count}`);
+            return {
+                category,
+                requestedCount: count,
+                entities: Array.from({ length: count }, (_, i) => ({
+                    category,
+                    label: `${category}-${idSeq + i}`,
+                    keys: [`${category}-${idSeq + i}`],
+                    fields: [{ key: 'Overview', value: `Details for ${category}-${idSeq + i}` }],
+                    content: '',
+                })),
+                missingCount: 0,
+            };
+        }),
+        commitEntities: vi.fn(async ({ entities: batch }) => {
+            const created = batch.map(item => {
+                const row = { id: `${item.category}:${idSeq++}`, category: item.category, label: item.label, path: item.label, book: item.category };
+                entries.push(row);
+                return row;
+            });
+            scopeRevision += 1;
+            return { ok: true, created, scopeRevision, bookRevisions: {} };
+        }),
+        generateIntegration: vi.fn(async ({ generatedEntryIds }) => {
+            calls.push(`integration:${generatedEntryIds.length}`);
+            return { updates: generatedEntryIds.map(id => ({ id, content: 'Connected.' })) };
+        }),
+        commitIntegration: vi.fn(async ({ updates }) => {
+            scopeRevision += 1;
+            return { ok: true, updatedIds: updates.map(u => u.id), scopeRevision };
+        }),
+        generateScenario: vi.fn(async () => {
+            calls.push('scenario');
+            const ref = entries[0] ? [entries[0].id] : [];
+            return {
+                title: 'Storm at the Crossing',
+                scenario: 'Rain batters the timber bridge as rumors spread.',
+                startingLocationId: entries.find(e => e.category === 'LOC')?.id || null,
+                referenceIds: ref,
+                references: ref.map(id => entries.find(e => e.id === id)).filter(Boolean),
+            };
+        }),
+        createCharacter: vi.fn(async () => {
+            calls.push('character:sheet');
+            return { charName: 'Talia Vance', wordCount: 150, memo: '[CHARACTER]\nName: Talia Vance\n[/CHARACTER]' };
+        }),
+        createPlayerCard: vi.fn(async () => {
+            calls.push('character:card');
+            return 'Species:\nHuman\n\nPersonality:\nResolute.';
+        }),
+        commitPlayerCard: vi.fn(async () => true),
+        startOpening: vi.fn(async () => {
+            calls.push('opening');
+        }),
+        refreshManifest: vi.fn(async () => {}),
+        ...overrides,
+    };
+
+    return {
+        deps,
+        calls,
+        entries,
+        setChatId(next) { chatId = next; },
+        setScopeId(next) { scopeId = next; },
+        bumpScopeRevision() { scopeRevision += 1; },
+        coordinator: createAdventureWizardCoordinator(deps),
+    };
+}
+
+describe('Create Adventure coordinator — pipeline paths, retries, checkpoints, and safety', () => {
+    it('runs default one-click generated world path (4 LOC, 2 FAC, 6 NPC) in strict order and discards temporary scenario', async () => {
+        const h = makeHarness();
+        const result = await h.coordinator.runFull({
+            genre: 'fantasy',
+            premise: 'Frontier succession crisis',
+            counts: { LOC: 4, FAC: 2, NPC: 6 },
+            connectToWorld: true,
+        });
+
+        expect(result.completed).toBe(true);
+        expect(h.calls).toEqual([
+            'entities:LOC:4',
+            'entities:FAC:2',
+            'entities:NPC:6',
+            'integration:12',
+            'scenario',
+            'character:sheet',
+            'character:card',
+            'opening',
+        ]);
+        expect(h.deps.runWorldImport).not.toHaveBeenCalled();
+        expect(h.deps.startOpening).toHaveBeenCalledTimes(1);
+        expect(result.state.generatedCounts).toEqual({ LOC: 4, FAC: 2, NPC: 6 });
+        expect(result.state.scenario).toBeNull();
+    });
+
+    it('runs all remaining pipeline paths with zero model calls for skipped stages', async () => {
+        // Path 2: Import with additions
+        const h2 = makeHarness();
+        await h2.coordinator.runFull({
+            genre: 'fantasy',
+            importInput: { source: 'Imported kingdom lore.' },
+            counts: { LOC: 1, FAC: 0, NPC: 2 },
+        });
+        expect(h2.calls).toEqual(['import', 'entities:LOC:1', 'entities:NPC:2', 'integration:3', 'scenario', 'character:sheet', 'character:card', 'opening']);
+
+        // Path 3: Import only (0 additional counts -> skips Stage 3 and Stage 4)
+        const h3 = makeHarness();
+        await h3.coordinator.runFull({
+            genre: 'fantasy',
+            importInput: { source: 'Imported only lore.' },
+            counts: { LOC: 0, FAC: 0, NPC: 0 },
+        });
+        expect(h3.calls).toEqual(['import', 'scenario', 'character:sheet', 'character:card', 'opening']);
+        expect(h3.deps.generateEntityBatch).not.toHaveBeenCalled();
+        expect(h3.deps.generateIntegration).not.toHaveBeenCalled();
+
+        // Path 4: No import and zero counts (skips Stages 2, 3, 4)
+        const h4 = makeHarness();
+        await h4.coordinator.runFull({
+            genre: 'scifi',
+            premise: 'Lone salvage ship',
+            counts: { LOC: 0, FAC: 0, NPC: 0 },
+        });
+        expect(h4.calls).toEqual(['scenario', 'character:sheet', 'character:card', 'opening']);
+        expect(h4.deps.runWorldImport).not.toHaveBeenCalled();
+        expect(h4.deps.generateEntityBatch).not.toHaveBeenCalled();
+        expect(h4.deps.generateIntegration).not.toHaveBeenCalled();
+    });
+
+    it('retries a failed entity batch at most once, retains successful work, and blocks downstream stages on persistent failure', async () => {
+        let attempts = 0;
+        const h = makeHarness({
+            generateEntityBatch: vi.fn(async ({ category }) => {
+                attempts += 1;
+                if (category === 'LOC') {
+                    throw Object.assign(new Error('Provider timeout'), { code: 'PROVIDER_ERROR' });
+                }
+                return { category, entities: [] };
+            }),
+        });
+
+        const res = await h.coordinator.runFull({
+            genre: 'fantasy',
+            counts: { LOC: 2, FAC: 1, NPC: 1 },
+        });
+
+        expect(res.ok).toBe(false);
+        expect(attempts).toBe(2); // Initial attempt + 1 automatic retry
+        expect(res.failedStage.stage).toBe('entities');
+        expect(h.deps.generateIntegration).not.toHaveBeenCalled();
+        expect(h.deps.generateScenario).not.toHaveBeenCalled();
+        expect(h.deps.createCharacter).not.toHaveBeenCalled();
+        expect(h.deps.startOpening).not.toHaveBeenCalled();
+    });
+
+    it('reconciles uncertain entity commits without duplicating already-committed entries', async () => {
+        let commitCalls = 0;
+        let entriesRef;
+        let bumpRev;
+        const h = makeHarness({
+            commitEntities: vi.fn(async ({ entities: batch }) => {
+                commitCalls += 1;
+                const created = batch.map((item, i) => {
+                    const row = { id: `${item.category}:${100 + i}`, category: item.category, label: item.label, path: item.label, book: item.category };
+                    entriesRef.push(row);
+                    return row;
+                });
+                bumpRev();
+                if (commitCalls === 1) {
+                    // Simulate server committed before network connection dropped
+                    throw Object.assign(new Error('Network dropped after commit'), { status: 0 });
+                }
+                return { ok: true, created, scopeRevision: 2, bookRevisions: {} };
+            }),
+        });
+        entriesRef = h.entries;
+        bumpRev = () => h.bumpScopeRevision();
+
+        const res = await h.coordinator.runFull({
+            genre: 'fantasy',
+            counts: { LOC: 2, FAC: 0, NPC: 0 },
+        });
+        expect(res.completed).toBe(true);
+        // Reconciled from live catalog: did NOT replay commit or duplicate LOC entries!
+        expect(commitCalls).toBe(1);
+        expect(res.state.generatedCounts.LOC).toBe(2);
+    });
+
+    it('never automatically replays Stage 7 opening narration on failure', async () => {
+        const h = makeHarness({
+            startOpening: vi.fn(async () => { throw new Error('Narrator stream error'); }),
+        });
+        const res = await h.coordinator.runFull({
+            genre: 'fantasy',
+            counts: { LOC: 0, FAC: 0, NPC: 0 },
+        });
+        expect(res.ok).toBe(false);
+        expect(res.failedStage.stage).toBe('opening');
+        expect(h.deps.startOpening).toHaveBeenCalledTimes(1);
+    });
+
+    it('supports Review before continuing checkpoints, scenario editing, independent scenario regeneration, and duplicate-click guard', async () => {
+        const h = makeHarness();
+        const config = {
+            genre: 'fantasy',
+            counts: { LOC: 1, FAC: 0, NPC: 0 },
+            reviewBeforeContinuing: true,
+        };
+
+        const cp1 = await h.coordinator.runFull(config);
+        expect(cp1.paused).toBe(true);
+        expect(cp1.checkpoint).toBe('post-scenario');
+        expect(h.deps.createCharacter).not.toHaveBeenCalled();
+
+        // Edit scenario draft directly
+        h.coordinator.updateScenarioDraft('Edited custom scenario opening.');
+        expect(h.coordinator.getState().scenario.scenario).toBe('Edited custom scenario opening.');
+
+        // Independent scenario regeneration does not touch world entities or integration
+        const regen = await h.coordinator.regenerateScenario(config);
+        expect(regen.paused).toBe(true);
+        expect(h.deps.generateEntityBatch).toHaveBeenCalledTimes(1);
+        expect(h.deps.generateIntegration).toHaveBeenCalledTimes(1);
+        expect(h.deps.generateScenario).toHaveBeenCalledTimes(2);
+
+        // Continue to Checkpoint 2 (after character creation)
+        const cp2 = await h.coordinator.continueFromCheckpoint(config);
+        expect(cp2.paused).toBe(true);
+        expect(cp2.checkpoint).toBe('post-character');
+        expect(h.deps.createCharacter).toHaveBeenCalledTimes(1);
+        expect(h.deps.startOpening).not.toHaveBeenCalled();
+
+        // Continue to Stage 7 opening
+        const done = await h.coordinator.continueFromCheckpoint(config);
+        expect(done.completed).toBe(true);
+        expect(h.deps.startOpening).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores duplicate launch clicks while running and aborts cleanly on cancellation or chat switch', async () => {
+        let releaseBatch;
+        const h = makeHarness({
+            generateEntityBatch: vi.fn(() => new Promise(resolve => {
+                releaseBatch = () => resolve({
+                    category: 'LOC',
+                    entities: [{ category: 'LOC', label: 'Keep', keys: ['Keep'], fields: [{ key: 'Overview', value: 'Fort.' }], content: '' }],
+                    missingCount: 0,
+                });
+            })),
+        });
+
+        const firstRun = h.coordinator.runFull({ genre: 'fantasy', counts: { LOC: 1, FAC: 0, NPC: 0 } });
+        // Wait a microtask for ensureSession/flush/etc.
+        await new Promise(r => setTimeout(r, 10));
+        const duplicate = await h.coordinator.runFull({ genre: 'fantasy', counts: { LOC: 1, FAC: 0, NPC: 0 } });
+        expect(duplicate.ignored).toBe(true);
+
+        // Cancel in flight
+        h.coordinator.cancel();
+        releaseBatch();
+        const cancelled = await firstRun;
+        expect(cancelled.cancelled).toBe(true);
+        expect(h.deps.startOpening).not.toHaveBeenCalled();
+
+        // Chat switch aborts before opening
+        let switchChat;
+        const hSwitch = makeHarness({
+            generateScenario: vi.fn(async () => {
+                switchChat('other-chat');
+                return { title: 'X', scenario: 'Y', referenceIds: [], references: [] };
+            }),
+        });
+        switchChat = next => hSwitch.setChatId(next);
+        const switched = await hSwitch.coordinator.runFull({ genre: 'fantasy', counts: { LOC: 0, FAC: 0, NPC: 0 } });
+        expect(switched.ok).toBe(false);
+        expect(hSwitch.deps.createCharacter).not.toHaveBeenCalled();
+        expect(hSwitch.deps.startOpening).not.toHaveBeenCalled();
+    });
+
+    it('respects connectToWorld toggle cleanly', async () => {
+        const hOff = makeHarness();
+        await hOff.coordinator.runFull({
+            genre: 'fantasy',
+            counts: { LOC: 1, FAC: 0, NPC: 0 },
+            connectToWorld: false,
+        });
+        expect(hOff.deps.createCharacter.mock.calls[0][0].connectToWorld).toBe(false);
+        expect(hOff.deps.createCharacter.mock.calls[0][0].scenario).toBeNull();
+        expect(hOff.deps.createPlayerCard.mock.calls[0][0].scenario).toBeNull();
+    });
+});
+
+describe('Create Adventure routing, call estimates, and world-context isolation', () => {
+    const profiles = [
+        { id: 'prof-lore', name: 'Fast Lore', provider: 'openai', config: { model: 'gpt-4o-mini' }, revision: 1 },
+        { id: 'prof-story', name: 'Narrator Copy', provider: 'openai', config: { model: 'gpt-narrator' }, revision: 1 },
+    ];
+    const narrator = { available: true, provider: 'openai', model: 'gpt-narrator', label: 'Narrator (gpt-narrator)' };
+    const savedSettings = {
+        routerConnectionSource: 'profile',
+        routerConnectionProfileId: 'prof-lore',
+        connectionSource: 'default',
+        connectionProfileId: '',
+        characterCreationConnectionSource: 'profile',
+        characterCreationConnectionProfileId: 'prof-lore',
+    };
+
+    it('resolves defaults, Scenario inheritance, run-only overrides, shared Narrator warnings, and unavailable profiles without substituting Narrator', () => {
+        const defaultRes = resolveAdventureStageConnections({
+            worldChoice: 'agent:lorebook',
+            scenarioChoice: 'same:world',
+            savedSettings,
+            profiles,
+            narrator,
+            enabledStages: { import: false, world: true, scenario: true, character: true, opening: true },
+        });
+        expect(defaultRes.canLaunch).toBe(true);
+        expect(defaultRes.stages.world.profileName).toBe('Fast Lore');
+        expect(defaultRes.stages.scenario.profileName).toBe('Fast Lore');
+        expect(defaultRes.sharedNarratorStages).toHaveLength(0);
+
+        // Switch World to Narrator -> Scenario inherits Narrator and flags shared Narrator warning
+        const sharedRes = resolveAdventureStageConnections({
+            worldChoice: 'narrator',
+            scenarioChoice: 'same:world',
+            savedSettings,
+            profiles,
+            narrator,
+            enabledStages: { import: false, world: true, scenario: true, character: true, opening: true },
+        });
+        expect(sharedRes.stages.world.usesNarratorModel).toBe(true);
+        expect(sharedRes.stages.scenario.usesNarratorModel).toBe(true);
+        expect(sharedRes.sharedNarratorStages.map(s => s.key)).toEqual(['world', 'scenario']);
+
+        // Unavailable saved profile blocks launch and NEVER substitutes Narrator
+        const missingRes = resolveAdventureStageConnections({
+            worldChoice: 'profile:deleted-profile-99',
+            scenarioChoice: 'same:world',
+            savedSettings,
+            profiles,
+            narrator,
+            enabledStages: { import: false, world: true, scenario: true, character: true, opening: true },
+        });
+        expect(missingRes.canLaunch).toBe(false);
+        expect(missingRes.unavailableStages.map(s => s.key)).toEqual(['world', 'scenario']);
+        expect(missingRes.stages.world.error).toContain('deleted-profile-99');
+        expect(missingRes.stages.world.connectionSettings).toBeNull();
+    });
+
+    it('computes accurate pre-launch model call estimates for default, zero-count, large-count, and import runs', () => {
+        const def = estimateAdventureModelCalls({ counts: { LOC: 4, FAC: 2, NPC: 6 } });
+        expect(def.total).toBe(8);
+        expect(def.uncertain).toBe(false);
+
+        const zero = estimateAdventureModelCalls({ counts: { LOC: 0, FAC: 0, NPC: 0 } });
+        expect(zero.total).toBe(4);
+        expect(zero.breakdown.entities).toBe(0);
+        expect(zero.breakdown.integration).toBe(0);
+
+        const large = estimateAdventureModelCalls({ counts: { LOC: 12, FAC: 2, NPC: 14 } });
+        expect(large.breakdown.locBatches).toBe(2);
+        expect(large.breakdown.npcBatches).toBe(3);
+        expect(large.total).toBe(2 + 1 + 3 + 1 + 1 + 2 + 1);
+
+        const withImport = estimateAdventureModelCalls({
+            importInput: { source: 'A sprawling frontier world.' },
+            counts: { LOC: 0, FAC: 0, NPC: 0 },
+        });
+        expect(withImport.breakdown.import).toBe(1);
+        expect(withImport.total).toBe(5);
+        expect(withImport.uncertain).toBe(true);
+    });
+
+    it('keeps world context strictly separate so world text cannot override character levels or explicit Initial Setup', () => {
+        const { prompt } = buildCharacterGenerationPrompt({
+            genre: 'fantasy',
+            classRaw: 'Ranger',
+            level: 1,
+            gearTier: 'auto',
+            instantActionInstructions: '',
+            worldContext: 'The 15th-level archmage rules Level 12 dungeons beneath Blackwater.',
+        });
+
+        expect(prompt).toContain('STARTING LEVEL: 1 (mandatory — the character MUST be exactly Level 1');
+        expect(prompt).toContain('WORLD & SCENARIO CONTEXT');
+        expect(prompt).toContain('never override the starting level'.toLowerCase().replace('never', 'NEVER'));
+
+        // Explicit Initial Setup still overrides level as designed
+        const explicit = buildCharacterGenerationPrompt({
+            genre: 'fantasy',
+            classRaw: 'Ranger',
+            level: 1,
+            gearTier: 'auto',
+            instantActionInstructions: 'Level 5 veteran scout',
+            worldContext: 'Level 18 dragon citadel.',
+        });
+        expect(explicit.prompt).toContain('STARTING LEVEL: 5');
+    });
+
+    it('builds bounded character world context and one-time opening instructions', () => {
+        const worldCtx = buildCharacterWorldContext({
+            scenario: { title: 'Blackwater', scenario: 'Ore shipments have vanished.' },
+            openingLoreEntries: [{ id: 'LOC:1', category: 'LOC', path: 'Blackwater', body: 'Mining town.' }],
+        });
+        expect(worldCtx).toContain('Blackwater');
+        expect(worldCtx).toContain('[LOC:1]');
+
+        const opening = buildWizardOpeningInstruction({
+            scenario: { title: 'Blackwater', scenario: 'Ore shipments have vanished.' },
+            characterName: 'Talia',
+            playerBio: 'A seasoned scout.',
+            openingLoreEntries: [{ id: 'LOC:1', category: 'LOC', path: 'Blackwater', body: 'Mining town.' }],
+            openingInstructions: 'Start at dusk.',
+        });
+        expect(opening).toContain('OPENING SCENARIO');
+        expect(opening).toContain('Talia');
+        expect(opening).toContain('preserve hidden motives, secrets');
+        expect(opening).toContain('Start at dusk.');
+        expect(new TextEncoder().encode(opening).length).toBeLessThanOrEqual(24 * 1024);
+    });
+});

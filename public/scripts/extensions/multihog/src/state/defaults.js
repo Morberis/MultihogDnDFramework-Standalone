@@ -19,6 +19,11 @@ import { MAP_EVOLUTION_CURVEBALL_DEFAULTS } from '../../map-evolution-curveballs
 import { DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT } from '../../world-progression-prompt.js';
 import { WORLD_DRIFT_DEFAULTS } from '../../../../multihog/world-drift-config.js';
 import { DEFAULT_WORLD_SKELETON_SYSTEM_PROMPT } from '../../world-skeleton-prompt.js';
+import {
+    DEFAULT_ADVENTURE_ENTITY_SYSTEM_PROMPT,
+    DEFAULT_ADVENTURE_INTEGRATION_SYSTEM_PROMPT,
+    DEFAULT_ADVENTURE_SCENARIO_SYSTEM_PROMPT,
+} from '../../adventure-wizard-prompts.js';
 import { DEFAULT_MAP_THEME_PRESET } from './map-themes.js';
 import {
     DEFAULT_ROUTER_AUTO_PASS_RESTRICTION,
@@ -797,6 +802,12 @@ You may be asked to use Markers: ((PLS)), ((B)), ((XB)), ((BDG)), ((HGT)). These
 
 
         worldProgressionSkeletonSystemPrompt: DEFAULT_WORLD_SKELETON_SYSTEM_PROMPT,
+
+        adventureWizardEntitySystemPrompt: DEFAULT_ADVENTURE_ENTITY_SYSTEM_PROMPT,
+
+        adventureWizardIntegrationSystemPrompt: DEFAULT_ADVENTURE_INTEGRATION_SYSTEM_PROMPT,
+
+        adventureWizardScenarioSystemPrompt: DEFAULT_ADVENTURE_SCENARIO_SYSTEM_PROMPT,
 
 
         routerSystemPromptTemplate: prepareShippedLorebookPromptTemplate(`<basic_instructions>

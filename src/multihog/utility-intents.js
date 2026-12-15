@@ -8,6 +8,14 @@ import { buildNpcGenerationPayload, validateNpcGenerationIntent } from './npc-ge
 import { buildPortraitPayload, validatePortraitIntent } from './portrait-generation.js';
 import { buildGameSystemPayload, validateGameSystemIntent } from './game-system-generation.js';
 import { buildCompanionPayload, validateCompanionIntent } from './companion-context.js';
+import {
+    buildAdventureEntitiesPayload,
+    buildAdventureIntegrationPayload,
+    buildAdventureScenarioPayload,
+    validateAdventureEntitiesIntent,
+    validateAdventureIntegrationIntent,
+    validateAdventureScenarioIntent,
+} from './adventure-generation.js';
 
 const definitions = {
     'companion-turn': { purpose: 'Adventure Companion', scopes: ['global', 'campaign'], kind: 'companion-turn', tracker: 'campaign', companion: 'campaign',
@@ -31,6 +39,9 @@ const definitions = {
     'character-creator-persona-bio': { purpose: 'Character Biography', scopes: ['campaign'], kind: 'persona-biography', error: 'INVALID_BIOGRAPHY_INTENT', tracker: true, validate: validateBiographyIntent, build: buildBiographyPayload },
     'character-creator-pc-import-minimal': { purpose: 'Character Biography', scopes: ['campaign'], kind: 'pc-import-minimal', error: 'INVALID_BIOGRAPHY_INTENT', tracker: true, validate: validateBiographyIntent, build: buildBiographyPayload },
     'character-creator-pc-import-full': { purpose: 'Character Biography', scopes: ['campaign'], kind: 'pc-import-full', error: 'INVALID_BIOGRAPHY_INTENT', tracker: true, validate: validateBiographyIntent, build: buildBiographyPayload },
+    'adventure-wizard-entities': { purpose: 'Adventure World Entities', scopes: ['campaign'], kind: 'adventure-entities', error: 'INVALID_ADVENTURE_ENTITIES_INTENT', tracker: true, validate: validateAdventureEntitiesIntent, build: buildAdventureEntitiesPayload },
+    'adventure-wizard-integration': { purpose: 'Adventure World Integration', scopes: ['campaign'], kind: 'adventure-integration', error: 'INVALID_ADVENTURE_INTEGRATION_INTENT', validate: validateAdventureIntegrationIntent, build: buildAdventureIntegrationPayload },
+    'adventure-wizard-scenario': { purpose: 'Adventure Initial Scenario', scopes: ['campaign'], kind: 'adventure-scenario', error: 'INVALID_ADVENTURE_SCENARIO_INTENT', validate: validateAdventureScenarioIntent, build: buildAdventureScenarioPayload },
 };
 
 export function validateUtilityIntentRequest(request) {

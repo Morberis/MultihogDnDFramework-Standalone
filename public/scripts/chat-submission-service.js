@@ -73,9 +73,20 @@ export function registerLorebookTaskController(controller) {
     return () => { if (lorebookController === controller) lorebookController = null; };
 }
 
-export function submitLorebookTask(options = {}) {
+export function submitLorebookTask(options = {}, { connectionSettings, targetChatId, stopSignal } = {}) {
     if (!lorebookController) return Promise.reject(new Error('The Lorebook task controller is not ready.'));
-    return lorebookController.submit({ options: structuredClone(options) });
+    return lorebookController.submit({
+        options: structuredClone(options),
+        ...(targetChatId ? { targetChatId } : {}),
+        ...(stopSignal ? { stopSignal } : {}),
+        ...(connectionSettings ? {
+            connectionSettings: Object.fromEntries(
+                ['connectionSource', 'connectionProfileId', 'completionPresetId', 'maxTokens']
+                    .filter(key => Object.hasOwn(connectionSettings, key))
+                    .map(key => [key, connectionSettings[key]]),
+            ),
+        } : {}),
+    });
 }
 
 export function stopLorebookTask() {
@@ -160,4 +171,23 @@ export function registerQueuedGenerationObserver(handler) {
 export function observeQueuedGeneration(runId, chatId) {
     if (!queuedGenerationObserver) throw new Error('The generation viewer is not ready.');
     return queuedGenerationObserver({ runId, chatId });
+}
+
+let openingNarrativeStarter = null;
+export function registerOpeningNarrativeStarter(handler) {
+    if (typeof handler !== 'function') throw new TypeError('An opening narrative starter handler is required.');
+    openingNarrativeStarter = handler;
+    return () => { if (openingNarrativeStarter === handler) openingNarrativeStarter = null; };
+}
+
+/** Start an empty-chat assistant opening turn using the shared Start path without inserting a user message. */
+export async function startOpeningNarrative({ instruction = '', source = 'scenario-start', signal, targetChatId, allowLegacyGreeting = false } = {}) {
+    if (!openingNarrativeStarter) throw new Error('The opening narrative starter is not ready.');
+    return openingNarrativeStarter({
+        instruction: String(instruction || ''),
+        source: String(source || 'scenario-start'),
+        signal,
+        targetChatId,
+        allowLegacyGreeting: Boolean(allowLegacyGreeting),
+    });
 }

@@ -1,0 +1,1064 @@
+import crypto from 'node:crypto';
+import { MultihogStateError } from './errors.js';
+import { measurePromptText } from './prompt-accounting.js';
+import { DEFAULT_NPC_SECTIONS } from '../../public/scripts/extensions/multihog/src/state/schema-sections.js';
+import { MODULE_BOOK_CATEGORY } from '../../public/scripts/extensions/multihog/src/state/default-modules.js';
+import {
+    ADVENTURE_ENTITY_BATCH_LIMIT,
+    ADVENTURE_ENTITY_CATEGORIES,
+    DEFAULT_ADVENTURE_ENTITY_SYSTEM_PROMPT,
+    DEFAULT_ADVENTURE_INTEGRATION_SYSTEM_PROMPT,
+    DEFAULT_ADVENTURE_SCENARIO_SYSTEM_PROMPT,
+} from '../../public/scripts/extensions/multihog/adventure-wizard-prompts.js';
+import { formatEntityBody, normalizeFieldsInput, readEntryFields } from '../lorebooks/entity-fields.js';
+import { leafLocationName } from '../lorebooks/location-tree.js';
+import { resolvePromptSettings } from '../../public/scripts/multihog/managed-main.js';
+
+const GENRES = Object.freeze({
+    fantasy: 'Fantasy',
+    realistic: 'Modern / Realistic',
+    scifi: 'Sci-Fi',
+    horror: 'Horror',
+});
+const COMPACT_ID_RE = /^[A-Z][A-Z0-9_]{0,31}:[1-9]\d*$/;
+const BATCH_PARENT_RE = /^\$batch:(0|[1-9]\d*)$/;
+const FORBIDDEN_DELIMITER_NAMES = Object.freeze(['core', 'map']);
+
+const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const normalizeName = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase();
+
+function fail(message, code = 'INVALID_ADVENTURE_INTENT', status = 400, details = undefined) {
+    throw new MultihogStateError(message, code, status, details);
+}
+
+function hasForbiddenLegacyDelimiters(value) {
+    const text = String(value || '').toLowerCase();
+    for (const token of FORBIDDEN_DELIMITER_NAMES) {
+        if (text.includes(`[${token}]`) || text.includes(`[/${token}]`)) return true;
+    }
+    return false;
+}
+
+function parseJsonObjectFromModel(raw, errorCode) {
+    const text = String(raw || '').trim();
+    if (!text || text.length > 256_000) {
+        fail('Model returned empty or oversized output.', errorCode, 422);
+    }
+    const candidates = [text];
+    const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fence?.[1]) candidates.push(fence[1].trim());
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start >= 0 && end > start) candidates.push(text.slice(start, end + 1));
+    for (const candidate of candidates) {
+        try {
+            const parsed = JSON.parse(candidate.replace(/,\s*([}\]])/g, '$1'));
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+        } catch {
+            // Try next candidate
+        }
+    }
+    fail('Model did not return a valid JSON object.', errorCode, 422);
+}
+
+function validateGenre(genre, code) {
+    if (typeof genre !== 'string' || !Object.hasOwn(GENRES, genre)) {
+        fail('Choose a supported campaign genre.', code);
+    }
+}
+
+function validateOptionalText(value, maxLength, label, code) {
+    if (value === undefined) return '';
+    if (typeof value !== 'string' || value.length > maxLength) {
+        fail(`${label} must be text of at most ${maxLength} characters.`, code);
+    }
+    return value.trim();
+}
+
+function readVisibleScopedCatalog(database, scopeId) {
+    const rows = database.prepare(`
+        SELECT e.id, e.public_id, e.label, e.category, e.revision, e.parent_id,
+               e.search_keywords, e.content, b.id AS book_id, b.name AS book_name, b.revision AS book_revision
+        FROM entries e
+        JOIN lorebooks b ON b.id = e.lorebook_id
+        JOIN scope_books s ON s.lorebook_id = b.id
+        WHERE s.scope_id = ?
+          AND coalesce(json_type(e.extra_json, '$.extensions.rpgSkeleton'), '') != 'true'
+        ORDER BY e.id ASC
+    `).all(scopeId);
+
+    const byNumericId = new Map(rows.map(row => [Number(row.id), row]));
+    const pathFor = (row, seen = new Set()) => {
+        if (String(row.category).toUpperCase() !== 'LOC' || !row.parent_id) return row.label;
+        if (seen.has(row.id)) return row.label;
+        seen.add(row.id);
+        const parent = byNumericId.get(Number(row.parent_id));
+        return parent ? `${pathFor(parent, seen)} :: ${row.label}` : row.label;
+    };
+
+    return rows.map(row => {
+        const fields = readEntryFields(database, row.id);
+        const keys = database.prepare('SELECT value FROM entry_keywords WHERE entry_id = ? ORDER BY kind, ordinal')
+            .all(row.id).map(item => item.value);
+        return {
+            numericId: Number(row.id),
+            id: row.public_id,
+            label: row.label,
+            path: pathFor(row),
+            category: String(row.category || 'WI').toUpperCase(),
+            revision: Number(row.revision),
+            parentId: row.parent_id ? byNumericId.get(Number(row.parent_id))?.public_id || null : null,
+            bookId: Number(row.book_id),
+            book: row.book_name,
+            bookRevision: Number(row.book_revision),
+            keys,
+            fields,
+            content: String(row.content || ''),
+            body: formatEntityBody(fields, row.content || ''),
+        };
+    });
+}
+
+function compactInventoryLines(catalog, maxBodyChars = 240) {
+    if (!catalog.length) return 'None yet.';
+    return catalog.map(entry => {
+        const overview = entry.fields.find(f => f.key.toLowerCase() === 'overview')?.value
+            || entry.fields.slice(0, 2).map(f => `${f.key}: ${f.value}`).join(' | ')
+            || entry.content;
+        const snippet = String(overview || '').replace(/\s+/g, ' ').trim().slice(0, maxBodyChars);
+        const namePart = entry.category === 'LOC' ? entry.path : entry.label;
+        return `- [${entry.id}] (${entry.category}) ${namePart}${snippet ? ` — ${snippet}` : ''}`;
+    }).join('\n');
+}
+
+function npcSectionsFor(settings) {
+    const raw = Array.isArray(settings.npcCoreSections) && settings.npcCoreSections.length
+        ? settings.npcCoreSections : DEFAULT_NPC_SECTIONS;
+    return raw.filter(section => section && !section.hiddenUntilSet && typeof section.name === 'string' && section.name.trim());
+}
+
+function resolveCategoryBook(category, settings, catalog, scopeBooks, database) {
+    const tag = String(category || 'WI').trim().toUpperCase() || 'WI';
+    const existing = catalog.find(row => row.category === tag)?.book;
+    if (existing) return existing;
+    const moduleKey = Object.entries(settings.routerModules || {})
+        .find(([, mod]) => String(mod?.tag || '').toUpperCase() === tag)?.[0];
+    const fallbackSuffix = tag === 'LOC' ? 'Locations' : tag === 'FAC' ? 'Factions' : tag === 'NPC' ? 'NPCs' : 'Lore';
+    const suffix = MODULE_BOOK_CATEGORY[moduleKey] || fallbackSuffix;
+    const matching = (scopeBooks || []).find(name => String(name).toLowerCase().endsWith(`_${String(suffix).toLowerCase()}`)
+        || String(name).toLowerCase() === String(suffix).toLowerCase());
+    if (matching) return matching;
+    const rawPrefix = String(settings.routerCampaignPrefix || '').trim();
+    const prefix = rawPrefix && !/[\\/\x00-\x1f]/.test(rawPrefix) ? rawPrefix.slice(0, 180) : '';
+    const preferred = prefix ? `${prefix}_${suffix}` : suffix;
+    for (let index = 1; ; index++) {
+        const candidate = index === 1 ? preferred : `${preferred} (${index})`;
+        if ((scopeBooks || []).some(book => book.toLowerCase() === candidate.toLowerCase())) return candidate;
+        if (!database.prepare('SELECT 1 FROM lorebooks WHERE name = ? COLLATE NOCASE').get(candidate)) return candidate;
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Stage 3 — Entity Generation                                                */
+/* -------------------------------------------------------------------------- */
+
+export function validateAdventureEntitiesIntent(intent) {
+    const code = 'INVALID_ADVENTURE_ENTITIES_INTENT';
+    const allowed = ['kind', 'category', 'count', 'genre', 'premise', 'extraInstructions', 'batchIndex', 'batchCount'];
+    if (!intent || typeof intent !== 'object' || Array.isArray(intent) || intent.kind !== 'adventure-entities'
+        || Object.keys(intent).some(key => !allowed.includes(key))) {
+        fail('An explicit bounded adventure entity generation intent is required.', code);
+    }
+    if (!ADVENTURE_ENTITY_CATEGORIES.includes(intent.category)) {
+        fail('Entity category must be LOC, FAC, or NPC.', code);
+    }
+    if (!Number.isSafeInteger(intent.count) || intent.count < 1 || intent.count > ADVENTURE_ENTITY_BATCH_LIMIT) {
+        fail(`Entity batch count must be between 1 and ${ADVENTURE_ENTITY_BATCH_LIMIT}.`, code);
+    }
+    validateGenre(intent.genre, code);
+    validateOptionalText(intent.premise, 8000, 'Premise', code);
+    validateOptionalText(intent.extraInstructions, 8000, 'Extra instructions', code);
+    if (intent.batchIndex !== undefined && (!Number.isSafeInteger(intent.batchIndex) || intent.batchIndex < 0 || intent.batchIndex > 20)) {
+        fail('Invalid entity batch index.', code);
+    }
+    if (intent.batchCount !== undefined && (!Number.isSafeInteger(intent.batchCount) || intent.batchCount < 1 || intent.batchCount > 20)) {
+        fail('Invalid entity batch count.', code);
+    }
+}
+
+export function buildAdventureEntitiesPayload(intent, values, _main, { database, chatId, components, inputRevisions }) {
+    validateAdventureEntitiesIntent(intent);
+    const settings = resolvePromptSettings(values);
+    const scopeId = String(components['campaign-config'].value.lorebookScopeId || chatId);
+    const scope = database.prepare('SELECT revision FROM scope_state WHERE scope_id = ?').get(scopeId);
+    const catalog = readVisibleScopedCatalog(database, scopeId);
+    const tracker = components.tracker?.value || {};
+    inputRevisions.adventureScope = {
+        id: scopeId,
+        revision: Number(scope?.revision || 0),
+        catalogChecksum: hash(catalog.map(e => [e.id, e.revision])),
+    };
+
+    const existingNames = [...new Set([
+        ...catalog.map(e => e.label),
+        ...catalog.filter(e => e.category === 'LOC').map(e => e.path),
+        tracker.playerCharacter?.name,
+    ].filter(Boolean))];
+    const existingLocIds = catalog.filter(e => e.category === 'LOC').map(e => e.id);
+    const npcSections = npcSectionsFor(settings);
+    const category = intent.category;
+    const baseSystem = String(values.adventureWizardEntitySystemPrompt || '').trim() || DEFAULT_ADVENTURE_ENTITY_SYSTEM_PROMPT;
+
+    const categorySpec = category === 'LOC'
+        ? `Target category: LOC (Locations).
+Generate exactly ${intent.count} distinct location ${intent.count === 1 ? 'entry' : 'entries'}.
+For each location:
+- "category": "LOC"
+- "label": location name (if "parentId" is set, use only the local child name without " :: ")
+- "parentId": optional existing LOC ID from the inventory below, or "$batch:N" referencing an earlier LOC in this same response array (omit or null for root locations)
+- "keys": 1 to 6 search keywords including the location name and any ancestor names
+- "fields": { "Overview": "2-3 concise sentences describing geography, atmosphere, and purpose." }
+- "content": optional concise note on current local circumstances (or empty string)`
+        : category === 'FAC'
+            ? `Target category: FAC (Factions).
+Generate exactly ${intent.count} distinct faction ${intent.count === 1 ? 'entry' : 'entries'}.
+For each faction:
+- "category": "FAC"
+- "label": faction name
+- "keys": 1 to 6 search keywords including the faction name and short aliases
+- "fields": { "Overview": "2-4 concise sentences covering history, ideology, leadership, resources, and territorial or social influence." }
+- "content": optional concise note on current posture or activity (or empty string)`
+            : `Target category: NPC (Non-Player Characters).
+Generate exactly ${intent.count} distinct named NPC ${intent.count === 1 ? 'entry' : 'entries'} who naturally inhabit the established locations and factions.
+For each NPC:
+- "category": "NPC"
+- "label": full character name
+- "keys": 1 to 6 search keywords including the full name and useful short names/titles
+- "fields": object using these exact section names as keys:
+${npcSections.map(s => `  - "${s.name.trim()}": ${s.description || ''}`).join('\n')}
+- "content": optional concise starting circumstance note (or empty string)
+Target concise, grounded entries (~${Number(settings.npcMinorWords) || 135} to ${Number(settings.npcMajorWords) || 225} words across fields).`;
+
+    const outputContract = `OUTPUT CONTRACT:
+Return ONLY one JSON object of the shape:
+{ "entities": [ { "category": "${category}", "label": "...", "keys": ["..."], "fields": { ... }, "content": ""${category === 'LOC' ? ', "parentId": null' : ''} } ] }
+Return exactly ${intent.count} ${intent.count === 1 ? 'entity' : 'entities'} in "entities". No Markdown fences, no commentary, no extra keys.`;
+
+    const system = `${baseSystem}\n\n${categorySpec}\n\n${outputContract}`;
+    const premise = (intent.premise || '').trim();
+    const extra = (intent.extraInstructions || '').trim();
+    const batchHeader = intent.batchCount && intent.batchCount > 1
+        ? `Batch ${(intent.batchIndex ?? 0) + 1} of ${intent.batchCount}` : 'Single batch';
+    const user = [
+        `## CAMPAIGN FOUNDATION\nGenre: ${GENRES[intent.genre]}\nPremise: ${premise || '(none specified — build a coherent, grounded setting fitting the genre)'}${extra ? `\nUser Instructions: ${extra}` : ''}`,
+        `## REQUEST\nGenerate ${intent.count} new ${category} ${intent.count === 1 ? 'entry' : 'entries'} (${batchHeader}).`,
+        `## ESTABLISHED WORLD INVENTORY (existing imported and previously generated entries — preserve canon and never duplicate)\n${compactInventoryLines(catalog)}`,
+        existingNames.length ? `## EXISTING NAMES (DO NOT DUPLICATE)\n${existingNames.join(', ')}` : '',
+    ].filter(Boolean).join('\n\n');
+
+    const jsonSchema = {
+        type: 'object',
+        properties: {
+            entities: {
+                type: 'array',
+                items: {
+                    type: 'object',
+                    properties: {
+                        category: { type: 'string', enum: [category] },
+                        label: { type: 'string' },
+                        keys: { type: 'array', items: { type: 'string' } },
+                        fields: { type: 'object', additionalProperties: { type: 'string' } },
+                        content: { type: 'string' },
+                        ...(category === 'LOC' ? { parentId: { type: ['string', 'null'] } } : {}),
+                    },
+                    required: ['category', 'label', 'keys', 'fields'],
+                    additionalProperties: false,
+                },
+            },
+        },
+        required: ['entities'],
+        additionalProperties: false,
+    };
+
+    const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
+    const promptAccounting = measurePromptText(`${system}\n${user}`);
+
+    return {
+        messages,
+        tools: [],
+        policy: {
+            macroExpansion: 'literal',
+            outputCleanup: 'none',
+            providerStreaming: true,
+            resultContract: 'adventure-entities-v1',
+            maxAttempts: 1,
+            schemaName: `adventure_entities_${category.toLowerCase()}`,
+            strictSchema: false,
+            jsonSchema,
+            category,
+            requestedCount: intent.count,
+            existingNames: existingNames.map(normalizeName),
+            existingLocIds,
+            npcFieldNames: category === 'NPC' ? npcSections.map(s => s.name.trim()) : [],
+            promptTokens: promptAccounting.textTokens,
+        },
+    };
+}
+
+export function parseGeneratedAdventureEntities(rawContent, policy) {
+    const errorCode = 'INVALID_ADVENTURE_ENTITIES_OUTPUT';
+    const parsed = parseJsonObjectFromModel(rawContent, errorCode);
+    const list = Array.isArray(parsed.entities) ? parsed.entities : null;
+    if (!list || !list.length) {
+        fail('Entity generation returned no entities array.', errorCode, 422);
+    }
+
+    const expectedCategory = String(policy.category || '').toUpperCase();
+    const requestedCount = Math.max(1, Number(policy.requestedCount) || 1);
+    const takenNames = new Set((policy.existingNames || []).map(normalizeName));
+    const existingLocIds = new Set(policy.existingLocIds || []);
+    const accepted = [];
+    const indexMap = new Map();
+    const rejectionReasons = [];
+
+    for (const [rawIndex, item] of list.entries()) {
+        if (accepted.length >= requestedCount) break;
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+            rejectionReasons.push(`Item ${rawIndex} was not an object.`);
+            continue;
+        }
+        const cat = String(item.category || expectedCategory).trim().toUpperCase();
+        if (cat !== expectedCategory) {
+            rejectionReasons.push(`Item ${rawIndex} had category "${cat}", expected "${expectedCategory}".`);
+            continue;
+        }
+        let label = typeof item.label === 'string' ? item.label.trim() : '';
+        if (!label || label.length > 200 || /[\x00-\x1f]/.test(label)) {
+            rejectionReasons.push(`Item ${rawIndex} had an invalid label.`);
+            continue;
+        }
+
+        let parentId = null;
+        if (item.parentId !== undefined && item.parentId !== null && item.parentId !== '') {
+            if (expectedCategory !== 'LOC') {
+                rejectionReasons.push(`Item ${rawIndex} ("${label}") set parentId on non-LOC category.`);
+                continue;
+            }
+            const rawParent = String(item.parentId).trim();
+            const batchMatch = rawParent.match(BATCH_PARENT_RE);
+            if (batchMatch) {
+                const targetRawIndex = Number(batchMatch[1]);
+                if (!indexMap.has(targetRawIndex)) {
+                    rejectionReasons.push(`Item ${rawIndex} ("${label}") referenced invalid batch parent "${rawParent}".`);
+                    continue;
+                }
+                parentId = `$batch:${indexMap.get(targetRawIndex)}`;
+            } else if (existingLocIds.has(rawParent)) {
+                parentId = rawParent;
+            } else {
+                rejectionReasons.push(`Item ${rawIndex} ("${label}") referenced unknown parent LOC "${rawParent}".`);
+                continue;
+            }
+            label = leafLocationName(label);
+            if (!label) {
+                rejectionReasons.push(`Item ${rawIndex} had an empty local location label.`);
+                continue;
+            }
+        }
+
+        const normLabel = normalizeName(label);
+        if (takenNames.has(normLabel)) {
+            rejectionReasons.push(`Duplicate entity name "${label}".`);
+            continue;
+        }
+
+        let fields = [];
+        if (item.fields && typeof item.fields === 'object' && !Array.isArray(item.fields)) {
+            const rawEntries = Object.entries(item.fields)
+                .filter(([k, v]) => typeof k === 'string' && k.trim() && typeof v === 'string' && v.trim()
+                    && !hasForbiddenLegacyDelimiters(v))
+                .map(([k, v]) => ({ key: k.trim(), value: v.trim() }));
+            try {
+                fields = rawEntries.length ? normalizeFieldsInput(rawEntries) : [];
+            } catch {
+                rejectionReasons.push(`Item ${rawIndex} ("${label}") had malformed fields.`);
+                continue;
+            }
+        }
+
+        const content = typeof item.content === 'string' ? item.content.trim() : '';
+        if (content.length > 8000 || hasForbiddenLegacyDelimiters(content)) {
+            rejectionReasons.push(`Item ${rawIndex} ("${label}") had invalid chronicle content.`);
+            continue;
+        }
+
+        if (!fields.length && !content) {
+            rejectionReasons.push(`Item ${rawIndex} ("${label}") had no identity fields or content.`);
+            continue;
+        }
+        if ((expectedCategory === 'LOC' || expectedCategory === 'FAC') && !fields.length && content) {
+            fields = [{ key: 'Overview', value: content }];
+        }
+
+        const rawKeys = Array.isArray(item.keys) ? item.keys : [];
+        const cleanKeys = [...new Set(rawKeys
+            .filter(k => typeof k === 'string' && k.trim() && k.length <= 160 && !/[\x00-\x1f]/.test(k))
+            .map(k => k.trim()))];
+        if (!cleanKeys.some(k => normalizeName(k) === normLabel)) {
+            cleanKeys.unshift(label);
+        }
+        const keys = cleanKeys.slice(0, 6);
+
+        takenNames.add(normLabel);
+        indexMap.set(rawIndex, accepted.length);
+        accepted.push({
+            category: expectedCategory,
+            label,
+            keys,
+            fields,
+            content: fields.length && content === fields[0]?.value && expectedCategory !== 'NPC' ? '' : content,
+            ...(parentId ? { parentId } : {}),
+        });
+    }
+
+    if (!accepted.length) {
+        fail(`Entity generation produced no valid ${expectedCategory} entries. ${rejectionReasons.slice(0, 3).join(' ')}`.trim(),
+            errorCode, 422, { rejectionReasons });
+    }
+
+    return {
+        category: expectedCategory,
+        requestedCount,
+        entities: accepted,
+        missingCount: Math.max(0, requestedCount - accepted.length),
+        rejectedCount: rejectionReasons.length,
+        rejectionReasons: rejectionReasons.slice(0, 10),
+    };
+}
+
+export function validateAdventureEntitiesCommitInput(input) {
+    const code = 'INVALID_ADVENTURE_COMMIT';
+    const allowed = ['chatId', 'expectedChatRevision', 'loadToken', 'scopeId', 'expectedScopeRevision',
+        'expectedBookRevisions', 'mutationId', 'entities'];
+    if (!input || typeof input !== 'object' || Array.isArray(input)
+        || Object.keys(input).some(key => !allowed.includes(key))) {
+        fail('Only a bounded inspected entity commit intent is accepted.', code);
+    }
+    if (typeof input.chatId !== 'string' || !input.chatId
+        || typeof input.scopeId !== 'string' || !input.scopeId
+        || !Number.isSafeInteger(input.expectedScopeRevision) || input.expectedScopeRevision < 0
+        || typeof input.mutationId !== 'string' || !input.mutationId.trim() || input.mutationId.length > 200) {
+        fail('Captured scope revision and mutationId are required.', 'REVISION_CONTRACT_REQUIRED', 428);
+    }
+    if (!Array.isArray(input.entities) || !input.entities.length || input.entities.length > ADVENTURE_ENTITY_BATCH_LIMIT) {
+        fail(`Commit between 1 and ${ADVENTURE_ENTITY_BATCH_LIMIT} entities per batch.`, code);
+    }
+    const expectedBookRevisions = {};
+    if (input.expectedBookRevisions !== undefined) {
+        if (!input.expectedBookRevisions || typeof input.expectedBookRevisions !== 'object' || Array.isArray(input.expectedBookRevisions)) {
+            fail('expectedBookRevisions must be an object map.', code);
+        }
+        for (const [book, rev] of Object.entries(input.expectedBookRevisions)) {
+            if (typeof book !== 'string' || !book.trim() || !Number.isSafeInteger(rev) || rev < 0) {
+                fail('Invalid expectedBookRevisions entry.', code);
+            }
+            expectedBookRevisions[book] = rev;
+        }
+    }
+    const cleanEntities = input.entities.map((entity, index) => {
+        if (!entity || typeof entity !== 'object' || Array.isArray(entity)) fail(`Entity ${index} is invalid.`, code);
+        const category = String(entity.category || '').toUpperCase();
+        if (!ADVENTURE_ENTITY_CATEGORIES.includes(category)) fail(`Entity ${index} has unsupported category.`, code);
+        const label = typeof entity.label === 'string' ? entity.label.trim() : '';
+        if (!label || label.length > 200 || /[\x00-\x1f]/.test(label)) fail(`Entity ${index} requires a valid label.`, code);
+        let fields = [];
+        if (entity.fields !== undefined) {
+            try { fields = normalizeFieldsInput(entity.fields); } catch { fail(`Entity ${index} has invalid fields.`, code); }
+        }
+        const content = typeof entity.content === 'string' ? entity.content.trim() : '';
+        if (content.length > 8000 || hasForbiddenLegacyDelimiters(content)
+            || fields.some(f => hasForbiddenLegacyDelimiters(f.value))) {
+            fail(`Entity ${index} contains invalid content or legacy delimiters.`, code);
+        }
+        if (!fields.length && !content) fail(`Entity ${index} requires fields or content.`, code);
+        const keys = Array.isArray(entity.keys)
+            ? [...new Set(entity.keys.filter(k => typeof k === 'string' && k.trim() && k.length <= 160).map(k => k.trim()))].slice(0, 6)
+            : [label];
+        if (!keys.length) keys.push(label);
+        let parentId;
+        if (entity.parentId !== undefined && entity.parentId !== null && entity.parentId !== '') {
+            if (category !== 'LOC') fail(`Entity ${index}: parentId is only valid for LOC.`, code);
+            const rawParent = String(entity.parentId).trim();
+            const batchMatch = rawParent.match(BATCH_PARENT_RE);
+            if (batchMatch) {
+                if (Number(batchMatch[1]) >= index) fail(`Entity ${index}: batch parent must precede child.`, code);
+            } else if (!COMPACT_ID_RE.test(rawParent)) {
+                fail(`Entity ${index}: invalid parentId.`, code);
+            }
+            parentId = rawParent;
+        }
+        return { category, label, keys, fields, content, ...(parentId ? { parentId } : {}) };
+    });
+    return {
+        chatId: input.chatId,
+        scopeId: input.scopeId,
+        expectedScopeRevision: input.expectedScopeRevision,
+        expectedBookRevisions,
+        mutationId: input.mutationId.trim(),
+        entities: cleanEntities,
+    };
+}
+
+export function applyAdventureEntitiesCommit(repository, lore, input) {
+    return lore.withTransaction(repository.database, view => {
+        const database = repository.database;
+        const config = repository.getStoredComponent('campaign', input.chatId, 'campaign-config');
+        const global = repository.getStoredComponent('global', 'current', 'global-config');
+        const settings = { ...global.value, ...config.value };
+        const liveScopeId = String(config.value.lorebookScopeId || input.chatId);
+        if (liveScopeId !== input.scopeId) {
+            fail('The campaign lore scope changed.', 'REVISION_CONFLICT', 409);
+        }
+        const scope = view.getScopeState(input.scopeId);
+        if (scope.revision !== input.expectedScopeRevision) {
+            fail('Campaign lore scope changed before entities were committed.', 'REVISION_CONFLICT', 409);
+        }
+        const scopeBooks = view.listScopeBooks(input.scopeId);
+        const currentBookRevisions = Object.fromEntries(scopeBooks.map(name => [name, view.getBookRevision(name)]));
+        for (const [book, expectedRev] of Object.entries(input.expectedBookRevisions || {})) {
+            if ((currentBookRevisions[book] ?? 0) !== expectedRev) {
+                fail(`Lorebook "${book}" changed before entities were committed.`, 'REVISION_CONFLICT', 409);
+            }
+        }
+        const catalog = readVisibleScopedCatalog(database, input.scopeId);
+        const locIds = new Set(catalog.filter(e => e.category === 'LOC').map(e => e.id));
+        const operations = [];
+        const createdBooks = new Set(scopeBooks);
+
+        for (const [index, entity] of input.entities.entries()) {
+            let resolvedParentId;
+            if (entity.parentId) {
+                const batchMatch = entity.parentId.match(BATCH_PARENT_RE);
+                if (batchMatch) {
+                    const parentIdx = Number(batchMatch[1]);
+                    if (input.entities[parentIdx]?.category !== 'LOC') {
+                        fail(`Entity ${index}: parent must be a LOC entry.`, 'INVALID_ADVENTURE_COMMIT', 400);
+                    }
+                    resolvedParentId = `$created:${parentIdx}`;
+                } else {
+                    if (!locIds.has(entity.parentId)) {
+                        fail(`Parent location ${entity.parentId} is not in this campaign scope.`, 'ENTRY_SCOPE_CONFLICT', 409);
+                    }
+                    resolvedParentId = entity.parentId;
+                }
+            }
+            const book = resolveCategoryBook(entity.category, settings, catalog, [...createdBooks], database);
+            createdBooks.add(book);
+            operations.push({
+                op: 'create',
+                book,
+                category: entity.category,
+                label: entity.category === 'LOC' && resolvedParentId ? leafLocationName(entity.label) : entity.label,
+                keys: entity.keys,
+                ...(resolvedParentId ? { parentId: resolvedParentId } : {}),
+                ...(entity.fields.length ? { fields: entity.fields } : {}),
+                content: entity.content,
+            });
+        }
+
+        const nextScopeState = {
+            ...scope.value,
+            campaignBooks: [...createdBooks],
+        };
+        const result = view.commitEntries({
+            scopeId: input.scopeId,
+            chatId: input.chatId,
+            mutationId: `adventure-entities:${input.mutationId}`,
+            operations,
+            expectedScopeRevision: input.expectedScopeRevision,
+            expectedBookRevisions: currentBookRevisions,
+            scopeState: nextScopeState,
+        });
+        const nextBookRevisions = Object.fromEntries(view.listScopeBooks(input.scopeId).map(name => [name, view.getBookRevision(name)]));
+        const updatedCatalog = readVisibleScopedCatalog(database, input.scopeId);
+        const byId = new Map(updatedCatalog.map(row => [row.id, row]));
+        const created = (result.created || []).map(item => {
+            const row = byId.get(item.id);
+            return {
+                id: item.id,
+                category: row?.category || item.category,
+                label: row?.label || item.label,
+                path: row?.path || row?.label || item.label,
+                book: row?.book || item.book,
+            };
+        });
+        return {
+            ok: true,
+            chatId: input.chatId,
+            scopeId: input.scopeId,
+            created,
+            affectedIds: result.affectedIds || created.map(c => c.id),
+            scopeRevision: result.scopeState.revision,
+            bookRevisions: nextBookRevisions,
+        };
+    });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Stage 4 — World Integration                                                */
+/* -------------------------------------------------------------------------- */
+
+export function validateAdventureIntegrationIntent(intent) {
+    const code = 'INVALID_ADVENTURE_INTEGRATION_INTENT';
+    const allowed = ['kind', 'genre', 'premise', 'extraInstructions', 'generatedEntryIds'];
+    if (!intent || typeof intent !== 'object' || Array.isArray(intent) || intent.kind !== 'adventure-integration'
+        || Object.keys(intent).some(key => !allowed.includes(key))) {
+        fail('An explicit adventure world integration intent is required.', code);
+    }
+    validateGenre(intent.genre, code);
+    validateOptionalText(intent.premise, 8000, 'Premise', code);
+    validateOptionalText(intent.extraInstructions, 8000, 'Extra instructions', code);
+    if (!Array.isArray(intent.generatedEntryIds) || !intent.generatedEntryIds.length || intent.generatedEntryIds.length > 60
+        || intent.generatedEntryIds.some(id => typeof id !== 'string' || !COMPACT_ID_RE.test(id))
+        || new Set(intent.generatedEntryIds).size !== intent.generatedEntryIds.length) {
+        fail('World integration requires 1 to 60 unique generated entry IDs.', code);
+    }
+}
+
+export function buildAdventureIntegrationPayload(intent, values, _main, { database, chatId, components, inputRevisions }) {
+    validateAdventureIntegrationIntent(intent);
+    const scopeId = String(components['campaign-config'].value.lorebookScopeId || chatId);
+    const scope = database.prepare('SELECT revision FROM scope_state WHERE scope_id = ?').get(scopeId);
+    const catalog = readVisibleScopedCatalog(database, scopeId);
+    const catalogById = new Map(catalog.map(row => [row.id, row]));
+    for (const id of intent.generatedEntryIds) {
+        if (!catalogById.has(id)) {
+            fail(`Generated entry ${id} is no longer in this campaign scope.`, 'ADVENTURE_SCOPE_CONFLICT', 409);
+        }
+    }
+    inputRevisions.adventureScope = {
+        id: scopeId,
+        revision: Number(scope?.revision || 0),
+        catalogChecksum: hash(catalog.map(e => [e.id, e.revision])),
+    };
+
+    const allowedSet = new Set(intent.generatedEntryIds);
+    const importedEntries = catalog.filter(row => !allowedSet.has(row.id));
+    const generatedEntries = catalog.filter(row => allowedSet.has(row.id));
+
+    const formatFull = entry => {
+        const header = `[${entry.id}] (${entry.category}) ${entry.category === 'LOC' ? entry.path : entry.label}`;
+        const fieldText = entry.fields.map(f => `${f.key}: ${f.value}`).join('\n');
+        const parts = [header, entry.keys.length ? `Keywords: ${entry.keys.join(', ')}` : '', fieldText, entry.content ? `Chronicle: ${entry.content}` : ''].filter(Boolean);
+        return parts.join('\n');
+    };
+
+    const baseSystem = String(values.adventureWizardIntegrationSystemPrompt || '').trim() || DEFAULT_ADVENTURE_INTEGRATION_SYSTEM_PROMPT;
+    const outputContract = `OUTPUT CONTRACT:
+Return ONLY one JSON object:
+{
+  "updates": [
+    {
+      "id": "LOC:1",
+      "fields": { "Overview": "..." },
+      "content": "Concise current situation or cross-entry connection note.",
+      "keys": ["optional", "updated", "keywords"]
+    }
+  ]
+}
+Every update.id MUST come strictly from EDITABLE GENERATED ENTRIES.
+Never include any PROTECTED IMPORTED ENTRY ID in "updates".
+For each updated entry, preserve its existing identity fields and enrich them with cross-entry connections, relationships, loyalties, and ongoing situations. You may omit "keys" if unchanged, and omit "fields" if only adding/updating "content". No Markdown fences, no commentary.`;
+
+    const system = `${baseSystem}\n\n${outputContract}`;
+    const premise = (intent.premise || '').trim();
+    const extra = (intent.extraInstructions || '').trim();
+    const user = [
+        `## CAMPAIGN FOUNDATION\nGenre: ${GENRES[intent.genre]}\nPremise: ${premise || '(none specified)'}${extra ? `\nUser Instructions: ${extra}` : ''}`,
+        importedEntries.length
+            ? `## PROTECTED IMPORTED ENTRIES (READ-ONLY SOURCE CANON — NEVER MODIFY OR INCLUDE IN updates)\n${importedEntries.map(formatFull).join('\n\n')}`
+            : '## PROTECTED IMPORTED ENTRIES\nNone.',
+        `## EDITABLE GENERATED ENTRIES (YOU MAY UPDATE THESE IDs ONLY)\n${generatedEntries.map(formatFull).join('\n\n')}`,
+    ].join('\n\n');
+
+    const jsonSchema = {
+        type: 'object',
+        properties: {
+            updates: {
+                type: 'array',
+                items: {
+                    type: 'object',
+                    properties: {
+                        id: { type: 'string', enum: intent.generatedEntryIds },
+                        fields: { type: 'object', additionalProperties: { type: 'string' } },
+                        content: { type: 'string' },
+                        keys: { type: 'array', items: { type: 'string' } },
+                    },
+                    required: ['id'],
+                    additionalProperties: false,
+                },
+            },
+        },
+        required: ['updates'],
+        additionalProperties: false,
+    };
+
+    const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
+    const promptAccounting = measurePromptText(`${system}\n${user}`);
+
+    return {
+        messages,
+        tools: [],
+        policy: {
+            macroExpansion: 'literal',
+            outputCleanup: 'none',
+            providerStreaming: true,
+            resultContract: 'adventure-integration-v1',
+            maxAttempts: 1,
+            schemaName: 'adventure_world_integration',
+            strictSchema: false,
+            jsonSchema,
+            allowedIds: [...intent.generatedEntryIds],
+            promptTokens: promptAccounting.textTokens,
+        },
+    };
+}
+
+export function parseGeneratedAdventureIntegration(rawContent, policy) {
+    const errorCode = 'INVALID_ADVENTURE_INTEGRATION_OUTPUT';
+    const parsed = parseJsonObjectFromModel(rawContent, errorCode);
+    if (!Array.isArray(parsed.updates)) {
+        fail('World integration did not return an updates array.', errorCode, 422);
+    }
+    const allowed = new Set(policy.allowedIds || []);
+    const seen = new Set();
+    const updates = [];
+
+    for (const [index, item] of parsed.updates.entries()) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+            fail(`Integration update ${index} is malformed.`, errorCode, 422);
+        }
+        const id = String(item.id || '').trim();
+        if (!allowed.has(id)) {
+            fail(`World integration attempted to modify protected or unknown entry "${id}".`, 'ADVENTURE_PROTECTED_IMPORT_VIOLATION', 422);
+        }
+        if (seen.has(id)) {
+            fail(`Duplicate integration update for entry "${id}".`, errorCode, 422);
+        }
+        seen.add(id);
+
+        let fields;
+        if (item.fields !== undefined) {
+            if (!item.fields || typeof item.fields !== 'object' || Array.isArray(item.fields)) {
+                fail(`Integration update for ${id} has invalid fields.`, errorCode, 422);
+            }
+            const pairs = Object.entries(item.fields)
+                .filter(([k, v]) => typeof k === 'string' && k.trim() && typeof v === 'string' && v.trim())
+                .map(([k, v]) => ({ key: k.trim(), value: v.trim() }));
+            if (pairs.some(p => hasForbiddenLegacyDelimiters(p.value))) {
+                fail(`Integration update for ${id} contains forbidden legacy delimiters.`, errorCode, 422);
+            }
+            if (pairs.length) {
+                try { fields = normalizeFieldsInput(pairs); } catch { fail(`Integration update for ${id} has invalid fields.`, errorCode, 422); }
+            }
+        }
+
+        let content;
+        if (item.content !== undefined) {
+            if (typeof item.content !== 'string' || item.content.length > 16_000 || hasForbiddenLegacyDelimiters(item.content)) {
+                fail(`Integration update for ${id} has invalid content.`, errorCode, 422);
+            }
+            content = item.content.trim();
+        }
+
+        let keys;
+        if (item.keys !== undefined) {
+            if (!Array.isArray(item.keys)) fail(`Integration update for ${id} has invalid keywords.`, errorCode, 422);
+            const clean = [...new Set(item.keys
+                .filter(k => typeof k === 'string' && k.trim() && k.length <= 160 && !/[\x00-\x1f]/.test(k))
+                .map(k => k.trim()))].slice(0, 6);
+            if (clean.length) keys = clean;
+        }
+
+        if (fields === undefined && content === undefined && keys === undefined) continue;
+        updates.push({
+            id,
+            ...(fields !== undefined ? { fields } : {}),
+            ...(content !== undefined ? { content } : {}),
+            ...(keys !== undefined ? { keys } : {}),
+        });
+    }
+
+    if (!updates.length) {
+        fail('World integration returned no usable updates for generated entries.', errorCode, 422);
+    }
+    return { updates };
+}
+
+export function validateAdventureIntegrationCommitInput(input) {
+    const code = 'INVALID_ADVENTURE_INTEGRATION_COMMIT';
+    const allowed = ['chatId', 'expectedChatRevision', 'loadToken', 'scopeId', 'expectedScopeRevision',
+        'expectedBookRevisions', 'allowedEntryIds', 'updates', 'mutationId'];
+    if (!input || typeof input !== 'object' || Array.isArray(input)
+        || Object.keys(input).some(key => !allowed.includes(key))) {
+        fail('Only an inspected world integration commit intent is accepted.', code);
+    }
+    if (typeof input.chatId !== 'string' || !input.chatId
+        || typeof input.scopeId !== 'string' || !input.scopeId
+        || !Number.isSafeInteger(input.expectedScopeRevision) || input.expectedScopeRevision < 0
+        || typeof input.mutationId !== 'string' || !input.mutationId.trim() || input.mutationId.length > 200) {
+        fail('Captured scope revision and mutationId are required.', 'REVISION_CONTRACT_REQUIRED', 428);
+    }
+    if (!Array.isArray(input.allowedEntryIds) || !input.allowedEntryIds.length || input.allowedEntryIds.length > 60
+        || input.allowedEntryIds.some(id => typeof id !== 'string' || !COMPACT_ID_RE.test(id))) {
+        fail('A valid allowedEntryIds list is required.', code);
+    }
+    const allowedSet = new Set(input.allowedEntryIds);
+    if (!Array.isArray(input.updates) || !input.updates.length || input.updates.length > 60) {
+        fail('At least one generated entry update is required.', code);
+    }
+    const cleanUpdates = input.updates.map((update, index) => {
+        if (!update || typeof update !== 'object' || Array.isArray(update)) fail(`Update ${index} is invalid.`, code);
+        const id = String(update.id || '').trim();
+        if (!allowedSet.has(id)) {
+            fail(`Update targets protected or disallowed entry ${id}.`, 'ADVENTURE_PROTECTED_IMPORT_VIOLATION', 403);
+        }
+        let fields;
+        if (update.fields !== undefined) {
+            try { fields = normalizeFieldsInput(update.fields); } catch { fail(`Update ${id} has invalid fields.`, code); }
+            if (fields.some(f => hasForbiddenLegacyDelimiters(f.value))) fail(`Update ${id} has forbidden delimiters.`, code);
+        }
+        let content;
+        if (update.content !== undefined) {
+            if (typeof update.content !== 'string' || update.content.length > 16_000 || hasForbiddenLegacyDelimiters(update.content)) {
+                fail(`Update ${id} has invalid content.`, code);
+            }
+            content = update.content.trim();
+        }
+        let keys;
+        if (update.keys !== undefined) {
+            if (!Array.isArray(update.keys) || update.keys.length > 6
+                || update.keys.some(k => typeof k !== 'string' || !k.trim() || k.length > 160)) {
+                fail(`Update ${id} has invalid keywords.`, code);
+            }
+            keys = [...new Set(update.keys.map(k => k.trim()))];
+        }
+        if (fields === undefined && content === undefined && keys === undefined) {
+            fail(`Update ${id} has no changes.`, code);
+        }
+        return { id, ...(fields !== undefined ? { fields } : {}), ...(content !== undefined ? { content } : {}), ...(keys !== undefined ? { keys } : {}) };
+    });
+    return {
+        chatId: input.chatId,
+        scopeId: input.scopeId,
+        expectedScopeRevision: input.expectedScopeRevision,
+        expectedBookRevisions: input.expectedBookRevisions || {},
+        allowedEntryIds: [...allowedSet],
+        updates: cleanUpdates,
+        mutationId: input.mutationId.trim(),
+    };
+}
+
+export function applyAdventureIntegrationCommit(repository, lore, input) {
+    return lore.withTransaction(repository.database, view => {
+        const database = repository.database;
+        const config = repository.getStoredComponent('campaign', input.chatId, 'campaign-config');
+        const liveScopeId = String(config.value.lorebookScopeId || input.chatId);
+        if (liveScopeId !== input.scopeId) {
+            fail('The campaign lore scope changed.', 'REVISION_CONFLICT', 409);
+        }
+        const scope = view.getScopeState(input.scopeId);
+        if (scope.revision !== input.expectedScopeRevision) {
+            fail('Campaign lore scope changed before world integration was committed.', 'REVISION_CONFLICT', 409);
+        }
+        const scopeBooks = view.listScopeBooks(input.scopeId);
+        const currentBookRevisions = Object.fromEntries(scopeBooks.map(name => [name, view.getBookRevision(name)]));
+        for (const [book, expectedRev] of Object.entries(input.expectedBookRevisions || {})) {
+            if ((currentBookRevisions[book] ?? 0) !== expectedRev) {
+                fail(`Lorebook "${book}" changed before world integration was committed.`, 'REVISION_CONFLICT', 409);
+            }
+        }
+        const catalog = readVisibleScopedCatalog(database, input.scopeId);
+        const catalogById = new Map(catalog.map(row => [row.id, row]));
+        const operations = [];
+        for (const update of input.updates) {
+            const row = catalogById.get(update.id);
+            if (!row) fail(`Entry ${update.id} is no longer in this campaign scope.`, 'ENTRY_SCOPE_CONFLICT', 409);
+            if (database.prepare('SELECT count(*) AS n FROM scope_books WHERE lorebook_id = ?').get(row.bookId).n !== 1) {
+                fail(`Shared lorebook entry ${update.id} cannot be rewritten.`, 'ENTRY_BOOK_SHARED', 409);
+            }
+            if (update.fields !== undefined) {
+                operations.push({ op: 'setFields', id: update.id, fields: update.fields });
+            }
+            if (update.content !== undefined) {
+                operations.push({ op: 'replace', id: update.id, content: update.content });
+            }
+            if (update.keys !== undefined) {
+                operations.push({ op: 'patch', id: update.id, keys: update.keys });
+            }
+        }
+        const result = view.commitEntries({
+            scopeId: input.scopeId,
+            chatId: input.chatId,
+            mutationId: `adventure-integration:${input.mutationId}`,
+            operations,
+            expectedScopeRevision: input.expectedScopeRevision,
+            expectedBookRevisions: currentBookRevisions,
+        });
+        const nextBookRevisions = Object.fromEntries(view.listScopeBooks(input.scopeId).map(name => [name, view.getBookRevision(name)]));
+        return {
+            ok: true,
+            chatId: input.chatId,
+            scopeId: input.scopeId,
+            updatedIds: input.updates.map(u => u.id),
+            scopeRevision: result.scopeState.revision,
+            bookRevisions: nextBookRevisions,
+        };
+    });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Stage 5 — Initial Scenario Generation                                      */
+/* -------------------------------------------------------------------------- */
+
+export function validateAdventureScenarioIntent(intent) {
+    const code = 'INVALID_ADVENTURE_SCENARIO_INTENT';
+    const allowed = ['kind', 'genre', 'premise', 'startingCircumstances', 'extraInstructions'];
+    if (!intent || typeof intent !== 'object' || Array.isArray(intent) || intent.kind !== 'adventure-scenario'
+        || Object.keys(intent).some(key => !allowed.includes(key))) {
+        fail('An explicit adventure scenario generation intent is required.', code);
+    }
+    validateGenre(intent.genre, code);
+    validateOptionalText(intent.premise, 8000, 'Premise', code);
+    validateOptionalText(intent.startingCircumstances, 8000, 'Starting circumstances', code);
+    validateOptionalText(intent.extraInstructions, 8000, 'Extra instructions', code);
+}
+
+export function buildAdventureScenarioPayload(intent, values, _main, { database, chatId, components, inputRevisions }) {
+    validateAdventureScenarioIntent(intent);
+    const scopeId = String(components['campaign-config'].value.lorebookScopeId || chatId);
+    const scope = database.prepare('SELECT revision FROM scope_state WHERE scope_id = ?').get(scopeId);
+    const catalog = readVisibleScopedCatalog(database, scopeId);
+    inputRevisions.adventureScope = {
+        id: scopeId,
+        revision: Number(scope?.revision || 0),
+        catalogChecksum: hash(catalog.map(e => [e.id, e.revision])),
+    };
+
+    const baseSystem = String(values.adventureWizardScenarioSystemPrompt || '').trim() || DEFAULT_ADVENTURE_SCENARIO_SYSTEM_PROMPT;
+    const outputContract = `OUTPUT CONTRACT:
+Return ONLY one JSON object:
+{
+  "title": "Short evocative scenario title",
+  "scenario": "2-4 paragraphs describing the present state of affairs, starting location, immediate surroundings, local tensions, and an open-ended hook — independent of the player character.",
+  "startingLocationId": ${catalog.some(e => e.category === 'LOC') ? '"LOC:1" or null' : 'null'},
+  "referenceIds": ${catalog.length ? '["LOC:1", "NPC:2", "FAC:3"]' : '[]'}
+}
+${catalog.length
+        ? 'referenceIds MUST contain ONLY exact compact IDs from the campaign lore catalog below (the small subset relevant to the opening scene, at most 10 IDs). Do NOT invent IDs.'
+        : 'Because the campaign lore catalog is empty, startingLocationId MUST be null and referenceIds MUST be an empty array [].'}
+No Markdown fences, no commentary, no player character assumptions.`;
+
+    const system = `${baseSystem}\n\n${outputContract}`;
+    const premise = (intent.premise || '').trim();
+    const circumstances = (intent.startingCircumstances || '').trim();
+    const extra = (intent.extraInstructions || '').trim();
+
+    const catalogSection = catalog.length
+        ? catalog.map(entry => {
+            const label = entry.category === 'LOC' ? entry.path : entry.label;
+            const summary = entry.body.replace(/\s+/g, ' ').trim().slice(0, 420);
+            return `- [${entry.id}] (${entry.category}) ${label}\n  ${summary}`;
+        }).join('\n')
+        : '(none — generate from genre, premise, starting circumstances, and instructions alone, and return referenceIds: [])';
+
+    const user = [
+        `## CAMPAIGN FOUNDATION\nGenre: ${GENRES[intent.genre]}\nPremise: ${premise || '(none specified)'}${circumstances ? `\nStarting Circumstances: ${circumstances}` : ''}${extra ? `\nAdditional Instructions: ${extra}` : ''}`,
+        `## AVAILABLE CAMPAIGN LORE CATALOG\n${catalogSection}`,
+    ].join('\n\n');
+
+    const jsonSchema = {
+        type: 'object',
+        properties: {
+            title: { type: 'string' },
+            scenario: { type: 'string' },
+            startingLocationId: { type: ['string', 'null'] },
+            referenceIds: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['title', 'scenario', 'referenceIds'],
+        additionalProperties: false,
+    };
+
+    const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
+    const promptAccounting = measurePromptText(`${system}\n${user}`);
+
+    return {
+        messages,
+        tools: [],
+        policy: {
+            macroExpansion: 'literal',
+            outputCleanup: 'none',
+            providerStreaming: true,
+            resultContract: 'adventure-scenario-v1',
+            maxAttempts: 1,
+            schemaName: 'adventure_initial_scenario',
+            strictSchema: false,
+            jsonSchema,
+            catalogEntries: catalog.map(row => ({
+                id: row.id,
+                label: row.label,
+                path: row.path,
+                category: row.category,
+            })),
+            promptTokens: promptAccounting.textTokens,
+        },
+    };
+}
+
+export function parseGeneratedAdventureScenario(rawContent, policy) {
+    const errorCode = 'INVALID_ADVENTURE_SCENARIO_OUTPUT';
+    const parsed = parseJsonObjectFromModel(rawContent, errorCode);
+    const scenario = typeof parsed.scenario === 'string' ? parsed.scenario.trim() : '';
+    if (!scenario || scenario.length > 16_000 || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(scenario)) {
+        fail('Scenario generation returned empty or invalid scenario prose.', errorCode, 422);
+    }
+    const title = typeof parsed.title === 'string' && parsed.title.trim()
+        ? parsed.title.trim().slice(0, 160) : 'Opening Scenario';
+    const catalogEntries = Array.isArray(policy.catalogEntries) ? policy.catalogEntries : [];
+    const byId = new Map(catalogEntries.map(row => [row.id, row]));
+
+    let startingLocationId = null;
+    if (catalogEntries.length && typeof parsed.startingLocationId === 'string') {
+        const candidate = parsed.startingLocationId.trim();
+        if (byId.get(candidate)?.category === 'LOC') {
+            startingLocationId = candidate;
+        }
+    }
+
+    const rawRefs = Array.isArray(parsed.referenceIds) ? parsed.referenceIds : [];
+    const validIds = [];
+    const seen = new Set();
+    if (catalogEntries.length) {
+        if (startingLocationId && !seen.has(startingLocationId)) {
+            seen.add(startingLocationId);
+            validIds.push(startingLocationId);
+        }
+        for (const rawId of rawRefs) {
+            if (typeof rawId !== 'string') continue;
+            const id = rawId.trim();
+            if (!byId.has(id) || seen.has(id)) continue;
+            seen.add(id);
+            validIds.push(id);
+            if (validIds.length >= 12) break;
+        }
+    }
+
+    const references = validIds.map(id => byId.get(id));
+    return {
+        title,
+        scenario,
+        startingLocationId,
+        referenceIds: validIds,
+        references,
+    };
+}

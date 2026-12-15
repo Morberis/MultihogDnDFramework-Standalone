@@ -281,7 +281,7 @@ import { initAccessibility } from './scripts/a11y.js';
 import { applyStreamFadeIn } from './scripts/util/stream-fadein.js';
 import { initDomHandlers } from './scripts/dom-handlers.js';
 import { SimpleMutex } from './scripts/util/SimpleMutex.js';
-import { registerUserMessageSubmitter, registerQueuedGenerationObserver, registerTrackerTaskController, registerEvolutionTaskController, registerLorebookTaskController, registerUpdaterTaskController, registerWorldTaskController, registerArchitectTaskController } from './scripts/chat-submission-service.js';
+import { registerUserMessageSubmitter, registerQueuedGenerationObserver, registerOpeningNarrativeStarter, registerTrackerTaskController, registerEvolutionTaskController, registerLorebookTaskController, registerUpdaterTaskController, registerWorldTaskController, registerArchitectTaskController } from './scripts/chat-submission-service.js';
 import {
     applyRunSnapshotToMessages,
     canStartServerGeneration,
@@ -2145,9 +2145,10 @@ function renderChatStartControls(signal) {
         const scenario = chat_metadata.multihogScenario;
         const message = scenario?.legacy ? getFirstMessage() : null;
         if (!message?.mes.trim()) {
-            await submitThroughServerGeneration({
-                mode: 'reply', source: 'scenario-start',
+            await startEmptyChatOpening({
+                source: 'scenario-start',
                 instruction: 'Begin the adventure. Write the opening scene for the player using the available scenario, lore, and character information.',
+                allowLegacyGreeting: false,
             });
             return;
         }
@@ -2243,6 +2244,31 @@ export function submitGroupMemberTurn({ speakerAvatar, text, fromComposer, optio
 
 registerUserMessageSubmitter(async ({ text, source }) => {
     return submitThroughServerGeneration({ text, source });
+});
+
+async function startEmptyChatOpening({ instruction = '', source = 'scenario-start', callerSignal, targetChatId } = {}) {
+    const identity = getChatIdentity();
+    if (identity.state !== 'loaded' || !identity.chatId) {
+        throw Object.assign(new Error('Load a campaign before starting the opening scene.'), { code: 'LOAD_TOKEN_REQUIRED' });
+    }
+    if (targetChatId && identity.chatId !== targetChatId) {
+        throw Object.assign(new Error('The target campaign changed before opening narration started.'), { code: 'CHAT_CHANGED' });
+    }
+    if (chat.length > 0) {
+        throw Object.assign(new Error('Cannot generate an opening scene in a conversation that already has messages.'), { code: 'CHAT_NOT_EMPTY' });
+    }
+    const text = String(instruction || '').trim()
+        || 'Begin the adventure. Write the opening scene for the player using the available scenario, lore, and character information.';
+    return submitThroughServerGeneration({
+        mode: 'reply',
+        source: String(source || 'scenario-start'),
+        instruction: text,
+        callerSignal,
+    });
+}
+
+registerOpeningNarrativeStarter(async ({ instruction, source, signal, targetChatId }) => {
+    return startEmptyChatOpening({ instruction, source, callerSignal: signal, targetChatId });
 });
 
 registerQueuedGenerationObserver(async ({ chatId }) => {

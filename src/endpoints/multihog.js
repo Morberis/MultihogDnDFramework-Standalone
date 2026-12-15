@@ -143,6 +143,28 @@ router.post('/lore/entries/commit', (request, response) => {
     catch (error) { sendError(response, error); }
 });
 
+router.post('/adventure/entities/commit', (request, response) => {
+    try {
+        const body = request.body || {};
+        getChatStateRepository(request.user.directories).validateLoadedChat({
+            chatId: body.chatId, expectedRevision: body.expectedChatRevision, loadToken: body.loadToken,
+        });
+        const lore = getLorebookRepository(request.user.directories.root, request.user.directories.worlds);
+        response.json(repositoryFor(request).commitAdventureEntities(body, lore));
+    } catch (error) { sendError(response, error); }
+});
+
+router.post('/adventure/integration/commit', (request, response) => {
+    try {
+        const body = request.body || {};
+        getChatStateRepository(request.user.directories).validateLoadedChat({
+            chatId: body.chatId, expectedRevision: body.expectedChatRevision, loadToken: body.loadToken,
+        });
+        const lore = getLorebookRepository(request.user.directories.root, request.user.directories.worlds);
+        response.json(repositoryFor(request).commitAdventureIntegration(body, lore));
+    } catch (error) { sendError(response, error); }
+});
+
 router.post('/evolution/sandbox/commit', (request, response) => {
     try {
         response.json(repositoryFor(request).commitEvolutionSandbox(request.body || {},

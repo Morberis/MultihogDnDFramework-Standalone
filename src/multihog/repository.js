@@ -43,6 +43,12 @@ import { applyVisualReference, projectVisualReferences, validateVisualReferences
 import { validateUtilityIntentRequest } from './utility-intents.js';
 import { applyGameSystemDraft, validateGameSystemDraft, applyGameSystemAction, validateGameSystemAction, removeGameSystemReferences } from './game-system-approval.js';
 import { applyCustomFieldDraft } from './custom-field-approval.js';
+import {
+    applyAdventureEntitiesCommit,
+    applyAdventureIntegrationCommit,
+    validateAdventureEntitiesCommitInput,
+    validateAdventureIntegrationCommitInput,
+} from './adventure-generation.js';
 import { applyCartridgeLoad, validateCartridgeLoad } from './cartridge-load.js';
 import { applyCartridgeOperation, validateCartridgeOperation } from './cartridge-library.js';
 import { getFactoryCartridgePayload } from '../../public/scripts/extensions/multihog/src/state/factory-and-diff.js';
@@ -638,6 +644,40 @@ export class MultihogRepository {
                 return applyLoreEntryIntent(this, lore, input);
             } });
         lore.reconcileProjections();
+        return { ...result, projection: lore.getStatus() };
+    }
+
+    commitAdventureEntities(request, lore) {
+        const input = validateAdventureEntitiesCommitInput(request);
+        const result = commitGenerationMutation(this, {
+            mutationId: input.mutationId,
+            request: { ...input, domain: 'adventure-entities-commit' },
+            apply: () => {
+                if (!this.database.prepare('SELECT 1 FROM chats WHERE id = ? AND deleted_at IS NULL').get(input.chatId)) {
+                    throw new MultihogStateError('The campaign is unavailable.', 'CHAT_NOT_FOUND', 404);
+                }
+                this.#assertCampaignIdle(input.chatId);
+                return applyAdventureEntitiesCommit(this, lore, input);
+            },
+        });
+        try { lore.reconcileProjections(); } catch { /* Authoritative SQLite commit remains durable; projections stay dirty. */ }
+        return { ...result, projection: lore.getStatus() };
+    }
+
+    commitAdventureIntegration(request, lore) {
+        const input = validateAdventureIntegrationCommitInput(request);
+        const result = commitGenerationMutation(this, {
+            mutationId: input.mutationId,
+            request: { ...input, domain: 'adventure-integration-commit' },
+            apply: () => {
+                if (!this.database.prepare('SELECT 1 FROM chats WHERE id = ? AND deleted_at IS NULL').get(input.chatId)) {
+                    throw new MultihogStateError('The campaign is unavailable.', 'CHAT_NOT_FOUND', 404);
+                }
+                this.#assertCampaignIdle(input.chatId);
+                return applyAdventureIntegrationCommit(this, lore, input);
+            },
+        });
+        try { lore.reconcileProjections(); } catch { /* Authoritative SQLite commit remains durable; projections stay dirty. */ }
         return { ...result, projection: lore.getStatus() };
     }
 
@@ -2174,7 +2214,10 @@ export class MultihogRepository {
     }
 
     #failUtilityWithinTransaction(run, error, now) {
-        if (Number(run.attempt_count) < 4) {
+        const policy = parse(run.policy_json, {});
+        const maxAttempts = Number.isSafeInteger(policy?.maxAttempts) && policy.maxAttempts >= 1 && policy.maxAttempts <= 4
+            ? policy.maxAttempts : 4;
+        if (Number(run.attempt_count) < maxAttempts) {
             const delay = RETRY_DELAYS_MS[Math.max(0, Number(run.attempt_count) - 1)] ?? RETRY_DELAYS_MS.at(-1);
             this.database.prepare(`UPDATE multihog_utility_runs SET status = 'waiting_retry', error_json = ?,
                 next_attempt_at = ?, lease_token = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ?`)

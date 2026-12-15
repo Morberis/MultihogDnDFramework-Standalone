@@ -16,14 +16,15 @@ export function validateBiographyIntent(intent) {
         return;
     }
     const persona = intent.kind === 'persona-biography';
-    const allowed = persona ? ['kind', 'name', 'wordCount', 'hints', 'preferCharacterBlock', 'lookback'] : ['kind', 'ownerId', 'cardChecksum', 'wordCount'];
+    const allowed = persona ? ['kind', 'name', 'wordCount', 'hints', 'worldContext', 'preferCharacterBlock', 'lookback'] : ['kind', 'ownerId', 'cardChecksum', 'wordCount'];
     if (Object.keys(intent).some(key => !allowed.includes(key))
         || (!(intent.wordCount === 'same' && !persona) && (!Number.isSafeInteger(intent.wordCount) || intent.wordCount < 50 || intent.wordCount > 5000))) invalid('Biography options must be bounded typed fields.');
     if (persona) {
         if (typeof intent.name !== 'string' || !intent.name.trim() || intent.name.length > 512 || /[\x00-\x1f]/.test(intent.name)
             || (intent.hints !== undefined && (typeof intent.hints !== 'string' || intent.hints.length > 32_000))
+            || (intent.worldContext !== undefined && (typeof intent.worldContext !== 'string' || intent.worldContext.length > 12_000))
             || (intent.preferCharacterBlock !== undefined && typeof intent.preferCharacterBlock !== 'boolean')
-            || (intent.lookback !== undefined && (!Number.isSafeInteger(intent.lookback) || intent.lookback < 1 || intent.lookback > 1000))) invalid('Persona name, hints and story window must be bounded.');
+            || (intent.lookback !== undefined && (!Number.isSafeInteger(intent.lookback) || intent.lookback < 1 || intent.lookback > 1000))) invalid('Persona name, hints, world context and story window must be bounded.');
     } else if (!uuid.test(intent.ownerId || '') || !/^[0-9a-f]{64}$/.test(intent.cardChecksum || '')) invalid('An immutable native-card owner and inspected checksum are required.');
 }
 
@@ -93,8 +94,9 @@ export function buildBiographyPayload(intent, values, main, context) {
         const messages = database.prepare('SELECT payload_json FROM chat_messages WHERE chat_id = ? ORDER BY ordinal').all(chatId)
             .map(row => JSON.parse(row.payload_json)).filter(message => !message.is_system && String(message.mes || message.content || '').trim()).slice(-limit);
         const story = messages.map(message => `${message.is_user ? 'Player' : message.name || 'Narrator'}: ${message.mes || message.content}`).join('\n\n');
-        user = `CHARACTER CARD:\n${cleanMemo}\n\n## RECENT STORY (Last ${messages.length} messages)\n${story}\n\nPLAYER PREFERENCES:\n${intent.hints || '(none)'}\n\nWrite the persona description for ${intent.name}. Target approximately ${intent.wordCount} words.`;
-        system = `You are a persona writer for a roleplay system. Write a third-person description for ${intent.name} based on the committed character card, player preferences and story. Faithfully include all supplied traits, background, species, gender and appearance. Recent story is for voice, relationships and situation, never stats contradicting the card.`;
+        const worldContext = typeof intent.worldContext === 'string' ? intent.worldContext.trim() : '';
+        user = `CHARACTER CARD:\n${cleanMemo}\n\n## RECENT STORY (Last ${messages.length} messages)\n${story}\n\nPLAYER PREFERENCES:\n${intent.hints || '(none)'}${worldContext ? `\n\nWORLD & SCENARIO CONTEXT (background connection only — never overrides character sheet stats, level, or player preferences):\n${worldContext}` : ''}\n\nWrite the persona description for ${intent.name}. Target approximately ${intent.wordCount} words.`;
+        system = `You are a persona writer for a roleplay system. Write a third-person description for ${intent.name} based on the committed character card, player preferences and story. Faithfully include all supplied traits, background, species, gender and appearance. Recent story is for voice, relationships and situation, never stats contradicting the card.${worldContext ? ' When world & scenario context is supplied, weave plausible connections (such as a local occupation, faction ties, NPC acquaintances, or a reason to be in the starting area) into the biography without contradicting the character sheet or explicit player preferences.' : ''}`;
     } else {
         card = snapshotBiographyCharacter(database, { root: userRoot }, intent.ownerId, intent.cardChecksum);
         inputRevisions.nativeCharacter = { id: intent.ownerId, checksum: card.checksum };

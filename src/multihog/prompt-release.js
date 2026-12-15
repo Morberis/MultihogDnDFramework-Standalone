@@ -15,7 +15,8 @@ const categories = {
     tracker: ['systemPromptTemplate', 'userPromptSuffix', 'stockPrompts'],
     lorebook: [...lorebookPromptTemplateKeys(), 'routerModules'],
     world: ['mapArchitectSystemPrompt', 'mapUpdaterSystemPrompt', 'mapEvolutionSystemPrompt', 'mapEvolutionCompressSystemPrompt',
-        'worldProgressionSystemPrompt', 'worldProgressionSkeletonSystemPrompt'],
+        'worldProgressionSystemPrompt', 'worldProgressionSkeletonSystemPrompt',
+        'adventureWizardEntitySystemPrompt', 'adventureWizardIntegrationSystemPrompt', 'adventureWizardScenarioSystemPrompt'],
     sections: ['npcCoreSections', 'pcCoreSections'],
 };
 export const PROMPT_RESET_PRESETS = Object.freeze({
@@ -23,7 +24,8 @@ export const PROMPT_RESET_PRESETS = Object.freeze({
     stock: ['stockPrompts', 'blockOrder', 'modules'],
     agent: lorebookPromptTemplateKeys('agent'),
     all: ['systemPromptTemplate', 'userPromptSuffix', 'stockPrompts', 'blockOrder', 'modules',
-        ...lorebookPromptTemplateKeys(), 'worldProgressionSystemPrompt', 'worldProgressionSkeletonSystemPrompt'],
+        ...lorebookPromptTemplateKeys(), 'worldProgressionSystemPrompt', 'worldProgressionSkeletonSystemPrompt',
+        'adventureWizardEntitySystemPrompt', 'adventureWizardIntegrationSystemPrompt', 'adventureWizardScenarioSystemPrompt'],
 });
 export function validatePromptReset(input) {
     if (!input || !Object.hasOwn(PROMPT_RESET_PRESETS, input.preset)) fail('Choose a known prompt reset preset.');

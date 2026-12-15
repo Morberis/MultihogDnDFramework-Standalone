@@ -11,6 +11,11 @@ import { parseGeneratedPortraitPrompt } from './portrait-generation.js';
 import { parseGeneratedGameSystem } from './game-system-generation.js';
 import { COMPANION_CONTRACT } from './companion-run.js';
 import { executeCompanionStep } from './companion-executor.js';
+import {
+    parseGeneratedAdventureEntities,
+    parseGeneratedAdventureIntegration,
+    parseGeneratedAdventureScenario,
+} from './adventure-generation.js';
 
 export const UTILITY_GENERATION_LEASE_MS = 3 * 60 * 1_000;
 
@@ -120,6 +125,18 @@ export async function executeUtilityGeneration({
         if (policy.resultContract === 'game-system-v1') {
             output.gameSystem = parseGeneratedGameSystem(output.content, policy);
             output.content = JSON.stringify(output.gameSystem);
+        }
+        if (policy.resultContract === 'adventure-entities-v1') {
+            output.batch = parseGeneratedAdventureEntities(output.content, policy);
+            output.content = JSON.stringify(output.batch);
+        }
+        if (policy.resultContract === 'adventure-integration-v1') {
+            output.integration = parseGeneratedAdventureIntegration(output.content, policy);
+            output.content = JSON.stringify(output.integration);
+        }
+        if (policy.resultContract === 'adventure-scenario-v1') {
+            output.scenario = parseGeneratedAdventureScenario(output.content, policy);
+            output.content = JSON.stringify(output.scenario);
         }
         return repository.completeUtilityRun({ runId: run.id, leaseToken: run.leaseToken, output: redactSecrets(output, secrets) });
     } catch (error) {

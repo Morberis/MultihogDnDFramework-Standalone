@@ -101,6 +101,7 @@ export function getArchetypesForGenre(genre) {
  * @param {string} [opts.appearanceVal]
  * @param {string} [opts.additionalVal]
  * @param {string} [opts.instantActionInstructions] One-time Quick Start guidance; specified details override rolled defaults.
+ * @param {string} [opts.worldContext] Optional bounded world/scenario context kept strictly separate from Initial Setup overrides.
  * @returns {{ prompt: string, extraHints: string, cardSnippet: string }}
  */
 export function buildCharacterGenerationPrompt(opts) {
@@ -129,6 +130,11 @@ export function buildCharacterGenerationPrompt(opts) {
     const additionalVal = (opts.additionalVal || '').trim();
     const instantActionInstructions = normalizeInstantActionInstructions(opts.instantActionInstructions);
     const instantActionPromptSection = buildInstantActionPromptSection(instantActionInstructions);
+    const boundedWorldContext = typeof opts.worldContext === 'string' ? opts.worldContext.trim().slice(0, 8000) : '';
+    const worldContextSection = boundedWorldContext
+        ? `\n\n--- WORLD & SCENARIO CONTEXT (BACKGROUND CONNECTION) ---\n${boundedWorldContext}\nEncourage plausible connections to this setting — such as a local occupation, membership in an existing faction, personal relationships with established NPCs, a reason for visiting the starting location, or a personal interest in ongoing events.\nPRIORITY RULE: World context provides background only. It must NEVER override the starting level, explicit player preferences, or Initial Setup instructions.`
+        : '';
+    // Only Initial Setup instructions may override the starting level; world/scenario text never can.
     const extractedLevel = extractInstantActionLevel(instantActionInstructions);
     // An explicit Initial Setup level wins over the onboarding dropdown, including "no levels".
     const noLevel = extractedLevel === null && opts.level === null;
@@ -229,7 +235,7 @@ Level:        ${noLevel ? 'N/A — this system has no numeric levels' : (instant
 ${hasAbilities ? `Abilities:    ${f(abilitiesVal, '(generate fitting, creative abilities)')}\n` : ''}Background:   ${f(backgroundVal, '(invent a brief origin)')}
 Appearance:   ${f(appearanceVal, '(invent a memorable appearance)')}
 ${additionalVal ? `Additional:   ${additionalVal}` : ''}
-${cardSnippet ? `\n--- CHARACTER CARD CONTEXT ---${cardSnippet}` : ''}
+${cardSnippet ? `\n--- CHARACTER CARD CONTEXT ---${cardSnippet}` : ''}${worldContextSection}
 
 --- REQUIREMENTS ---
 ${nameVal ? `• Use the provided name "${nameVal}" exactly; do not alter or replace it.\n` : ''}
@@ -255,11 +261,11 @@ ${CHARACTER_FORMAT_HINT}${xpHint}${TIME_FORMAT_HINT}${settingHint}`;
 
 /**
  * Generate a character sheet for Quick Start (no persona overlay).
- * @param {{ genre: string, className: string, level?: number|null, gearTier?: string, nameVal?: string, instantActionInstructions?: string }} opts
+ * @param {{ genre: string, className: string, level?: number|null, gearTier?: string, nameVal?: string, instantActionInstructions?: string, worldContext?: string, connectionSettings?: object, session?: { chatId: string, assertCurrent: () => void } }} opts
  * @returns {Promise<{ charName: string }>}
  */
 export async function generateQuickStartCharacter(opts) {
-    const session = captureCharacterSetupSession();
+    const session = opts.session || captureCharacterSetupSession();
     const s = readCharacterCreationConfiguration();
     const genre = opts.genre || s.onboardingGenre || 'fantasy';
     const level = opts.level !== undefined
@@ -277,6 +283,7 @@ export async function generateQuickStartCharacter(opts) {
         gearTier,
         classRaw: className,
         instantActionInstructions: opts.instantActionInstructions,
+        worldContext: opts.worldContext,
     });
 
     await runCharacterSetupInstruction(prompt, {
@@ -284,7 +291,9 @@ export async function generateQuickStartCharacter(opts) {
         genre,
         characterName: opts.nameVal,
         systemPromptMode: 'modules_only',
-        connectionSettings: getCharacterCreationConnectionSettings(),
+        ...(opts.connectionSettings
+            ? { connectionSettings: opts.connectionSettings }
+            : { connectionSettings: getCharacterCreationConnectionSettings() }),
     });
 
     session.assertCurrent();
@@ -482,11 +491,13 @@ export function showCharacterRollPanel(el) {
     const heroEl = /** @type {HTMLElement|null} */ (el.querySelector('.rt-onboarding-hero'));
     const secondaryEl = /** @type {HTMLElement|null} */ (el.querySelector('.rt-onboarding-secondary'));
     const quickStartEl = /** @type {HTMLElement|null} */ (el.querySelector('#rt-quickstart'));
+    const adventureWizardEl = /** @type {HTMLElement|null} */ (el.querySelector('#rt-adventure-wizard'));
 
     setCharacterCreatorPanelOpen(true);
 
     if (heroEl) heroEl.style.display = 'none';
     if (quickStartEl) quickStartEl.style.display = 'none';
+    if (adventureWizardEl) adventureWizardEl.style.display = 'none';
     if (secondaryEl) secondaryEl.style.display = 'none';
     panel.style.display = 'flex';
     bindCalendarConfiguration(el);
@@ -588,6 +599,7 @@ export function showCharacterRollPanel(el) {
             panel.style.display = 'none';
             if (heroEl) heroEl.style.display = '';
             if (quickStartEl) quickStartEl.style.display = '';
+            if (adventureWizardEl) adventureWizardEl.style.display = '';
             if (secondaryEl) secondaryEl.style.display = '';
         });
     }
@@ -781,9 +793,19 @@ async function handleCharRollGenerate(el, panel) {
 
 export async function generatePersonaBio(charName, wordCount, extraHints = '', opts = {}) {
     try {
-        return await generateCharacterBiography({ kind: 'persona-biography', name: charName, wordCount, hints: extraHints,
-            preferCharacterBlock: !!opts.preferCharacterBlock, lookback: opts.chatLookback });
+        return await generateCharacterBiography({
+            kind: 'persona-biography',
+            name: charName,
+            wordCount,
+            hints: extraHints,
+            worldContext: opts.worldContext || '',
+            preferCharacterBlock: !!opts.preferCharacterBlock,
+            lookback: opts.chatLookback,
+            connectionSettings: opts.connectionSettings || null,
+            signal: opts.signal,
+        });
     } catch (error) {
+        if (opts.throwOnError) throw error;
         toastr.warning('Player Card generation failed: ' + error.message, 'Character Creator');
         return null;
     }
