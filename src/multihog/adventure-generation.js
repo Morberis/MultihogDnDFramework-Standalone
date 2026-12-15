@@ -23,9 +23,51 @@ const GENRES = Object.freeze({
 const COMPACT_ID_RE = /^[A-Z][A-Z0-9_]{0,31}:[1-9]\d*$/;
 const BATCH_PARENT_RE = /^\$batch:(0|[1-9]\d*)$/;
 const FORBIDDEN_DELIMITER_NAMES = Object.freeze(['core', 'map']);
+const LEADING_TIMESTAMP_RE = /^\[(?:Day\s+\d+|\d{1,2}\/\d{1,2}\/\d{2,4})[^\]]*\]/i;
+const NPC_INTEGRATION_EDITABLE_FIELDS = Object.freeze(['Brief Background']);
+const NON_NPC_EDITABLE_FIELDS = Object.freeze(['Overview']);
 
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const normalizeName = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase();
+
+function resolveInitialChronicleTimestamp(database, chatId) {
+    const row = database.prepare(`SELECT payload FROM multihog_components
+        WHERE scope_type = 'campaign' AND scope_id = ? AND component_name = 'scheduler'`).get(chatId);
+    let scheduler = {};
+    if (row?.payload) {
+        try { scheduler = JSON.parse(row.payload) || {}; } catch { scheduler = {}; }
+    }
+    const isCalendar = Boolean(scheduler.useDdMmYyFormat);
+    const is24h = Boolean(scheduler.use24hTime);
+    const date = isCalendar
+        ? (scheduler.initialDate && scheduler.initialDate !== 'Day 1' ? String(scheduler.initialDate).trim() : '01/01/2026')
+        : 'Day 1';
+    const time = String(scheduler.initialTime || (is24h ? '08:00' : '08:00 AM')).trim();
+    return `[${date}, ${time}]`;
+}
+
+function ensureChronicleTimestamp(content, timestamp) {
+    const trimmed = String(content || '').trim();
+    if (!trimmed) return '';
+    if (LEADING_TIMESTAMP_RE.test(trimmed)) return trimmed;
+    const prefix = String(timestamp || '[Day 1, 08:00 AM]').trim();
+    return `${prefix} ${trimmed}`;
+}
+
+function buildAllowedFieldMap(names) {
+    const map = new Map();
+    for (const name of names || []) {
+        const clean = String(name || '').trim();
+        if (clean && clean.toLowerCase() !== 'content') {
+            map.set(clean.toLowerCase(), clean);
+        }
+    }
+    return map;
+}
+
+function editableIntegrationFieldMap(category) {
+    return buildAllowedFieldMap(category === 'NPC' ? NPC_INTEGRATION_EDITABLE_FIELDS : NON_NPC_EDITABLE_FIELDS);
+}
 
 function fail(message, code = 'INVALID_ADVENTURE_INTENT', status = 400, details = undefined) {
     throw new MultihogStateError(message, code, status, details);
@@ -206,6 +248,7 @@ export function buildAdventureEntitiesPayload(intent, values, _main, { database,
     ].filter(Boolean))];
     const existingLocIds = catalog.filter(e => e.category === 'LOC').map(e => e.id);
     const npcSections = npcSectionsFor(settings);
+    const initialTimestamp = resolveInitialChronicleTimestamp(database, chatId);
     const category = intent.category;
     const baseSystem = String(values.adventureWizardEntitySystemPrompt || '').trim() || DEFAULT_ADVENTURE_ENTITY_SYSTEM_PROMPT;
 
@@ -217,8 +260,8 @@ For each location:
 - "label": location name (if "parentId" is set, use only the local child name without " :: ")
 - "parentId": optional existing LOC ID from the inventory below, or "$batch:N" referencing an earlier LOC in this same response array (omit or null for root locations)
 - "keys": 1 to 6 search keywords including the location name and any ancestor names
-- "fields": { "Overview": "2-3 concise sentences describing geography, atmosphere, and purpose." }
-- "content": optional concise note on current local circumstances (or empty string)`
+- "fields": { "Overview": "2-3 concise sentences describing geography, atmosphere, and purpose." } (ONLY "Overview" is allowed inside "fields")
+- "content": optional concise starting chronicle note beginning with "${initialTimestamp} " (or empty string; never put "content" inside "fields")`
         : category === 'FAC'
             ? `Target category: FAC (Factions).
 Generate exactly ${intent.count} distinct faction ${intent.count === 1 ? 'entry' : 'entries'}.
@@ -226,17 +269,17 @@ For each faction:
 - "category": "FAC"
 - "label": faction name
 - "keys": 1 to 6 search keywords including the faction name and short aliases
-- "fields": { "Overview": "2-4 concise sentences covering history, ideology, leadership, resources, and territorial or social influence." }
-- "content": optional concise note on current posture or activity (or empty string)`
+- "fields": { "Overview": "2-4 concise sentences covering history, ideology, leadership, resources, and territorial or social influence." } (ONLY "Overview" is allowed inside "fields")
+- "content": optional concise starting chronicle note beginning with "${initialTimestamp} " (or empty string; never put "content" inside "fields")`
             : `Target category: NPC (Non-Player Characters).
 Generate exactly ${intent.count} distinct named NPC ${intent.count === 1 ? 'entry' : 'entries'} who naturally inhabit the established locations and factions.
 For each NPC:
 - "category": "NPC"
 - "label": full character name
 - "keys": 1 to 6 search keywords including the full name and useful short names/titles
-- "fields": object using these exact section names as keys:
+- "fields": object using ONLY these exact section names as keys (never put "content" inside "fields"):
 ${npcSections.map(s => `  - "${s.name.trim()}": ${s.description || ''}`).join('\n')}
-- "content": optional concise starting circumstance note (or empty string)
+- "content": optional concise starting chronicle note beginning with "${initialTimestamp} " (or empty string)
 Target concise, grounded entries (~${Number(settings.npcMinorWords) || 135} to ${Number(settings.npcMajorWords) || 225} words across fields).`;
 
     const outputContract = `OUTPUT CONTRACT:
@@ -300,6 +343,7 @@ Return exactly ${intent.count} ${intent.count === 1 ? 'entity' : 'entities'} in 
             existingNames: existingNames.map(normalizeName),
             existingLocIds,
             npcFieldNames: category === 'NPC' ? npcSections.map(s => s.name.trim()) : [],
+            initialTimestamp,
             promptTokens: promptAccounting.textTokens,
         },
     };
@@ -372,12 +416,28 @@ export function parseGeneratedAdventureEntities(rawContent, policy) {
             continue;
         }
 
+        const allowedFieldMap = buildAllowedFieldMap(
+            expectedCategory === 'NPC'
+                ? (policy.npcFieldNames?.length ? policy.npcFieldNames : DEFAULT_NPC_SECTIONS.filter(s => !s.hiddenUntilSet).map(s => s.name))
+                : NON_NPC_EDITABLE_FIELDS,
+        );
+        let rescuedContent = '';
         let fields = [];
         if (item.fields && typeof item.fields === 'object' && !Array.isArray(item.fields)) {
-            const rawEntries = Object.entries(item.fields)
-                .filter(([k, v]) => typeof k === 'string' && k.trim() && typeof v === 'string' && v.trim()
-                    && !hasForbiddenLegacyDelimiters(v))
-                .map(([k, v]) => ({ key: k.trim(), value: v.trim() }));
+            const rawEntries = [];
+            for (const [k, v] of Object.entries(item.fields)) {
+                if (typeof k !== 'string' || !k.trim() || typeof v !== 'string' || !v.trim()) continue;
+                if (hasForbiddenLegacyDelimiters(v)) continue;
+                const lower = k.trim().toLowerCase();
+                if (lower === 'content') {
+                    // "content" is never a legitimate structured field; rescue into top-level chronicle if needed.
+                    if (!rescuedContent) rescuedContent = v.trim();
+                    continue;
+                }
+                const canonical = allowedFieldMap.get(lower);
+                if (!canonical) continue;
+                rawEntries.push({ key: canonical, value: v.trim() });
+            }
             try {
                 fields = rawEntries.length ? normalizeFieldsInput(rawEntries) : [];
             } catch {
@@ -386,7 +446,8 @@ export function parseGeneratedAdventureEntities(rawContent, policy) {
             }
         }
 
-        const content = typeof item.content === 'string' ? item.content.trim() : '';
+        let content = typeof item.content === 'string' ? item.content.trim() : '';
+        if (!content && rescuedContent) content = rescuedContent;
         if (content.length > 8000 || hasForbiddenLegacyDelimiters(content)) {
             rejectionReasons.push(`Item ${rawIndex} ("${label}") had invalid chronicle content.`);
             continue;
@@ -398,7 +459,12 @@ export function parseGeneratedAdventureEntities(rawContent, policy) {
         }
         if ((expectedCategory === 'LOC' || expectedCategory === 'FAC') && !fields.length && content) {
             fields = [{ key: 'Overview', value: content }];
+            content = '';
         }
+        if (fields.length && content === fields[0]?.value && expectedCategory !== 'NPC') {
+            content = '';
+        }
+        content = ensureChronicleTimestamp(content, policy.initialTimestamp);
 
         const rawKeys = Array.isArray(item.keys) ? item.keys : [];
         const cleanKeys = [...new Set(rawKeys
@@ -416,7 +482,7 @@ export function parseGeneratedAdventureEntities(rawContent, policy) {
             label,
             keys,
             fields,
-            content: fields.length && content === fields[0]?.value && expectedCategory !== 'NPC' ? '' : content,
+            content,
             ...(parentId ? { parentId } : {}),
         });
     }
@@ -475,6 +541,9 @@ export function validateAdventureEntitiesCommitInput(input) {
         if (entity.fields !== undefined) {
             try { fields = normalizeFieldsInput(entity.fields); } catch { fail(`Entity ${index} has invalid fields.`, code); }
         }
+        if (fields.some(f => f.key.toLowerCase() === 'content')) {
+            fail(`Entity ${index}: "content" is not a valid structured field.`, code);
+        }
         const content = typeof entity.content === 'string' ? entity.content.trim() : '';
         if (content.length > 8000 || hasForbiddenLegacyDelimiters(content)
             || fields.some(f => hasForbiddenLegacyDelimiters(f.value))) {
@@ -531,6 +600,7 @@ export function applyAdventureEntitiesCommit(repository, lore, input) {
             }
         }
         const catalog = readVisibleScopedCatalog(database, input.scopeId);
+        const initialTimestamp = resolveInitialChronicleTimestamp(database, input.chatId);
         const locIds = new Set(catalog.filter(e => e.category === 'LOC').map(e => e.id));
         const operations = [];
         const createdBooks = new Set(scopeBooks);
@@ -562,7 +632,7 @@ export function applyAdventureEntitiesCommit(repository, lore, input) {
                 keys: entity.keys,
                 ...(resolvedParentId ? { parentId: resolvedParentId } : {}),
                 ...(entity.fields.length ? { fields: entity.fields } : {}),
-                content: entity.content,
+                content: ensureChronicleTimestamp(entity.content, initialTimestamp),
             });
         }
 
@@ -654,6 +724,8 @@ export function buildAdventureIntegrationPayload(intent, values, _main, { databa
     };
 
     const baseSystem = String(values.adventureWizardIntegrationSystemPrompt || '').trim() || DEFAULT_ADVENTURE_INTEGRATION_SYSTEM_PROMPT;
+    const initialTimestamp = resolveInitialChronicleTimestamp(database, chatId);
+    const entryCategories = Object.fromEntries(generatedEntries.map(entry => [entry.id, entry.category]));
     const outputContract = `OUTPUT CONTRACT:
 Return ONLY one JSON object:
 {
@@ -661,14 +733,18 @@ Return ONLY one JSON object:
     {
       "id": "LOC:1",
       "fields": { "Overview": "..." },
-      "content": "Concise current situation or cross-entry connection note.",
+      "content": "${initialTimestamp} Concise current situation or cross-entry connection note.",
       "keys": ["optional", "updated", "keywords"]
     }
   ]
 }
 Every update.id MUST come strictly from EDITABLE GENERATED ENTRIES.
 Never include any PROTECTED IMPORTED ENTRY ID in "updates".
-For each updated entry, preserve its existing identity fields and enrich them with cross-entry connections, relationships, loyalties, and ongoing situations. You may omit "keys" if unchanged, and omit "fields" if only adding/updating "content". No Markdown fences, no commentary.`;
+FIELD ACCESS RULES (strictly enforced):
+- For NPC entries: Species, Body, Worn Equipment, Personality, Habits/Behaviors, Strengths, and Flaws are READ-ONLY. Do NOT include them in "fields". Only "Brief Background" is editable in "fields", plus top-level "content" (Campaign History & Dynamic Lore).
+- For LOC and FAC entries: only "Overview" is editable in "fields", plus top-level "content".
+- NEVER put a "content" key inside "fields". Chronicle notes go ONLY in top-level "content" and MUST start with "${initialTimestamp} ".
+You may omit "keys" if unchanged, and omit "fields" if only updating "content". No Markdown fences, no commentary.`;
 
     const system = `${baseSystem}\n\n${outputContract}`;
     const premise = (intent.premise || '').trim();
@@ -719,6 +795,8 @@ For each updated entry, preserve its existing identity fields and enrich them wi
             strictSchema: false,
             jsonSchema,
             allowedIds: [...intent.generatedEntryIds],
+            entryCategories,
+            initialTimestamp,
             promptTokens: promptAccounting.textTokens,
         },
     };
@@ -731,6 +809,7 @@ export function parseGeneratedAdventureIntegration(rawContent, policy) {
         fail('World integration did not return an updates array.', errorCode, 422);
     }
     const allowed = new Set(policy.allowedIds || []);
+    const entryCategories = policy.entryCategories || {};
     const seen = new Set();
     const updates = [];
 
@@ -747,16 +826,31 @@ export function parseGeneratedAdventureIntegration(rawContent, policy) {
         }
         seen.add(id);
 
+        const category = String(entryCategories[id] || id.split(':')[0] || '').toUpperCase();
+        const editableMap = editableIntegrationFieldMap(category);
+
+        let rescuedContent = '';
         let fields;
         if (item.fields !== undefined) {
             if (!item.fields || typeof item.fields !== 'object' || Array.isArray(item.fields)) {
                 fail(`Integration update for ${id} has invalid fields.`, errorCode, 422);
             }
-            const pairs = Object.entries(item.fields)
-                .filter(([k, v]) => typeof k === 'string' && k.trim() && typeof v === 'string' && v.trim())
-                .map(([k, v]) => ({ key: k.trim(), value: v.trim() }));
-            if (pairs.some(p => hasForbiddenLegacyDelimiters(p.value))) {
-                fail(`Integration update for ${id} contains forbidden legacy delimiters.`, errorCode, 422);
+            const pairs = [];
+            for (const [k, v] of Object.entries(item.fields)) {
+                if (typeof k !== 'string' || !k.trim() || typeof v !== 'string' || !v.trim()) continue;
+                if (hasForbiddenLegacyDelimiters(v)) {
+                    fail(`Integration update for ${id} contains forbidden legacy delimiters.`, errorCode, 422);
+                }
+                const lower = k.trim().toLowerCase();
+                if (lower === 'content') {
+                    // Never allow "content" as a structured field; rescue into top-level chronicle if absent.
+                    if (!rescuedContent) rescuedContent = v.trim();
+                    continue;
+                }
+                // Enforce read-only fields: only allowed editable fields (Brief Background for NPC; Overview for LOC/FAC) pass through.
+                const canonical = editableMap.get(lower);
+                if (!canonical) continue;
+                pairs.push({ key: canonical, value: v.trim() });
             }
             if (pairs.length) {
                 try { fields = normalizeFieldsInput(pairs); } catch { fail(`Integration update for ${id} has invalid fields.`, errorCode, 422); }
@@ -769,6 +863,10 @@ export function parseGeneratedAdventureIntegration(rawContent, policy) {
                 fail(`Integration update for ${id} has invalid content.`, errorCode, 422);
             }
             content = item.content.trim();
+        }
+        if (!content && rescuedContent) content = rescuedContent;
+        if (content !== undefined) {
+            content = ensureChronicleTimestamp(content, policy.initialTimestamp);
         }
 
         let keys;
@@ -826,6 +924,9 @@ export function validateAdventureIntegrationCommitInput(input) {
         let fields;
         if (update.fields !== undefined) {
             try { fields = normalizeFieldsInput(update.fields); } catch { fail(`Update ${id} has invalid fields.`, code); }
+            if (fields.some(f => f.key.toLowerCase() === 'content')) {
+                fail(`Update ${id}: "content" is not a valid structured field.`, code);
+            }
             if (fields.some(f => hasForbiddenLegacyDelimiters(f.value))) fail(`Update ${id} has forbidden delimiters.`, code);
         }
         let content;
@@ -879,6 +980,7 @@ export function applyAdventureIntegrationCommit(repository, lore, input) {
             }
         }
         const catalog = readVisibleScopedCatalog(database, input.scopeId);
+        const initialTimestamp = resolveInitialChronicleTimestamp(database, input.chatId);
         const catalogById = new Map(catalog.map(row => [row.id, row]));
         const operations = [];
         for (const update of input.updates) {
@@ -888,10 +990,22 @@ export function applyAdventureIntegrationCommit(repository, lore, input) {
                 fail(`Shared lorebook entry ${update.id} cannot be rewritten.`, 'ENTRY_BOOK_SHARED', 409);
             }
             if (update.fields !== undefined) {
-                operations.push({ op: 'setFields', id: update.id, fields: update.fields });
+                const editableMap = editableIntegrationFieldMap(row.category);
+                const patch = {};
+                for (const field of update.fields) {
+                    const canonical = editableMap.get(field.key.toLowerCase());
+                    if (!canonical) {
+                        fail(`Field "${field.key}" on ${row.category} entry ${update.id} is read-only during world integration.`,
+                            'ADVENTURE_READONLY_FIELD_VIOLATION', 400);
+                    }
+                    patch[canonical] = field.value;
+                }
+                if (Object.keys(patch).length) {
+                    operations.push({ op: 'setFields', id: update.id, patch });
+                }
             }
             if (update.content !== undefined) {
-                operations.push({ op: 'replace', id: update.id, content: update.content });
+                operations.push({ op: 'replace', id: update.id, content: ensureChronicleTimestamp(update.content, initialTimestamp) });
             }
             if (update.keys !== undefined) {
                 operations.push({ op: 'patch', id: update.id, keys: update.keys });

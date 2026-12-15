@@ -174,6 +174,39 @@ describe('Create Adventure server-side generation and atomic SQLite commits', ()
         expect(dupRun.output.batch.entities).toHaveLength(1);
         expect(dupRun.output.batch.entities[0].label).toBe('Old Kingsroad');
         expect(dupRun.output.batch.missingCount).toBe(1);
+
+        // Stage 3 strips bogus "content" key from fields, rescues into timestamped chronicle, and rejects direct "content" field commit.
+        const npcRun = await runUtility('adventure-wizard-entities', 'Adventure World Entities', {
+            kind: 'adventure-entities',
+            category: 'NPC',
+            count: 1,
+            genre: 'fantasy',
+        }, textProvider(JSON.stringify({
+            entities: [{
+                category: 'NPC',
+                label: 'Redcoat Marlow',
+                keys: ['Marlow'],
+                fields: {
+                    Species: 'Human, male.',
+                    'Brief Background': 'Former mason.',
+                    content: 'Has been letting one specific wagon through untouched.',
+                },
+            }],
+        })), true);
+        expect(npcRun.status).toBe('succeeded');
+        const marlow = npcRun.output.batch.entities[0];
+        expect(marlow.fields.some(f => f.key.toLowerCase() === 'content')).toBe(false);
+        expect(marlow.content).toBe('[Day 1, 08:00 AM] Has been letting one specific wagon through untouched.');
+
+        const scopeNow = lore.getScopeState(chat.chatId);
+        expect(() => state.commitAdventureEntities({
+            chatId: chat.chatId,
+            scopeId: chat.chatId,
+            expectedScopeRevision: scopeNow.revision,
+            expectedBookRevisions: {},
+            mutationId: crypto.randomUUID(),
+            entities: [{ category: 'NPC', label: 'Bad Field NPC', keys: ['Bad'], fields: { content: 'Illegal field' } }],
+        }, lore)).toThrow(/"content" is not a valid structured field/i);
     });
 
     test('world integration updates generated entries while strictly protecting imported entries', async () => {
@@ -202,7 +235,21 @@ describe('Create Adventure server-side generation and atomic SQLite commits', ()
             mutationId: crypto.randomUUID(),
             entities: [
                 { category: 'FAC', label: 'Iron Brotherhood', keys: ['Iron Brotherhood'], fields: { Overview: 'Frontier mercenary company.' } },
-                { category: 'NPC', label: 'Captain Voss', keys: ['Voss', 'Captain Voss'], fields: { Personality: 'Calculating.', Background: 'Veteran officer.' } },
+                {
+                    category: 'NPC',
+                    label: 'Captain Voss',
+                    keys: ['Voss', 'Captain Voss'],
+                    fields: {
+                        Species: 'Human, male, forty-four.',
+                        Body: 'Lean and scarred.',
+                        'Worn Equipment': 'Red wool cloak.',
+                        Personality: 'Calculating.',
+                        'Brief Background': 'Veteran officer.',
+                        'Habits/Behaviors': 'Notches bridge-posts.',
+                        Strengths: 'Ambush craft.',
+                        Flaws: 'Hangs men on suspicion.',
+                    },
+                },
             ],
         }, lore);
         const generatedIds = committed.created.map(c => c.id);
@@ -232,7 +279,29 @@ describe('Create Adventure server-side generation and atomic SQLite commits', ()
             mutationId: crypto.randomUUID(),
         }, lore)).toThrow(/protected or disallowed/i);
 
-        // Valid integration updates generated entries referencing imported canon without altering import.
+        // Direct commit attempt targeting a read-only NPC field fails closed.
+        expect(() => state.commitAdventureIntegration({
+            chatId: chat.chatId,
+            scopeId: chat.chatId,
+            expectedScopeRevision: scope1.revision,
+            expectedBookRevisions: {},
+            allowedEntryIds: generatedIds,
+            updates: [{ id: generatedIds[1], fields: { Personality: 'Rewritten read-only field' } }],
+            mutationId: crypto.randomUUID(),
+        }, lore)).toThrow(/read-only/i);
+
+        // Direct commit attempt with bogus "content" field inside fields fails closed.
+        expect(() => state.commitAdventureIntegration({
+            chatId: chat.chatId,
+            scopeId: chat.chatId,
+            expectedScopeRevision: scope1.revision,
+            expectedBookRevisions: {},
+            allowedEntryIds: generatedIds,
+            updates: [{ id: generatedIds[1], fields: { content: 'Not a field' } }],
+            mutationId: crypto.randomUUID(),
+        }, lore)).toThrow(/"content" is not a valid structured field/i);
+
+        // Valid integration updates Brief Background + timestamped chronicle while preserving all read-only NPC fields and dropping bogus "content" field.
         const goodIntegration = await runUtility('adventure-wizard-integration', 'Adventure World Integration', {
             kind: 'adventure-integration',
             genre: 'fantasy',
@@ -241,7 +310,17 @@ describe('Create Adventure server-side generation and atomic SQLite commits', ()
             updates: [
                 {
                     id: generatedIds[1],
-                    fields: { Personality: 'Calculating and secretive.', Background: 'Officer in the Iron Brotherhood hired under the Crown Charter.' },
+                    fields: {
+                        Species: 'Should not change',
+                        Body: 'Should not change',
+                        'Worn Equipment': 'Should not change',
+                        Personality: 'Should not change',
+                        'Brief Background': 'Officer in the Iron Brotherhood hired under the Crown Charter.',
+                        'Habits/Behaviors': 'Should not change',
+                        Strengths: 'Should not change',
+                        Flaws: 'Should not change',
+                        content: 'Bogus field key should never be stored',
+                    },
                     content: 'Secretly diverting ore shipments along the frontier.',
                 },
             ],
@@ -266,10 +345,19 @@ describe('Create Adventure server-side generation and atomic SQLite commits', ()
         expect(importedAfter.entry.content).toBe('Imported royal decree — sacred canon.');
         expect(importedAfter.revision).toBe(1);
 
-        // Generated entry now has the connected prose.
+        // Generated NPC keeps read-only fields verbatim, updates only Brief Background, never stores "content" as a field, and timestamps chronicle.
         const vossAfter = lore.readEntries([generatedIds[1]])[0];
-        expect(vossAfter.entry.content).toContain('Secretly diverting ore shipments');
-        expect(vossAfter.fields.find(f => f.key === 'Background')?.value).toContain('Iron Brotherhood');
+        expect(vossAfter.entry.content).toBe('[Day 1, 08:00 AM] Secretly diverting ore shipments along the frontier.');
+        const fieldByKey = Object.fromEntries(vossAfter.fields.map(f => [f.key, f.value]));
+        expect(fieldByKey.Species).toBe('Human, male, forty-four.');
+        expect(fieldByKey.Body).toBe('Lean and scarred.');
+        expect(fieldByKey['Worn Equipment']).toBe('Red wool cloak.');
+        expect(fieldByKey.Personality).toBe('Calculating.');
+        expect(fieldByKey['Brief Background']).toBe('Officer in the Iron Brotherhood hired under the Crown Charter.');
+        expect(fieldByKey['Habits/Behaviors']).toBe('Notches bridge-posts.');
+        expect(fieldByKey.Strengths).toBe('Ambush craft.');
+        expect(fieldByKey.Flaws).toBe('Hangs men on suspicion.');
+        expect(fieldByKey.content).toBeUndefined();
     });
 
     test('scenario generation validates catalog references and returns empty references when catalog is empty', async () => {

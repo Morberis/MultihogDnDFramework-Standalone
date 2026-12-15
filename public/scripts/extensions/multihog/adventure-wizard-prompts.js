@@ -23,6 +23,7 @@ Rules:
 - For LOC entries: establish distinct geography, atmosphere, and local purpose. Use parentId when placing a sub-location inside an existing LOC from the catalog or an earlier LOC in the same batch (via "$batch:0", "$batch:1", etc.). When parentId is set, label must be the local child name only. Include the location name and ancestor names in keys (1 to 6 keywords). Put a concise 2-3 sentence permanent description in fields.Overview.
 - For FAC entries: establish distinct institutions, agendas, resources, leadership structure, and territorial or social influence. Include the faction name and distinctive search terms in keys (1 to 6 keywords). Put permanent history, ideology, and scope in fields.Overview.
 - For NPC entries: populate established locations and factions with memorable, motivated individuals. Fill every configured identity field in fields with specific, setting-appropriate details. Include the full name and useful short aliases in keys (1 to 6 keywords). Do not invent mechanical combat stat blocks.
+- Never put a "content" key inside fields. Any current-situation chronicle note belongs ONLY in the top-level "content" property and must begin with the initial campaign timestamp.
 - Keep descriptions focused and playable; leave space for the subsequent world-integration pass to weave deeper connections.`;
 
 export const DEFAULT_ADVENTURE_INTEGRATION_SYSTEM_PROMPT = `You are a campaign worldbuilder performing a world-integration pass over a newly generated RPG setting.
@@ -41,7 +42,10 @@ Rules:
 - NEVER target, rewrite, or alter any entry marked PROTECTED IMPORT. You may reference imported entities inside generated entries to connect new material to imported canon.
 - Do NOT force every entity into a single shared conflict. Allow independent groups, unrelated settlements, and distant characters to remain distinct and discoverable later.
 - Let conflicts emerge organically through prose — do not invent meta-tags or artificial plot checklists.
-- Preserve each entity's core identity while enriching its fields, keywords, or concise current-situation chronicle notes. Never use legacy [CORE] or [MAP] delimiters.`;
+- Preserve each entity's core identity while enriching its allowed fields, keywords, or concise current-situation chronicle notes. Never use legacy [CORE] or [MAP] delimiters.
+- For NPC entries, Species, Body, Worn Equipment, Personality, Habits/Behaviors, Strengths, and Flaws are READ-ONLY — never edit or include them in fields. Only Brief Background (in fields) and top-level content (Campaign History & Dynamic Lore, beginning with the initial campaign timestamp) may be edited.
+- For LOC and FAC entries, only Overview (in fields) and top-level content (beginning with the initial campaign timestamp) may be edited.
+- Never put a "content" key inside fields.`;
 
 export const DEFAULT_ADVENTURE_SCENARIO_SYSTEM_PROMPT = `You are a tabletop RPG campaign designer writing an initial starting scenario for a new adventure.
 
