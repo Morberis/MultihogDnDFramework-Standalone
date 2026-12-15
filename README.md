@@ -26,7 +26,7 @@ The primary components are:
 
 - 🖥️ **State Tracker:** manages your state (and your party's state) autonomously. HP, inventory, stats, ability uses, spells, etc, as well as any custom modules.
 - 🤖 **Lorebook Agent**: Records, activates/deactivates, and compresses memories over time.
-- 🧠 **Summaryception:** a great summarizer integrated into the framework to keep token budgets under control (thanks to the author Lodactio for the great work.) Works together with Lorebook Agent as a rough narrative spine for Lorebook Agent's granular entries.
+- 🧠 **[Summaryception](https://github.com/Lodactio/Extension-Summaryception):** a great summarizer integrated into the framework to keep token budgets under control (thanks to the author Lodactio for the great work.) Works together with Lorebook Agent as a rough narrative spine for Lorebook Agent's granular entries.
 - 🧭 **Map Architect/Map Updater:** creates maps as JSON objects as well as updates them.
 - 🗺️ **Map Evolution**: A settlement/dungeon level story generator that moves entities and creates causal threads that evolve over time. Map Evolution uses a LoD (level of detail) system that allows you to configure tick-rates separately for the currently occupied and any # of background maps. The most crucial component of the bunch that makes it so that you can have a "slice of life" scenario where even staying within a single village remains interesting. Alerting enemies in a dungeon will also cause the whole dungeon to adapt and so on. Infinite possibilities.
 - 🌍 **World Progression**: A macroscopic story generator that works in conjunction with Map Evolution, creating "gravity" for maps which functions as macro pressure. Optional, but makes the world feel more alive as a whole. Allows creating a world skeleton which consists of factions, locations, etc. This creates "offscreen" activity that causes narratives to form autonomously.
@@ -115,10 +115,6 @@ The extension stores memo and dungeon-map histories as compressed files in Silly
 3. **Prompt Injection & Execution:** The State Memo and RNG Queue are injected seamlessly into your outgoing prompt to act as the "source of truth." For narrative actions, the framework dynamically catches and resolves the AI's `RollTheDice` tool calls.
 4. **World Progression Skeleton & Settings:** Optionally create a macro-only world skeleton of locations, factions, and conflicts. Locations become simulation subjects while factions and conflicts provide wider context; named NPCs are established through play and ordinary lore instead.
 
-### Initial Setup Video Guide
-
-https://www.youtube.com/watch?v=82Lt9pRYFS0
-
 ---
 
 <p align="center">
@@ -126,12 +122,6 @@ https://www.youtube.com/watch?v=82Lt9pRYFS0
   <br>
   <em>Area maps are detailed and dynamic</em>
 </p>
-
----
-
-## Built-in Conversation Summarization
-
-- 🧠 **[Summaryception](https://github.com/Lodactio/Extension-Summaryception)** is bundled as a built-in extension under [`public/scripts/extensions/summaryception/`](public/scripts/extensions/summaryception/). Configure it under **Extensions → Summaryception** to summarize older messages and keep recent turns verbatim. Multihog's Lorebook Agent separately records campaign lore; use both for complementary forms of long-term memory.
 
 ---
 
