@@ -18,8 +18,13 @@ import {
     createResponsesToChatSseTranslator,
     decodeResponsesJsonPayload,
     parseSseFrameWithEvent,
+    redactResponsesBodyForTrace,
     responsesDecodedToChatCompletionJson,
 } from '../../openai-responses-adapter.js';
+import {
+    prepareChatCompletionMessages,
+    redactChatMessagesForTrace,
+} from '../../chat-reasoning-replay.js';
 import {
     AIMLAPI_HEADERS,
     AZURE_OPENAI_KEYS,
@@ -65,7 +70,6 @@ import {
     PROMPT_PROCESSING_TYPE,
     addAssistantPrefix,
     embedOpenRouterMedia,
-    addReasoningContentToToolCalls,
     cachingSystemPromptForOpenRouter,
     addOpenRouterSignatures,
 } from '../../prompt-converters.js';
@@ -1105,8 +1109,17 @@ async function sendDeepSeekRequest(request, response) {
             request.body.messages.push(message);
         }
 
-        const processedMessages = addAssistantPrefix(postProcessPrompt(request.body.messages, PROMPT_PROCESSING_TYPE.SEMI_TOOLS, getPromptNames(request)), bodyParams.tools, 'prefix');
-        addReasoningContentToToolCalls(processedMessages);
+        const processedMessages = prepareChatCompletionMessages(
+            addAssistantPrefix(postProcessPrompt(request.body.messages, PROMPT_PROCESSING_TYPE.SEMI_TOOLS, getPromptNames(request)), bodyParams.tools, 'prefix'),
+            {
+                provider: CHAT_COMPLETION_SOURCES.DEEPSEEK,
+                model: request.body.model,
+                config: {
+                    includeReasoning: Boolean(request.body.include_reasoning),
+                    ...(request.body.tool_reasoning_mode !== undefined ? { toolReasoningMode: request.body.tool_reasoning_mode } : {}),
+                },
+            },
+        );
 
         if (request.body.include_reasoning && request.body.reasoning_effort) {
             bodyParams['reasoning_effort'] = request.body.reasoning_effort;
@@ -1136,7 +1149,7 @@ async function sendDeepSeekRequest(request, response) {
             signal: controller.signal,
         };
 
-        console.debug('DeepSeek request:', requestBody);
+        console.debug('DeepSeek request:', { ...requestBody, messages: redactChatMessagesForTrace(requestBody.messages) });
 
         const generateResponse = await fetch(apiUrl + '/chat/completions', config);
 
@@ -2160,6 +2173,7 @@ export async function sendResponsesBackendRequest(request, response, { apiUrl, a
                 : { exclude: !request.body.include_reasoning }),
         },
         includeReasoning: Boolean(request.body.include_reasoning),
+        toolReasoningMode: request.body.tool_reasoning_mode,
         verbosity: bodyParams.verbosity ?? request.body.verbosity,
         openrouterProvider: bodyParams.provider,
         openrouterPlugins: bodyParams.plugins,
@@ -2170,6 +2184,7 @@ export async function sendResponsesBackendRequest(request, response, { apiUrl, a
         mergeObjectWithYaml(responsesBody, request.body.custom_include_body);
         excludeKeysByYaml(responsesBody, request.body.custom_exclude_body);
     }
+    delete responsesBody.responses_item_order;
 
     const controller = new AbortController();
     request.socket?.removeAllListeners?.('close');
@@ -2188,7 +2203,7 @@ export async function sendResponsesBackendRequest(request, response, { apiUrl, a
         signal: controller.signal,
     };
 
-    console.debug('Responses API request:', responsesBody);
+    console.debug('Responses API request:', redactResponsesBodyForTrace(responsesBody));
     const fetchResponse = await fetchImpl(endpointUrl, config);
 
     if (!fetchResponse.ok) {
@@ -2446,10 +2461,38 @@ export async function handleChatCompletionsGenerate(request, response, { fetchIm
             const isGemini = /google\/gemini/.test(request.body.model);
             const isCacheableGemini = isGemini && await isOpenRouterModelCacheable(request.body.model);
             const enableGeminiSystemPromptCache = getConfigValue('gemini.enableSystemPromptCache', false, 'boolean');
+            const isOpenRouterResponses = !isTextCompletion
+                && normalizeApiFormat(request.body.api_format) === OPENAI_API_FORMATS.RESPONSES;
 
-            if (Array.isArray(request.body.messages)) {
+            if (!isOpenRouterResponses && Array.isArray(request.body.messages)) {
                 embedOpenRouterMedia(request.body.messages, { audio: true, video: true });
                 addOpenRouterSignatures(request.body.messages, request.body.model);
+
+                if (request.body.tool_reasoning_mode !== undefined) {
+                    request.body.messages = prepareChatCompletionMessages(request.body.messages, {
+                        provider: CHAT_COMPLETION_SOURCES.OPENROUTER,
+                        model: request.body.model,
+                        config: {
+                            includeReasoning,
+                            toolReasoningMode: request.body.tool_reasoning_mode,
+                        },
+                    });
+                } else {
+                    request.body.messages = request.body.messages.map((message) => {
+                        if (!message || typeof message !== 'object') return message;
+                        const clean = { ...message };
+                        delete clean.providerContinuity;
+                        if (clean.role === 'assistant') {
+                            delete clean.reasoning_content;
+                            if (Array.isArray(clean.reasoning_details) && clean.reasoning_details.length > 0) {
+                                delete clean.reasoning;
+                            } else if (typeof clean.reasoning === 'string' && clean.reasoning.length === 0) {
+                                delete clean.reasoning;
+                            }
+                        }
+                        return clean;
+                    });
+                }
 
                 if (isClaude) {
                     if (enableSystemPromptCache) {
@@ -2751,6 +2794,7 @@ export async function handleChatCompletionsGenerate(request, response, { fetchIm
         if (request.body.chat_completion_source === CHAT_COMPLETION_SOURCES.CUSTOM) {
             excludeKeysByYaml(requestBody, request.body.custom_exclude_body);
         }
+        delete requestBody.responses_item_order;
 
         /** @type {import('node-fetch').RequestInit} */
         const config = {
@@ -2764,7 +2808,10 @@ export async function handleChatCompletionsGenerate(request, response, { fetchIm
             signal: controller.signal,
         };
 
-        console.debug('Chat Completion request:', requestBody);
+        console.debug('Chat Completion request:', {
+            ...requestBody,
+            ...(Array.isArray(requestBody.messages) ? { messages: redactChatMessagesForTrace(requestBody.messages) } : {}),
+        });
 
         const fetchResponse = await fetchImpl(endpointUrl, config);
 

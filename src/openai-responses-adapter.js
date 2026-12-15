@@ -19,6 +19,11 @@
  */
 
 import { MultihogStateError } from './multihog/errors.js';
+import {
+    TOOL_REASONING_MODES,
+    findEligibleReasoningMessageIndices,
+    normalizeToolReasoningMode,
+} from './chat-reasoning-replay.js';
 
 export const MAX_ENCRYPTED_REASONING_ITEMS = 16;
 export const MAX_ENCRYPTED_REASONING_BYTES = 128 * 1024;
@@ -69,26 +74,54 @@ function resolveOpenAIResponsesEffort(model, rawEffort) {
     return effort;
 }
 
-export function sanitizeEncryptedReasoningItems(items) {
+function hasReplayableSummaryOrContent(item) {
+    if (Array.isArray(item.summary) && item.summary.some(part =>
+        (typeof part === 'string' && part.length > 0)
+        || (part && typeof part === 'object' && typeof part.text === 'string' && part.text.length > 0),
+    )) {
+        return true;
+    }
+    if (Array.isArray(item.content) && item.content.some(part =>
+        (typeof part === 'string' && part.length > 0)
+        || (part && typeof part === 'object' && typeof part.text === 'string' && part.text.length > 0),
+    )) {
+        return true;
+    }
+    return false;
+}
+
+export function sanitizeResponsesReasoningItems(items, { requireEncrypted = false } = {}) {
     if (!Array.isArray(items) || !items.length) return [];
     const seen = new Set();
     const result = [];
     let totalBytes = 2; // "[]"
     for (const raw of items) {
         const item = asObject(raw);
-        if (!item || item.type !== 'reasoning' || typeof item.encrypted_content !== 'string' || !item.encrypted_content) {
+        if (!item || item.type !== 'reasoning') {
+            continue;
+        }
+        const hasEncrypted = typeof item.encrypted_content === 'string' && item.encrypted_content.length > 0;
+        if (requireEncrypted && !hasEncrypted) {
+            continue;
+        }
+        if (!hasEncrypted && !hasReplayableSummaryOrContent(item)) {
             continue;
         }
         const id = typeof item.id === 'string' && item.id ? item.id : undefined;
-        const dedupeKey = id ? `id:${id}` : `enc:${item.encrypted_content}`;
-        if (seen.has(dedupeKey)) continue;
-        seen.add(dedupeKey);
         const normalized = {
             type: 'reasoning',
             ...(id ? { id } : {}),
-            summary: Array.isArray(item.summary) ? item.summary : [],
-            encrypted_content: item.encrypted_content,
+            summary: Array.isArray(item.summary) ? structuredClone(item.summary) : [],
+            ...(Array.isArray(item.content) && item.content.length ? { content: structuredClone(item.content) } : {}),
+            ...(hasEncrypted ? { encrypted_content: item.encrypted_content } : {}),
+            ...(typeof item.signature === 'string' && item.signature ? { signature: item.signature } : {}),
+            ...(typeof item.format === 'string' && item.format ? { format: item.format } : {}),
         };
+        const dedupeKey = id
+            ? `id:${id}`
+            : (hasEncrypted ? `enc:${item.encrypted_content}` : `raw:${JSON.stringify(normalized)}`);
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
         const itemBytes = Buffer.byteLength(JSON.stringify(normalized), 'utf8') + (result.length ? 1 : 0);
         if (result.length >= MAX_ENCRYPTED_REASONING_ITEMS || totalBytes + itemBytes > MAX_ENCRYPTED_REASONING_BYTES) {
             break;
@@ -99,9 +132,25 @@ export function sanitizeEncryptedReasoningItems(items) {
     return result;
 }
 
-export function buildProviderContinuity({ provider = '', model = '', encryptedReasoning = [], callItemIds = null } = {}) {
-    const sanitized = sanitizeEncryptedReasoningItems(encryptedReasoning);
-    if (!sanitized.length) return null;
+export function sanitizeEncryptedReasoningItems(items) {
+    return sanitizeResponsesReasoningItems(items, { requireEncrypted: true });
+}
+
+export function buildProviderContinuity({
+    provider = '',
+    model = '',
+    encryptedReasoning = [],
+    reasoningItems = [],
+    callItemIds = null,
+} = {}) {
+    const sourceItems = Array.isArray(reasoningItems) && reasoningItems.length
+        ? reasoningItems
+        : encryptedReasoning;
+    const sanitizedAll = sanitizeResponsesReasoningItems(sourceItems, {
+        requireEncrypted: !(Array.isArray(reasoningItems) && reasoningItems.length),
+    });
+    const sanitizedEncrypted = sanitizeEncryptedReasoningItems(sourceItems);
+    if (!sanitizedAll.length) return null;
     const validCallItemIds = {};
     if (callItemIds && typeof callItemIds === 'object') {
         for (const [callId, itemId] of Object.entries(callItemIds)) {
@@ -110,11 +159,13 @@ export function buildProviderContinuity({ provider = '', model = '', encryptedRe
             }
         }
     }
+    const allEncrypted = sanitizedAll.length === sanitizedEncrypted.length && sanitizedEncrypted.length > 0;
     return {
         format: 'responses',
         provider: String(provider || '').trim().toLowerCase(),
         model: String(model || '').trim(),
-        encryptedReasoning: sanitized,
+        ...(sanitizedEncrypted.length ? { encryptedReasoning: sanitizedEncrypted } : {}),
+        ...(!allEncrypted ? { reasoningItems: sanitizedAll } : {}),
         ...(Object.keys(validCallItemIds).length ? { callItemIds: validCallItemIds } : {}),
     };
 }
@@ -201,21 +252,42 @@ function canReplayContinuity(continuity, provider, model) {
     if (continuity.format !== 'responses') return false;
     const normalizedProvider = String(provider || '').trim().toLowerCase();
     const normalizedModel = String(model || '').trim();
+    const hasItems = (Array.isArray(continuity.reasoningItems) && continuity.reasoningItems.length > 0)
+        || (Array.isArray(continuity.encryptedReasoning) && continuity.encryptedReasoning.length > 0);
     return Boolean(normalizedProvider) && Boolean(normalizedModel)
         && continuity.provider === normalizedProvider
         && continuity.model === normalizedModel
-        && Array.isArray(continuity.encryptedReasoning)
-        && continuity.encryptedReasoning.length > 0;
+        && hasItems;
 }
 
-export function formatResponsesInput(messages, { provider = '', model = '', replayEncryptedReasoning = true } = {}) {
+function resolveResponsesReplayMode({ replayEncryptedReasoning = true, toolReasoningMode = undefined, reasoningExcluded = false } = {}) {
+    if (!replayEncryptedReasoning) return TOOL_REASONING_MODES.DISABLED;
+    if (reasoningExcluded) return TOOL_REASONING_MODES.DISABLED;
+    if (toolReasoningMode !== undefined && toolReasoningMode !== null && String(toolReasoningMode).trim() !== '') {
+        return normalizeToolReasoningMode(toolReasoningMode);
+    }
+    return TOOL_REASONING_MODES.ACTIVE_CHAIN;
+}
+
+export function formatResponsesInput(messages, {
+    provider = '',
+    model = '',
+    replayEncryptedReasoning = true,
+    toolReasoningMode = undefined,
+    reasoningExcluded = false,
+} = {}) {
     const list = Array.isArray(messages) ? messages : [];
+    const normalizedProvider = String(provider || '').trim().toLowerCase();
+    const normalizedModel = String(model || '').trim();
+    const replayMode = resolveResponsesReplayMode({ replayEncryptedReasoning, toolReasoningMode, reasoningExcluded });
+    const eligibleReasoningIndices = findEligibleReasoningMessageIndices(list, replayMode);
     const instructionParts = [];
     const input = [];
     const seenReasoningIds = new Set();
     let sawNonSystemInput = false;
 
-    for (const message of list) {
+    for (let index = 0; index < list.length; index++) {
+        const message = list[index];
         if (!message || typeof message !== 'object') continue;
         const role = String(message.role || '').trim().toLowerCase();
 
@@ -237,8 +309,20 @@ export function formatResponsesInput(messages, { provider = '', model = '', repl
 
         if (role === 'assistant') {
             const continuity = message.providerContinuity;
-            if (replayEncryptedReasoning && canReplayContinuity(continuity, provider, model)) {
-                for (const item of sanitizeEncryptedReasoningItems(continuity.encryptedReasoning)) {
+            const continuityScopeMatches = Boolean(
+                continuity
+                && typeof continuity === 'object'
+                && continuity.format === 'responses'
+                && normalizedProvider
+                && normalizedModel
+                && continuity.provider === normalizedProvider
+                && continuity.model === normalizedModel,
+            );
+            if (eligibleReasoningIndices.has(index) && canReplayContinuity(continuity, normalizedProvider, normalizedModel)) {
+                const rawItems = Array.isArray(continuity.reasoningItems) && continuity.reasoningItems.length
+                    ? continuity.reasoningItems
+                    : continuity.encryptedReasoning;
+                for (const item of sanitizeResponsesReasoningItems(rawItems)) {
                     if (item.id && seenReasoningIds.has(item.id)) continue;
                     if (item.id) seenReasoningIds.add(item.id);
                     input.push(item);
@@ -250,7 +334,7 @@ export function formatResponsesInput(messages, { provider = '', model = '', repl
                 if (hasNonEmptyContent(assistantText)) {
                     input.push({ role: 'assistant', content: assistantText });
                 }
-                const callItemIds = asObject(continuity?.callItemIds) || {};
+                const callItemIds = continuityScopeMatches ? (asObject(continuity?.callItemIds) || {}) : {};
                 for (const toolCall of message.tool_calls) {
                     if (!toolCall || typeof toolCall !== 'object') continue;
                     const callId = String(toolCall.id || toolCall.call_id || '');
@@ -449,12 +533,17 @@ export function buildResponsesRequestBody({
     user,
     include,
     replayEncryptedReasoning = true,
+    toolReasoningMode,
 } = {}) {
     const normalizedProvider = String(provider || '').trim().toLowerCase();
+    const reasoningObj = asObject(reasoning) || {};
+    const reasoningExcluded = reasoningObj.exclude === true || includeReasoning === false;
     const { instructions, input } = formatResponsesInput(messages, {
         provider: normalizedProvider,
         model,
         replayEncryptedReasoning,
+        toolReasoningMode,
+        reasoningExcluded,
     });
 
     const body = {
@@ -477,7 +566,6 @@ export function buildResponsesRequestBody({
         body.max_output_tokens = Number(tokenLimit);
     }
 
-    const reasoningObj = asObject(reasoning) || {};
     const rawEffort = String(reasoningObj.effort || '').trim().toLowerCase();
     const resolvedOpenAIEffort = resolveOpenAIResponsesEffort(model, rawEffort);
     const wantsReasoningSummary = includeReasoning !== undefined
@@ -525,6 +613,8 @@ export function buildResponsesRequestBody({
         }
         if (reasoningObj.exclude !== undefined) {
             reasoningField.exclude = Boolean(reasoningObj.exclude);
+        } else if (includeReasoning === true) {
+            reasoningField.exclude = false;
         }
         if (reasoningField.exclude !== true && reasoningField.effort !== 'none'
             && (reasoningField.effort || reasoningField.exclude === false)) {
@@ -700,6 +790,20 @@ function extractReasoningSummaryParts(item) {
     return parts;
 }
 
+function extractReasoningContentParts(item) {
+    if (!item || item.type !== 'reasoning' || !Array.isArray(item.content)) return [];
+    const parts = [];
+    for (let index = 0; index < item.content.length; index++) {
+        const part = item.content[index];
+        if (part && typeof part === 'object' && (part.type === 'reasoning_text' || part.type === 'text') && typeof part.text === 'string') {
+            parts.push({ index, text: part.text });
+        } else if (typeof part === 'string') {
+            parts.push({ index, text: part });
+        }
+    }
+    return parts;
+}
+
 export function decodeResponsesJsonPayload(json, { provider = '', model = '' } = {}) {
     if (!json || typeof json !== 'object') {
         throw new MultihogStateError('Provider sent invalid completion data.', 'PROVIDER_RESPONSE_INVALID', 502);
@@ -714,7 +818,7 @@ export function decodeResponsesJsonPayload(json, { provider = '', model = '' } =
     const output = Array.isArray(json.output) ? json.output : [];
     const toolCalls = [];
     const callItemIds = {};
-    const encryptedReasoning = [];
+    const reasoningItems = [];
     let reasoning = '';
 
     for (const item of output) {
@@ -733,10 +837,12 @@ export function decodeResponsesJsonPayload(json, { provider = '', model = '' } =
                 arguments: typeof item.arguments === 'string' ? item.arguments : JSON.stringify(item.arguments ?? {}),
             });
         } else if (item.type === 'reasoning') {
-            if (typeof item.encrypted_content === 'string' && item.encrypted_content) {
-                encryptedReasoning.push(item);
+            if ((typeof item.encrypted_content === 'string' && item.encrypted_content) || hasReplayableSummaryOrContent(item)) {
+                reasoningItems.push(item);
             }
-            for (const part of extractReasoningSummaryParts(item)) {
+            const summaryParts = extractReasoningSummaryParts(item);
+            const contentParts = extractReasoningContentParts(item);
+            for (const part of (summaryParts.length ? summaryParts : contentParts)) {
                 reasoning += part.text;
             }
         }
@@ -752,8 +858,8 @@ export function decodeResponsesJsonPayload(json, { provider = '', model = '' } =
 
     const providerContinuity = buildProviderContinuity({
         provider,
-        model: String(json.model || model || ''),
-        encryptedReasoning,
+        model: String(model || json.model || ''),
+        reasoningItems,
         callItemIds,
     });
 
@@ -782,7 +888,7 @@ export function createResponsesStreamDecoder({ provider = '', model = '' } = {})
     const toolItems = new Map();
     const callIdToKey = new Map();
     const outputIndexToKey = new Map();
-    const encryptedReasoningMap = new Map();
+    const reasoningItemsMap = new Map();
 
     function captureMeta(resp) {
         if (!resp || typeof resp !== 'object') return;
@@ -791,12 +897,14 @@ export function createResponsesStreamDecoder({ provider = '', model = '' } = {})
         if (Number.isFinite(Number(resp.created_at))) responseCreated = Number(resp.created_at);
     }
 
-    function captureEncryptedItem(item) {
-        if (!item || item.type !== 'reasoning' || typeof item.encrypted_content !== 'string' || !item.encrypted_content) {
-            return;
-        }
-        const key = typeof item.id === 'string' && item.id ? `id:${item.id}` : `enc:${item.encrypted_content}`;
-        encryptedReasoningMap.set(key, item);
+    function captureReasoningItem(item) {
+        if (!item || item.type !== 'reasoning') return;
+        const hasEncrypted = typeof item.encrypted_content === 'string' && item.encrypted_content.length > 0;
+        if (!hasEncrypted && !hasReplayableSummaryOrContent(item)) return;
+        const key = typeof item.id === 'string' && item.id
+            ? `id:${item.id}`
+            : (hasEncrypted ? `enc:${item.encrypted_content}` : `raw:${JSON.stringify(item)}`);
+        reasoningItemsMap.set(key, item);
     }
 
     function emitReasoningDelta(key, deltaText, outEvents) {
@@ -878,10 +986,17 @@ export function createResponsesStreamDecoder({ provider = '', model = '' } = {})
             return;
         }
         if (item.type === 'reasoning') {
-            captureEncryptedItem(item);
+            captureReasoningItem(item);
             const itemPrefix = typeof item.id === 'string' && item.id ? item.id : 'reasoning';
-            for (const part of extractReasoningSummaryParts(item)) {
-                emitReasoningFull(`${itemPrefix}:${part.index}`, part.text, outEvents);
+            const summaryParts = extractReasoningSummaryParts(item);
+            if (summaryParts.length) {
+                for (const part of summaryParts) {
+                    emitReasoningFull(`${itemPrefix}:${part.index}`, part.text, outEvents);
+                }
+            } else {
+                for (const part of extractReasoningContentParts(item)) {
+                    emitReasoningFull(`${itemPrefix}:content:${part.index}`, part.text, outEvents);
+                }
             }
             return;
         }
@@ -933,13 +1048,26 @@ export function createResponsesStreamDecoder({ provider = '', model = '' } = {})
                     }
                     break;
                 }
-                case 'response.reasoning_summary_text.delta':
-                case 'response.reasoning_text.delta':
-                case 'response.reasoning.delta': {
+                case 'response.reasoning_summary_text.delta': {
                     if (typeof parsed.delta === 'string' && parsed.delta) {
                         const key = `${parsed.item_id || 'reasoning'}:${parsed.summary_index ?? 0}`;
                         emitReasoningDelta(key, parsed.delta, events);
                     }
+                    break;
+                }
+                case 'response.reasoning_text.delta':
+                case 'response.reasoning.delta': {
+                    if (typeof parsed.delta === 'string' && parsed.delta) {
+                        const key = `${parsed.item_id || 'reasoning'}:content:${parsed.content_index ?? 0}`;
+                        emitReasoningDelta(key, parsed.delta, events);
+                    }
+                    break;
+                }
+                case 'response.reasoning_text.done':
+                case 'response.reasoning.done': {
+                    const key = `${parsed.item_id || 'reasoning'}:content:${parsed.content_index ?? 0}`;
+                    const text = typeof parsed.text === 'string' ? parsed.text : '';
+                    emitReasoningFull(key, text, events);
                     break;
                 }
                 case 'response.reasoning_summary_part.added':
@@ -1005,10 +1133,17 @@ export function createResponsesStreamDecoder({ provider = '', model = '' } = {})
                         }
                         entry.completed = item.status !== 'incomplete';
                     } else if (item?.type === 'reasoning') {
-                        captureEncryptedItem(item);
+                        captureReasoningItem(item);
                         const itemPrefix = typeof item.id === 'string' && item.id ? item.id : 'reasoning';
-                        for (const part of extractReasoningSummaryParts(item)) {
-                            emitReasoningFull(`${itemPrefix}:${part.index}`, part.text, events);
+                        const summaryParts = extractReasoningSummaryParts(item);
+                        if (summaryParts.length) {
+                            for (const part of summaryParts) {
+                                emitReasoningFull(`${itemPrefix}:${part.index}`, part.text, events);
+                            }
+                        } else {
+                            for (const part of extractReasoningContentParts(item)) {
+                                emitReasoningFull(`${itemPrefix}:content:${part.index}`, part.text, events);
+                            }
                         }
                     } else if (item?.type === 'message' && Array.isArray(item.content)) {
                         for (const part of item.content) {
@@ -1082,8 +1217,8 @@ export function createResponsesStreamDecoder({ provider = '', model = '' } = {})
 
                     const providerContinuity = buildProviderContinuity({
                         provider,
-                        model: responseModel || model,
-                        encryptedReasoning: [...encryptedReasoningMap.values()],
+                        model: String(model || responseModel || ''),
+                        reasoningItems: [...reasoningItemsMap.values()],
                         callItemIds,
                     });
 
@@ -1261,7 +1396,14 @@ export function redactResponsesBodyForTrace(body) {
             return {
                 type: 'reasoning',
                 ...(item.id ? { id: item.id } : {}),
-                encrypted_content: '[encrypted reasoning omitted]',
+                ...(Array.isArray(item.summary) && item.summary.length ? { summary: item.summary } : {}),
+                ...(Array.isArray(item.content) && item.content.length ? { content: item.content } : {}),
+                ...(typeof item.encrypted_content === 'string' && item.encrypted_content
+                    ? { encrypted_content: '[encrypted reasoning omitted]' }
+                    : {}),
+                ...(typeof item.signature === 'string' && item.signature
+                    ? { signature: '[reasoning signature omitted]' }
+                    : {}),
             };
         }
         if (Array.isArray(item.content)) {

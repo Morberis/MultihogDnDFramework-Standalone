@@ -379,7 +379,7 @@ function lastUserIndex(messages) {
     return -1;
 }
 
-function chatMessages(snapshot, resolveMedia) {
+function chatMessages(snapshot, resolveMedia, { includeReasoningContinuity = false } = {}) {
     const out = [];
     for (const message of snapshot.chat?.messages || []) {
         const payload = asObject(message.payload || message);
@@ -387,12 +387,27 @@ function chatMessages(snapshot, resolveMedia) {
             const invocations = payload.extra.tool_invocations.filter(item => item?.name && item.name !== BENCH_TOOL_NAME);
             if (!invocations.length) continue;
             let content = '';
+            let intermediaryReasoning = '';
             if (out.length && out.at(-1)._isToolIntermediary) {
-                content = out.pop().content;
+                const popped = out.pop();
+                content = popped.content;
+                intermediaryReasoning = popped._reasoning || '';
             }
+            const originProvider = String(payload.extra?.api || '').trim().toLowerCase();
+            const originModel = String(payload.extra?.model || '').trim();
+            const invocationReasoning = invocations.find(inv => typeof inv.reasoning === 'string' && inv.reasoning.length > 0)?.reasoning || '';
+            const plainReasoning = invocationReasoning || intermediaryReasoning;
             out.push({
                 role: 'assistant',
                 content,
+                ...(includeReasoningContinuity && originProvider && originModel && plainReasoning ? {
+                    providerContinuity: {
+                        format: 'chat_completions',
+                        provider: originProvider,
+                        model: originModel,
+                        reasoning: plainReasoning,
+                    },
+                } : {}),
                 tool_calls: invocations.map(inv => ({
                     id: String(inv.id || inv.name || ''),
                     type: 'function',
@@ -422,15 +437,27 @@ function chatMessages(snapshot, resolveMedia) {
                 media: resolveMedia?.(message.promptMedia || message.promptImages) || [],
                 mes: [payload.mes, message.attachmentText].filter(Boolean).join('\n\n'),
             };
-        if (!text(adjusted.mes) && !adjusted.is_user) continue;
+        const isAssistant = !adjusted.is_user && !adjusted.is_system;
+        const plainReasoning = isAssistant && typeof payload.extra?.reasoning === 'string' ? payload.extra.reasoning : '';
+        if (!text(adjusted.mes) && !adjusted.is_user && !(payload.extra?.is_tool_intermediary && plainReasoning)) continue;
+        const originProvider = String(payload.extra?.api || '').trim().toLowerCase();
+        const originModel = String(payload.extra?.model || '').trim();
         out.push({
             role: adjusted.is_user ? 'user' : (adjusted.is_system ? 'system' : 'assistant'),
             content: adjusted.is_user ? String(adjusted.mes || '') : hideBenchTagTiming(adjusted.mes),
             ...(adjusted.media?.length ? { media: adjusted.media } : {}),
-            ...(payload.extra?.is_tool_intermediary ? { _isToolIntermediary: true } : {}),
+            ...(includeReasoningContinuity && isAssistant && !payload.extra?.is_tool_intermediary && originProvider && originModel && plainReasoning ? {
+                providerContinuity: {
+                    format: 'chat_completions',
+                    provider: originProvider,
+                    model: originModel,
+                    reasoning: plainReasoning,
+                },
+            } : {}),
+            ...(payload.extra?.is_tool_intermediary ? { _isToolIntermediary: true, _reasoning: plainReasoning } : {}),
         });
     }
-    return out.map(({ _isToolIntermediary, ...entry }) => entry);
+    return out.map(({ _isToolIntermediary, _reasoning, ...entry }) => entry);
 }
 
 function joinContents(items) {
@@ -457,7 +484,9 @@ export function composeNarratorMessages(promptSnapshot, options = {}) {
     if (system.length) messages.push({ role: 'system', content: joinContents(system) });
     appendLegacy('beforeHistory');
     const settings = mergeSnapshotSettings(snapshot);
-    const rawHistory = chatMessages(snapshot, options.resolveMedia);
+    const rawHistory = chatMessages(snapshot, options.resolveMedia, {
+        includeReasoningContinuity: Boolean(options.includeReasoningContinuity),
+    });
     const history = userCore.some(item => item.kind === 'cyoa') && settings.cyoaConfig?.stripOldChoicesFromPrompt !== false
         ? stripSupersededChoicesFromChatPrompt(rawHistory) : rawHistory;
     const userIndex = lastUserIndex(history);

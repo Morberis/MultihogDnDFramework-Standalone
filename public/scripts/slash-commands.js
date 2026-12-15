@@ -70,7 +70,7 @@ import { hideChatMessageRange } from './chats.js';
 import { getContext, saveMetadataDebounced } from './extensions.js';
 import { getRegexedString, regex_placement } from './extensions/regex/engine.js';
 import { is_group_generating, regenerateGroup, resetSelectedGroup, selected_group } from './group-chats.js';
-import { chat_completion_sources, MINIMAX_ENDPOINT, oai_settings, POLLINATIONS_ENDPOINT, promptManager, SILICONFLOW_ENDPOINT, ZAI_ENDPOINT } from './openai.js';
+import { chat_completion_sources, MINIMAX_ENDPOINT, oai_settings, POLLINATIONS_ENDPOINT, promptManager, selectOpenAIModel, SILICONFLOW_ENDPOINT, ZAI_ENDPOINT } from './openai.js';
 import { user_avatar } from './personas.js';
 import { addEphemeralStoppingString, chat_styles, context_presets, flushEphemeralStoppingStrings, playMessageSound, power_user } from './power-user.js';
 import { SERVER_INPUTS, textgen_types, textgenerationwebui_settings } from './textgen-settings.js';
@@ -5882,6 +5882,12 @@ function modelCallback(args, model) {
     if (modelSelectControl instanceof HTMLInputElement) {
         modelSelectControl.value = model;
         $(modelSelectControl).trigger('input');
+        !quiet && toastr.success(t`Model set to "${model}"`);
+        return model;
+    }
+
+    if (modelSelectControl.id === 'model_openai_select') {
+        selectOpenAIModel(model);
         !quiet && toastr.success(t`Model set to "${model}"`);
         return model;
     }

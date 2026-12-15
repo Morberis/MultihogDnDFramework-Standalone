@@ -1416,6 +1416,7 @@ export function addOpenRouterSignatures(messages, model) {
     }
 
     for (const message of messages) {
+        const hasExistingDetails = Array.isArray(message.reasoning_details) && message.reasoning_details.length > 0;
         const details = [];
         const addDetail = (data, id) => {
             if (typeof data !== 'string' || data.length === 0) {
@@ -1431,7 +1432,7 @@ export function addOpenRouterSignatures(messages, model) {
             details.push(detail);
         };
         if (typeof message.signature === 'string') {
-            if (enableThoughtSignatures) {
+            if (enableThoughtSignatures && !hasExistingDetails) {
                 addDetail(message.signature);
             }
             delete message.signature;
@@ -1439,12 +1440,14 @@ export function addOpenRouterSignatures(messages, model) {
         if (Array.isArray(message.tool_calls)) {
             message.tool_calls.forEach((toolCall) => {
                 if (typeof toolCall.signature === 'string') {
-                    addDetail(toolCall.signature, toolCall.id);
+                    if (!hasExistingDetails) {
+                        addDetail(toolCall.signature, toolCall.id);
+                    }
                     delete toolCall.signature;
                 }
             });
         }
-        if (details.length > 0) {
+        if (!hasExistingDetails && details.length > 0) {
             message.reasoning_details = details;
         }
     }

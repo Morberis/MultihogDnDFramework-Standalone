@@ -96,7 +96,9 @@ export function measureProviderRequest(body) {
                     type: 'reasoning',
                     ...(item.id ? { id: item.id } : {}),
                     summary: [],
-                    encrypted_content: '',
+                    ...(Array.isArray(item.content) ? { content: [] } : {}),
+                    ...(typeof item.encrypted_content === 'string' ? { encrypted_content: '' } : {}),
+                    ...(typeof item.signature === 'string' ? { signature: '' } : {}),
                 };
             }
             if (typeof item.content === 'string') texts.push(item.content);
@@ -130,6 +132,16 @@ export function measureProviderRequest(body) {
         if (typeof message.content === 'string') contentTexts.push(message.content);
         else measurePartList(Array.isArray(message.content) ? message.content : [], contentTexts, media);
         const framed = { ...message, content: '' };
+        if (Array.isArray(message.reasoning_details)) {
+            framed.reasoning_details = message.reasoning_details.map(item => {
+                if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+                return {
+                    ...item,
+                    ...(typeof item.data === 'string' ? { data: '' } : {}),
+                    ...(typeof item.signature === 'string' ? { signature: '' } : {}),
+                };
+            });
+        }
         if (Array.isArray(message.tool_calls)) {
             framed.tool_calls = message.tool_calls.map(call => {
                 if (typeof call?.function?.arguments !== 'string') return call;

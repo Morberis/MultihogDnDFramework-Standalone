@@ -212,6 +212,11 @@ export function buildGenerationProfileDraft(connection = {}) {
     }
     const effort = normalizeServerReasoningEffort(settings.reasoning_effort);
     if (effort) config.reasoning = { effort, exclude: settings.show_thoughts !== true };
+    else if (settings.show_thoughts === true) config.includeReasoning = true;
+    const toolReasoningMode = normalizeServerToolReasoningMode(settings.tool_reasoning_mode);
+    if (toolReasoningMode !== 'disabled' && settings.show_thoughts === true) {
+        config.toolReasoningMode = toolReasoningMode;
+    }
     if (source === 'openrouter') {
         const routing = {};
         if (Array.isArray(settings.openrouter_providers) && settings.openrouter_providers.length) {
@@ -505,10 +510,11 @@ function numericSetting(source, key) {
 }
 
 const SERVER_REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+const SERVER_TOOL_REASONING_MODES = new Set(['disabled', 'since_last_user', 'active_chain']);
 const COMPLETION_SAMPLER_KEYS = Object.freeze([
     'temp_openai', 'openai_max_tokens', 'pres_pen_openai', 'freq_pen_openai', 'top_p_openai',
     'top_k_openai', 'min_p_openai', 'top_a_openai', 'repetition_penalty_openai',
-    'reasoning_effort', 'show_thoughts', 'openrouter_providers', 'openrouter_allow_fallbacks',
+    'reasoning_effort', 'show_thoughts', 'tool_reasoning_mode', 'openrouter_providers', 'openrouter_allow_fallbacks',
 ]);
 const PRESET_SAMPLER_NAMES = Object.freeze({
     temp_openai: 'temperature',
@@ -541,6 +547,12 @@ export function normalizeServerReasoningEffort(value) {
     return SERVER_REASONING_EFFORTS.has(effort) ? effort : '';
 }
 
+/** Translate SillyTavern's Interleaved Thinking dropdown into the server profile contract. */
+export function normalizeServerToolReasoningMode(value) {
+    const mode = String(value || '').trim().toLowerCase();
+    return SERVER_TOOL_REASONING_MODES.has(mode) ? mode : 'disabled';
+}
+
 /** Apply a sampler preset without changing provider, model, endpoint or credentials. */
 export function applyCompletionPreset(baseConfig = {}, preset = {}) {
     const config = structuredClone(baseConfig);
@@ -555,10 +567,31 @@ export function applyCompletionPreset(baseConfig = {}, preset = {}) {
         const value = numericSetting(preset, source);
         if (value !== undefined) config[target] = value;
     }
+    const hasShowThoughts = Object.hasOwn(preset, 'show_thoughts');
+    const showThoughts = hasShowThoughts
+        ? preset.show_thoughts === true
+        : (config.includeReasoning === true || config.reasoning?.exclude === false);
     if (Object.hasOwn(preset, 'reasoning_effort')) {
         const effort = normalizeServerReasoningEffort(preset.reasoning_effort);
-        if (effort) config.reasoning = { effort, exclude: preset.show_thoughts !== true };
-        else delete config.reasoning;
+        if (effort) {
+            config.reasoning = { effort, exclude: !showThoughts };
+            delete config.includeReasoning;
+        } else {
+            delete config.reasoning;
+            if (showThoughts) config.includeReasoning = true;
+            else delete config.includeReasoning;
+        }
+    } else if (hasShowThoughts) {
+        if (config.reasoning) config.reasoning = { ...config.reasoning, exclude: !showThoughts };
+        else if (showThoughts) config.includeReasoning = true;
+        else delete config.includeReasoning;
+    }
+    if (Object.hasOwn(preset, 'tool_reasoning_mode')) {
+        const mode = normalizeServerToolReasoningMode(preset.tool_reasoning_mode);
+        if (mode !== 'disabled' && showThoughts) config.toolReasoningMode = mode;
+        else delete config.toolReasoningMode;
+    } else if (hasShowThoughts && !showThoughts) {
+        delete config.toolReasoningMode;
     }
     if (Array.isArray(preset.openrouter_providers)) {
         config.provider = { ...asObject(config.provider), order: preset.openrouter_providers.slice() };

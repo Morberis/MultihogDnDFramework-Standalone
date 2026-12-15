@@ -176,6 +176,7 @@ export async function executeNarratorJob({
 
     let messages = composeNarratorMessages(run.promptSnapshot, {
         resolveMedia: references => resolvePromptMedia(directories.root, references),
+        includeReasoningContinuity: true,
     });
     const missingStoredInvocations = [];
     for (const stored of readNarratorToolResults(repository.database, run.id)) {

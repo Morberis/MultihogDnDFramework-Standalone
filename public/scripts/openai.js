@@ -75,6 +75,7 @@ import { SlashCommand } from './slash-commands/SlashCommand.js';
 import { ARGUMENT_TYPE, SlashCommandArgument } from './slash-commands/SlashCommandArgument.js';
 import { renderTemplateAsync } from './templates.js';
 import { SlashCommandEnumValue } from './slash-commands/SlashCommandEnumValue.js';
+import { getOpenAIModelOptions, OPENAI_FALLBACK_MODELS, parseOpenAIModels } from './openai-models.js';
 import { callGenericPopup, Popup, POPUP_RESULT, POPUP_TYPE } from './popup.js';
 import { t } from './i18n.js';
 import { ToolManager } from './tool-calling.js';
@@ -108,35 +109,9 @@ const mistral_max_temp = 1.5;
 const openrouter_website_model = 'OR_Website';
 const openai_max_stop_strings = 4;
 
-const textCompletionModels = [
-    'gpt-3.5-turbo-instruct',
-    'gpt-3.5-turbo-instruct-0914',
-    'text-davinci-003',
-    'text-davinci-002',
-    'text-davinci-001',
-    'text-curie-001',
-    'text-babbage-001',
-    'text-ada-001',
-    'code-davinci-002',
-    'code-davinci-001',
-    'code-cushman-002',
-    'code-cushman-001',
-    'text-davinci-edit-001',
-    'code-davinci-edit-001',
-    'text-embedding-ada-002',
-    'text-similarity-davinci-001',
-    'text-similarity-curie-001',
-    'text-similarity-babbage-001',
-    'text-similarity-ada-001',
-    'text-search-davinci-doc-001',
-    'text-search-curie-doc-001',
-    'text-search-babbage-doc-001',
-    'text-search-ada-doc-001',
-    'code-search-babbage-code-001',
-    'code-search-ada-code-001',
-];
-
 export let model_list = [];
+let openAIModels = null;
+let openAIStatusRequest = 0;
 
 export const chat_completion_sources = {
     OPENAI: 'openai',
@@ -351,7 +326,7 @@ const default_settings = {
     ...LEGACY_PROMPT_PRESET_DEFAULTS,
     sort_models: 'alphabetically',
     group_models: false,
-    openai_model: 'gpt-5.6-terra',
+    openai_model: OPENAI_FALLBACK_MODELS[0],
     claude_model: 'claude-sonnet-5',
     google_model: 'gemini-3.7-flash',
     vertexai_model: 'gemini-3.7-flash',
@@ -511,10 +486,11 @@ function setOpenAIMessages(chat) {
         // Remove reasoning metadata from invocations if the API/model don't match
         if (Array.isArray(invocations) && invocations.length > 0) {
             invocations.forEach((invocation, index) => {
-                if (!isSameModel && (invocation.signature || invocation.reasoning)) {
+                if (!isSameModel && (invocation.signature || invocation.reasoning || invocation.reasoning_details)) {
                     const cloneInvocation = structuredClone(invocation);
                     delete cloneInvocation.signature;
                     delete cloneInvocation.reasoning;
+                    delete cloneInvocation.reasoning_details;
                     invocations[index] = cloneInvocation;
                 }
             });
@@ -815,8 +791,22 @@ async function populateChatHistory(messages, prompts, chatCompletion, type = nul
 
         if (canUseTools && Array.isArray(chatPrompt.invocations)) {
             const promptIdx = messages.indexOf(chatPrompt);
-            const reasoningIsEligible = toolReasoningMode !== tool_reasoning_modes.DISABLED
-                && promptIdx > lastUserIdx;
+            let isInActiveToolChain = false;
+            if (toolReasoningMode === tool_reasoning_modes.ACTIVE_CHAIN && promptIdx > lastUserIdx) {
+                // Active tool chain: only tool/tool-call messages trailing after the last assistant prose boundary.
+                isInActiveToolChain = true;
+                for (let idx = promptIdx + 1; idx < messages.length; idx++) {
+                    const later = messages[idx];
+                    if (later?.role === 'tool' || (later?.role === 'assistant' && Array.isArray(later.invocations))) {
+                        continue;
+                    }
+                    isInActiveToolChain = false;
+                    break;
+                }
+            }
+            const reasoningIsEligible = toolReasoningMode === tool_reasoning_modes.ACTIVE_CHAIN
+                ? isInActiveToolChain
+                : (toolReasoningMode !== tool_reasoning_modes.DISABLED && promptIdx > lastUserIdx);
             let previousAssistantReasoning = '';
             if (reasoningIsEligible) {
                 if (toolReasoningMode === tool_reasoning_modes.ACTIVE_CHAIN) {
@@ -862,7 +852,8 @@ async function populateChatHistory(messages, prompts, chatCompletion, type = nul
                 const clone = structuredClone(invocation);
                 if (!reasoningIsEligible) {
                     delete clone.reasoning;
-                } else if (previousAssistantReasoning && !clone.reasoning) {
+                    delete clone.reasoning_details;
+                } else if (previousAssistantReasoning && !clone.reasoning && !clone.reasoning_details) {
                     // Fall back to adjacent assistant-text reasoning only when the invocation has none of its own.
                     clone.reasoning = previousAssistantReasoning;
                 }
@@ -1724,22 +1715,6 @@ function saveModelList(data) {
         $('#model_openrouter_select').val(oai_settings.openrouter_model).trigger('change');
     }
 
-    if (oai_settings.chat_completion_source == chat_completion_sources.OPENAI) {
-        $('#openai_external_category').empty();
-        model_list.forEach((model) => {
-            $('#openai_external_category').append(
-                $('<option>', {
-                    value: model.id,
-                    text: model.id,
-                }));
-        });
-        // If the selected model is not in the list, revert to default
-        if (oai_settings.show_external_models) {
-            const model = model_list.findIndex((model) => model.id == oai_settings.openai_model) !== -1 ? oai_settings.openai_model : default_settings.openai_model;
-            $('#model_openai_select').val(model).trigger('change');
-        }
-    }
-
     if (oai_settings.chat_completion_source == chat_completion_sources.CUSTOM) {
         $('.model_custom_select').empty();
         $('.model_custom_select').append('<option value="">None</option>');
@@ -2458,6 +2433,10 @@ export async function createGenerationParameters(settings, model, type, messages
         generate_data.stop = getCustomStoppingStrings(); // Claude shouldn't have limits on stop strings.
     }
 
+    if (interleaved_reasoning_providers.includes(settings.chat_completion_source)) {
+        generate_data.tool_reasoning_mode = getEffectiveToolReasoningMode(settings);
+    }
+
     if (settings.chat_completion_source === chat_completion_sources.OPENROUTER) {
         generate_data.top_k = Number(settings.top_k_openai);
         generate_data.min_p = Number(settings.min_p_openai);
@@ -2998,8 +2977,10 @@ class Message {
             },
             ...(includeSignature && i.signature ? { signature: i.signature } : {}),
         }));
+        const rawReasoningDetails = invocations.find(i => Array.isArray(i.reasoning_details) && i.reasoning_details.length > 0)?.reasoning_details || null;
+        this.reasoning_details = includeReasoning && rawReasoningDetails ? structuredClone(rawReasoningDetails) : null;
         const fallbackReasoning = invocations.find(i => typeof i.reasoning === 'string' && i.reasoning.length > 0)?.reasoning || null;
-        this.reasoning = includeReasoning ? fallbackReasoning : null;
+        this.reasoning = includeReasoning && !this.reasoning_details ? fallbackReasoning : null;
         this.tokens = await tokenHandler.countAsync({
             role: this.role,
             tool_calls: JSON.stringify(this.tool_calls),
@@ -3245,7 +3226,8 @@ class MessageCollection {
                     ...(message.tool_calls && { tool_calls: message.tool_calls }),
                     ...(message.role === 'tool' && { tool_call_id: message.identifier }),
                     ...(message.signature && { signature: message.signature }),
-                    ...(message.reasoning && { reasoning: message.reasoning }),
+                    ...(message.reasoning_details && { reasoning_details: message.reasoning_details }),
+                    ...(message.reasoning && !message.reasoning_details && { reasoning: message.reasoning }),
                 });
             }
             return acc;
@@ -3497,7 +3479,8 @@ export class ChatCompletion {
                     ...(item.tool_calls ? { tool_calls: item.tool_calls } : {}),
                     ...(item.role === 'tool' ? { tool_call_id: item.identifier } : {}),
                     ...(item.signature ? { signature: item.signature } : {}),
-                    ...(item.reasoning ? { reasoning: item.reasoning } : {}),
+                    ...(item.reasoning_details ? { reasoning_details: item.reasoning_details } : {}),
+                    ...(item.reasoning && !item.reasoning_details ? { reasoning: item.reasoning } : {}),
                 };
                 chat.push(message);
             } else {
@@ -3731,7 +3714,7 @@ function loadOpenAISettings(data, settings) {
 
     $(`#settings_preset_openai option[value="${openai_setting_names[oai_settings.preset_settings_openai]}"]`).prop('selected', true);
     $('#bind_preset_to_connection').prop('checked', oai_settings.bind_preset_to_connection);
-    $('#openai_external_category').toggle(oai_settings.show_external_models);
+    renderOpenAIModelOptions();
     $('.reverse_proxy_warning').toggle(oai_settings.reverse_proxy !== '');
 
     // Don't display Service Account JSON in textarea - it's stored in backend secrets
@@ -3758,7 +3741,28 @@ function setToolReasoningControls() {
     $('#openrouter_interleaved_thinking_disabled_hint').toggle(!isEnabled);
 }
 
+function renderOpenAIModelOptions(savedModel = oai_settings.openai_model) {
+    const { ids, selected } = getOpenAIModelOptions(openAIModels, savedModel);
+    const group = document.getElementById('openai_external_category');
+    group.replaceChildren(...ids.map(id => new Option(id, id, false, id === selected)));
+    $('#model_openai_select').val(selected);
+}
+
+/**
+ * Select an exact OpenAI model ID, including IDs outside the current catalog.
+ * @param {string} model OpenAI model ID
+ */
+export function selectOpenAIModel(model) {
+    renderOpenAIModelOptions(model);
+    $('#model_openai_select').trigger('change');
+}
+
 async function getStatusOpen() {
+    const source = oai_settings.chat_completion_source;
+    const isOpenAI = source === chat_completion_sources.OPENAI;
+    const requestId = isOpenAI ? ++openAIStatusRequest : 0;
+    const signal = abortStatusCheck.signal;
+    const isCurrentOpenAIRequest = () => !signal.aborted && source === oai_settings.chat_completion_source && requestId === openAIStatusRequest;
     const noValidateSources = [
         chat_completion_sources.CLAUDE,
         chat_completion_sources.AI21,
@@ -3804,6 +3808,7 @@ async function getStatusOpen() {
     ];
     if (oai_settings.reverse_proxy && validateProxySources.includes(oai_settings.chat_completion_source)) {
         await validateReverseProxy();
+        if (isOpenAI && !isCurrentOpenAIRequest()) return;
     }
 
     if (oai_settings.chat_completion_source === chat_completion_sources.CUSTOM) {
@@ -3844,7 +3849,7 @@ async function getStatusOpen() {
             method: 'POST',
             headers: getRequestHeaders(),
             body: JSON.stringify(data),
-            signal: abortStatusCheck.signal,
+            signal,
             cache: 'no-cache',
         });
 
@@ -3854,7 +3859,15 @@ async function getStatusOpen() {
 
         const responseData = await response.json();
 
-        if ('data' in responseData && Array.isArray(responseData.data)) {
+        if (isOpenAI) {
+            if (!isCurrentOpenAIRequest()) return;
+            openAIModels = parseOpenAIModels(responseData);
+            model_list = openAIModels ?? [];
+            renderOpenAIModelOptions();
+            if (!openAIModels) {
+                throw new Error('OpenAI model list unavailable');
+            }
+        } else if ('data' in responseData && Array.isArray(responseData.data)) {
             saveModelList(responseData.data);
         }
         if (!('error' in responseData)) {
@@ -3864,6 +3877,12 @@ async function getStatusOpen() {
             setOnlineStatus(t`Status check bypassed`);
         }
     } catch (error) {
+        if (isOpenAI) {
+            if (!isCurrentOpenAIRequest()) return;
+            openAIModels = null;
+            model_list = [];
+            renderOpenAIModelOptions();
+        }
         console.error(error);
 
         if (!canBypass) {
@@ -4160,6 +4179,8 @@ function onSettingsPresetChange() {
             if (preset[key] !== undefined) {
                 if (isCheckbox) {
                     updateCheckbox(selector, preset[key]);
+                } else if (setting === 'openai_model') {
+                    renderOpenAIModelOptions(preset[key]);
                 } else {
                     updateInput(selector, preset[key]);
                 }
@@ -4219,6 +4240,7 @@ async function onModelChange() {
     }
 
     if ($(this).is('#model_openai_select')) {
+        if (!value) return;
         console.log('OpenAI model changed to', value);
         oai_settings.openai_model = value;
     }
@@ -4646,6 +4668,14 @@ async function onConnectButtonClick(e) {
         }
 
         if (!secret_state[config.key] && (!config.proxy || !oai_settings.reverse_proxy) && !config.keyless) {
+            if (oai_settings.chat_completion_source === chat_completion_sources.OPENAI) {
+                ++openAIStatusRequest;
+                openAIModels = null;
+                model_list = [];
+                renderOpenAIModelOptions();
+                setOnlineStatus('no_connection');
+                resultCheckStatus();
+            }
             console.log(`No secret key saved for ${oai_settings.chat_completion_source}`);
             return;
         }
@@ -4660,11 +4690,8 @@ function toggleChatCompletionForms() {
     if (oai_settings.chat_completion_source == chat_completion_sources.CLAUDE) {
         $('#model_claude_select').trigger('change');
     } else if (oai_settings.chat_completion_source == chat_completion_sources.OPENAI) {
-        if (oai_settings.show_external_models && (!Array.isArray(model_list) || model_list.length == 0)) {
-            // Wait until the models list is loaded so that we could show a proper saved model
-        } else {
-            $('#model_openai_select').trigger('change');
-        }
+        renderOpenAIModelOptions();
+        $('#model_openai_select').trigger('change');
     } else if (oai_settings.chat_completion_source == chat_completion_sources.MAKERSUITE) {
         $('#model_google_select').trigger('change');
     } else if (oai_settings.chat_completion_source == chat_completion_sources.VERTEXAI) {
@@ -5207,12 +5234,6 @@ export function initOpenAI() {
         });
     }
 
-    $('#openai_show_external_models').on('input', function () {
-        oai_settings.show_external_models = !!$(this).prop('checked');
-        $('#openai_external_category').toggle(oai_settings.show_external_models);
-        saveSettingsDebounced();
-    });
-
     $('#openai_proxy_access_key').on('input', function () {
         oai_settings.proxy_password = String($(this).val());
         saveSettingsDebounced();
@@ -5411,6 +5432,14 @@ export function initOpenAI() {
     $('#api_button_openai').on('click', onConnectButtonClick);
     $('#openai_reverse_proxy').on('input', onReverseProxyInput);
     $('#model_openai_select').on('change', onModelChange);
+    $('#openai_refresh_models').on('click', onConnectButtonClick);
+    $('#openai_custom_model').on('click', async () => {
+        const input = await Popup.show.input(t`OpenAI model ID`, '', oai_settings.openai_model);
+        const model = input?.trim();
+        if (model) {
+            selectOpenAIModel(model);
+        }
+    });
     $('#model_claude_select').on('change', onModelChange);
     $('#model_google_select').on('change', onModelChange);
     $('#model_vertexai_select').on('change', onModelChange);

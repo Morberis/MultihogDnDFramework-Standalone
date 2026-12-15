@@ -19,8 +19,15 @@ import {
     decodeResponsesJsonPayload,
     parseSseFrameWithEvent,
     redactResponsesBodyForTrace,
-    stripProviderContinuityFromMessages,
 } from '../openai-responses-adapter.js';
+import {
+    buildChatReasoningContinuity,
+    collectReasoningDetails,
+    extractVisibleReasoningFromDetails,
+    prepareChatCompletionMessages,
+    redactChatMessagesForTrace,
+    shouldCaptureChatReasoningContinuity,
+} from '../chat-reasoning-replay.js';
 
 const PROVIDER_CHAT_URLS = Object.freeze({
     openai: 'https://api.openai.com/v1/chat/completions',
@@ -219,7 +226,8 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
             topK: config.top_k,
             responseFormat: responseFormat || config.response_format,
             reasoning,
-            includeReasoning: config.includeReasoning ?? (reasoning.exclude !== undefined ? !reasoning.exclude : false),
+            includeReasoning: config.includeReasoning ?? (reasoning.exclude !== undefined ? !reasoning.exclude : undefined),
+            toolReasoningMode: config.toolReasoningMode ?? config.tool_reasoning_mode,
             verbosity: config.verbosity,
             openrouterProvider: config.provider,
         });
@@ -239,7 +247,11 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
             },
         };
     }
-    const cleanMessages = stripProviderContinuityFromMessages(messages || []);
+    const cleanMessages = prepareChatCompletionMessages(messages || [], {
+        provider,
+        model,
+        config,
+    });
     const body = {
         model,
         messages: cleanMessages,
@@ -304,10 +316,24 @@ export function extractCompletionText(content) {
     return '';
 }
 
+function redactReasoningDetailsSecrets(details, secrets) {
+    if (!Array.isArray(details) || !details.length) return [];
+    return details.map(item => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+        const copy = { ...item };
+        if (typeof copy.text === 'string') copy.text = redactSecrets(copy.text, secrets);
+        if (typeof copy.summary === 'string') copy.summary = redactSecrets(copy.summary, secrets);
+        return copy;
+    });
+}
+
 function completionEvents(message, finishReason) {
     const events = [];
     const text = extractCompletionText(message?.content);
-    const reasoning = String(message?.reasoning_content || message?.reasoning || '');
+    const rawReasoning = message?.reasoning_content || message?.reasoning || '';
+    const reasoning = rawReasoning
+        ? String(rawReasoning)
+        : extractVisibleReasoningFromDetails(message?.reasoning_details);
     if (text) events.push({ type: 'delta', text });
     if (reasoning) events.push({ type: 'reasoning', text: reasoning });
     for (const call of message?.tool_calls || []) {
@@ -409,17 +435,7 @@ export function providerRequestTrace(request, prepared, secrets = {}) {
             body: redactResponsesBodyForTrace(body),
         }, secrets);
     }
-    const messages = body.messages?.map(message => Array.isArray(message.content) ? {
-        ...message,
-        content: message.content.map(part => {
-            if (part?.type === 'input_audio') return { type: part.type, input_audio: { format: part.input_audio?.format, data: '[inline audio omitted]' } };
-            const key = part?.type;
-            if (['image_url', 'video_url'].includes(key) && String(part[key]?.url).startsWith('data:')) {
-                return { ...part, [key]: { ...part[key], url: '[inline media omitted]' } };
-            }
-            return part;
-        }),
-    } : message);
+    const messages = redactChatMessagesForTrace(body.messages);
     return redactSecrets({
         purpose: String(request?.purpose || 'generation'),
         runId: request?.runId || null,
@@ -680,7 +696,32 @@ export function createProviderDispatcher({
                     }
                     const message = payload?.choices?.[0]?.message || {};
                     completed = true;
-                    for (const event of completionEvents(message, payload?.choices?.[0]?.finish_reason)) yield redactCompletionEvent(event, secrets);
+                    const msgReasoningContent = typeof message.reasoning_content === 'string' ? message.reasoning_content : '';
+                    const msgReasoning = typeof message.reasoning === 'string' ? message.reasoning : '';
+                    const continuity = shouldCaptureChatReasoningContinuity({
+                        provider: prepared.publicRequest.provider,
+                        config: profile.config,
+                        reasoningDetails: message.reasoning_details,
+                    })
+                        ? buildChatReasoningContinuity({
+                            provider: prepared.publicRequest.provider,
+                            model: prepared.publicRequest.model,
+                            reasoningDetails: redactReasoningDetailsSecrets(message.reasoning_details, secrets),
+                            reasoning: redactSecrets(msgReasoningContent || msgReasoning, secrets),
+                            reasoningField: msgReasoningContent ? 'reasoning_content' : (msgReasoning ? 'reasoning' : undefined),
+                        })
+                        : null;
+                    for (const event of completionEvents(message, payload?.choices?.[0]?.finish_reason)) {
+                        if (event.type === 'done') {
+                            yield {
+                                type: 'done',
+                                finishReason: redactSecrets(event.finishReason, secrets),
+                                ...(continuity ? { providerContinuity: continuity } : {}),
+                            };
+                        } else {
+                            yield redactCompletionEvent(event, secrets);
+                        }
+                    }
                     return;
                 }
                 if (prepared.apiFormat === OPENAI_API_FORMATS.RESPONSES) {
@@ -753,6 +794,10 @@ export function createProviderDispatcher({
                 }
                 let toolCalls = [];
                 let streamedText = false;
+                let streamedReasoning = false;
+                let reasoningDetails = [];
+                let rawReasoning = '';
+                let reasoningField;
                 const redactText = createStreamRedactor(secrets);
                 const redactReasoning = createStreamRedactor(secrets);
                 function* finish(finishReason) {
@@ -761,7 +806,24 @@ export function createProviderDispatcher({
                     if (text) yield { type: 'delta', text };
                     if (reasoning) yield { type: 'reasoning', text: reasoning };
                     for (const call of toolCalls.filter(item => item.name)) yield redactCompletionEvent({ type: 'tool_call', ...call }, secrets);
-                    yield { type: 'done', finishReason: redactSecrets(finishReason, secrets) };
+                    const continuity = shouldCaptureChatReasoningContinuity({
+                        provider: prepared.publicRequest.provider,
+                        config: profile.config,
+                        reasoningDetails,
+                    })
+                        ? buildChatReasoningContinuity({
+                            provider: prepared.publicRequest.provider,
+                            model: prepared.publicRequest.model,
+                            reasoningDetails: redactReasoningDetailsSecrets(reasoningDetails, secrets),
+                            reasoning: redactSecrets(rawReasoning, secrets),
+                            reasoningField,
+                        })
+                        : null;
+                    yield {
+                        type: 'done',
+                        finishReason: redactSecrets(finishReason, secrets),
+                        ...(continuity ? { providerContinuity: continuity } : {}),
+                    };
                 }
                 if (sink && response.body) observation = observeProviderUsage(response.body, record);
                 for await (const payload of readSse(observation || response, touch)) {
@@ -771,27 +833,61 @@ export function createProviderDispatcher({
                         return;
                     }
                     verifyCompletionPayload(payload, secrets);
-                    const delta = payload?.choices?.[0]?.delta || {};
+                    const choice = payload?.choices?.[0] || {};
+                    const delta = choice.delta || {};
                     const deltaText = extractCompletionText(delta.content);
                     if (deltaText) {
                         streamedText = true;
                         const text = redactText(deltaText);
                         if (text) yield { type: 'delta', text };
                     }
-                    const nextReasoning = delta.reasoning_content || delta.reasoning;
+                    if (Array.isArray(delta.reasoning_details) && delta.reasoning_details.length) {
+                        reasoningDetails = collectReasoningDetails(reasoningDetails, delta.reasoning_details);
+                    }
+                    const hasReasoningContent = typeof delta.reasoning_content === 'string' && delta.reasoning_content.length > 0;
+                    const hasPlainReasoning = typeof delta.reasoning === 'string' && delta.reasoning.length > 0;
+                    if (hasReasoningContent) {
+                        if (!reasoningField) reasoningField = 'reasoning_content';
+                        rawReasoning += delta.reasoning_content;
+                    } else if (hasPlainReasoning) {
+                        if (!reasoningField) reasoningField = 'reasoning';
+                        rawReasoning += delta.reasoning;
+                    }
+                    const nextReasoning = hasReasoningContent
+                        ? delta.reasoning_content
+                        : (hasPlainReasoning ? delta.reasoning : extractVisibleReasoningFromDetails(delta.reasoning_details));
                     if (nextReasoning) {
+                        streamedReasoning = true;
                         const text = redactReasoning(String(nextReasoning));
                         if (text) yield { type: 'reasoning', text };
                     }
                     if (delta.tool_calls?.length) {
                         toolCalls = collectToolCalls(toolCalls, delta.tool_calls);
                     }
-                    const finishReason = payload?.choices?.[0]?.finish_reason;
+                    const finishReason = choice.finish_reason;
                     if (finishReason) {
                         completed = true;
                         if (!streamedText) {
-                            const messageText = extractCompletionText(payload?.choices?.[0]?.message?.content);
+                            const messageText = extractCompletionText(choice.message?.content);
                             if (messageText) yield { type: 'delta', text: redactSecrets(messageText, secrets) };
+                        }
+                        if (!reasoningDetails.length && Array.isArray(choice.message?.reasoning_details) && choice.message.reasoning_details.length) {
+                            reasoningDetails = collectReasoningDetails(reasoningDetails, choice.message.reasoning_details);
+                        }
+                        if (!rawReasoning) {
+                            const msgReasoningContent = typeof choice.message?.reasoning_content === 'string' ? choice.message.reasoning_content : '';
+                            const msgReasoning = typeof choice.message?.reasoning === 'string' ? choice.message.reasoning : '';
+                            if (msgReasoningContent) {
+                                rawReasoning = msgReasoningContent;
+                                reasoningField = 'reasoning_content';
+                            } else if (msgReasoning) {
+                                rawReasoning = msgReasoning;
+                                reasoningField = 'reasoning';
+                            }
+                        }
+                        if (!streamedReasoning) {
+                            const fallbackReasoning = rawReasoning || extractVisibleReasoningFromDetails(choice.message?.reasoning_details);
+                            if (fallbackReasoning) yield { type: 'reasoning', text: redactSecrets(fallbackReasoning, secrets) };
                         }
                         yield* finish(finishReason);
                         return;
