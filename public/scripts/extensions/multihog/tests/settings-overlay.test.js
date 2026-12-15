@@ -34,7 +34,7 @@ describe('settings overlay', () => {
         expect(style).toContain('background: transparent;');
     });
 
-    it('locks Dark/Light settings chrome with a General & Visuals tab toggle', () => {
+    it('locks Dark/Light settings chrome with a General & UI tab toggle', () => {
         expect(overlaySource).toContain('installAppearanceToggle');
         expect(overlaySource).toContain('settingsOverlayAppearance');
         expect(overlaySource).toContain('rt-so-mode-dark');
@@ -51,6 +51,7 @@ describe('settings overlay', () => {
         [
             "id: 'general'",
             "id: 'connections'",
+            "id: 'portraits'",
             "id: 'gamesystems'",
             "id: 'statetracker'",
             "id: 'agent'",
@@ -67,7 +68,7 @@ describe('settings overlay', () => {
         expect(worldIdx).toBeGreaterThan(mapIdx);
         expect(overlaySource.indexOf("id: 'help'")).toBeGreaterThan(overlaySource.indexOf("id: 'companion'"));
 
-        expect(overlaySource).toContain("label: 'General & Visuals'");
+        expect(overlaySource).toContain("label: 'General & UI'");
         expect(overlaySource).toContain("label: 'Persistent Maps'");
         expect(overlaySource).toContain('match: /Persistent Maps/i');
         expect(indexSource).toContain('initSettingsOverlay(settingsHtml');
@@ -83,6 +84,12 @@ describe('settings overlay', () => {
         // Guard against the broken comma-concat form that matched the whole settings root.
         expect(indexSource).not.toContain('settingsDrawerRoot} .inline-drawer-toggle');
         expect(indexSource).toContain("closest('input, select, textarea, button, a, label.checkbox_label')");
+    });
+
+    it('keeps the native toggle from swapping icons in overlay-managed drawers', () => {
+        const appSource = readFileSync(new URL('../../../../script.js', import.meta.url), 'utf8');
+        expect(overlaySource).toContain("overlay.setAttribute('data-custom-inline-drawers', '')");
+        expect(appSource).toMatch(/\$\(document\)\.on\('click', '\.inline-drawer-toggle', async function \(e\) \{\s*if \(this\.closest\('\[data-custom-inline-drawers\]'\)/);
     });
 
     it('adds a keyword search field that filters settings across tabs', () => {

@@ -2,15 +2,15 @@
     <div class="inline-drawer">
         <div class="inline-drawer-toggle inline-drawer-header">
             <b>Multihog D&D Framework</b>
-            <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+            <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
         </div>
         <div class="inline-drawer-content">
             <!-- SUB-DRAWER 1: GENERAL SETTINGS -->
             <div class="inline-drawer">
                 <div class="inline-drawer-toggle inline-drawer-header">
                     <i class="fa-solid fa-gears" style="margin-right: 8px; opacity: 0.7;"></i>
-                    <b>General & Visuals</b>
-                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                    <b>General &amp; UI</b>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
                 <div class="inline-drawer-content">
                     <div class="rt-so-update-card">
@@ -227,277 +227,6 @@
                         </div>
                     </div>
 
-                    <div class="inline-drawer">
-                        <div class="inline-drawer-toggle inline-drawer-header">
-                            <i class="fa-solid fa-image" style="margin-right: 6px; opacity: 0.65;"></i>
-                            <b>Portraits and Location Images</b>
-                            <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
-                        </div>
-                        <div class="inline-drawer-content">
-                            <div id="rpg_portrait_config_block" class="flex-container flexFlowColumn gap-1">
-                            <div class="flex-container flexFlowColumn gap-1" style="margin-bottom: 8px;">
-                                <b style="font-size: 0.85em;">Generator Backend</b>
-                            <div style="display: flex; align-items: center; gap: 8px; padding-left: 4px; margin-top: 4px;">
-                                <label for="rpg_portrait_generator_source" style="font-size: 0.82em; opacity: 0.75; white-space: nowrap;">Generator Source
-                                    <i class="fa-solid fa-circle-question interactable"
-                                        title="Choose Pollinations.ai or use the provider configured in the Image Generation extension."></i>
-                                </label>
-                                <select id="rpg_portrait_generator_source" class="text_pole" style="font-size: 0.82em; padding: 2px 4px; height: 24px; flex: 1; min-width: 0;">
-                                    <option value="native">Image Generation extension</option>
-                                    <option value="pollinations">Pollinations.ai</option>
-                                </select>
-                                <button id="multihog_image_jobs" type="button" class="menu_button" style="white-space: nowrap; flex: 0 0 auto;">Image jobs</button>
-                            </div>
-
-                            <div id="rpg_tracker_native_group" style="display: none;">
-                                <button id="multihog_open_image_generation" type="button" class="menu_button interactable rt-settings-shortcut-button">
-                                    <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Configure Provider &amp; Model in Image Generation Extension
-                                </button>
-                            </div>
-                            <div id="rpg_tracker_pollinations_group" style="display: none; margin-bottom: 6px; padding-left: 4px;">
-                                <label style="font-size: 0.82em; opacity: 0.75; display: block; margin-bottom: 3px;">Pollinations API Key
-                                    <i class="fa-solid fa-circle-question interactable"
-                                        title="Why Pollinations? Pollinations.ai offers image generation models (like Flux and ZImage) via API keys linked to a GitHub account. It operates on a pay-as-you-go / quest system. It only requires a GitHub account to get a permanent API key."></i>
-                                </label>
-                                <input id="rpg_tracker_pollinations_key" type="password" class="text_pole" placeholder="sk_… or pk_…" autocomplete="off" style="font-size: 0.85em;" />
-                                <small style="opacity:0.65;">Stored by SillyTavern's server secret authority; never saved in Multihog settings.</small>
-                                <div style="font-size: 0.72em; opacity: 0.5; margin-top: 2px;">
-                                    API key from <a href="https://enter.pollinations.ai/#keys" target="_blank" style="color: #7ec8e3;">enter.pollinations.ai</a>. Requires a GitHub account.
-                                </div>
-                            </div>
-                            </div>
-
-                            <div class="flex-container flexFlowColumn gap-1" style="margin-bottom: 8px;">
-                                <b style="font-size: 0.85em;">Where Images Appear</b>
-                            <label class="checkbox_label">
-                                <input id="rpg_tracker_enable_portraits" type="checkbox" />
-                                <span>Enable Portraits in Tracker</span>
-                                <i class="fa-solid fa-circle-question interactable"
-                                    title="Show portrait thumbnails on Character and Party cards. Per-chat: each campaign retains its own portraits. Drag &amp; drop an image onto any portrait box, or click to paste a URL."></i>
-                            </label>
-
-                            <label class="checkbox_label" style="padding-left: 4px;">
-                                <input id="rpg_tracker_npc_portraits" type="checkbox" />
-                                <span>Show NPC Portraits <small>in the Lorebook Agent</small></span>
-                                <i class="fa-solid fa-circle-question interactable"
-                                    title="When disabled, the Lorebook Agent NPCs section uses the compact list view (like Events/Locations) and NPC portrait auto-generation is turned off. The NPC/PC Manager on the NPCs header remains available."></i>
-                            </label>
-
-                            <label class="checkbox_label">
-                                <input id="rpg_tracker_portrait_auto_apply_location_background" type="checkbox" />
-                                <span>Use the current location image as the chat background</span>
-                            </label>
-                            </div>
-
-                            <div class="flex-container flexFlowColumn gap-1" style="margin-bottom: 8px;">
-                                <b style="font-size: 0.85em;">Portrait Auto-Generation &amp; Lookback</b>
-                            <small style="display: block; padding-left: 4px; font-size: 0.78em; opacity: 0.6; margin-top: 2px;">Auto-generate for:</small>
-                            <label class="checkbox_label" style="padding-left: 4px;">
-                                <input id="rpg_tracker_portrait_auto_player" type="checkbox" />
-                                <span>Player character</span>
-                                <i class="fa-solid fa-circle-question interactable"
-                                    title="Automatically generates a portrait for a newly created player character without one. Party members have their own setting."></i>
-                            </label>
-                            <label class="checkbox_label" style="padding-left: 4px;">
-                                <input id="rpg_tracker_portrait_auto_party" type="checkbox" />
-                                <span>Party members</span>
-                                <i class="fa-solid fa-circle-question interactable"
-                                    title="When enabled, portraits will be automatically generated in the background for new party members added to the PARTY block if they don't already have one. Does not include the linked Player Character."></i>
-                            </label>
-                            <label class="checkbox_label" style="padding-left: 4px;">
-                                <input id="rpg_tracker_portrait_auto_enemies" type="checkbox" />
-                                <span>Combat enemies</span>
-                                <i class="fa-solid fa-circle-question interactable"
-                                    title="When enabled, portraits will be automatically generated in the background for new combatants in the COMBAT block if they are not in the party and don't already have one."></i>
-                            </label>
-                            <label class="checkbox_label" style="padding-left: 4px;">
-                                <input id="rpg_tracker_portrait_auto_npcs" type="checkbox" />
-                                <span>Lorebook NPCs</span>
-                                <i class="fa-solid fa-circle-question interactable"
-                                    title="When enabled, portraits will be automatically generated in the background for new NPCs created or updated in the lorebook if they don't already have one."></i>
-                            </label>
-
-                            <label class="checkbox_label" style="padding-left: 4px;">
-                                <input id="rpg_tracker_portrait_use_story_lookback" type="checkbox" />
-                                <span>Use Story Lookback When Generating Portraits</span>
-                                <i class="fa-solid fa-circle-question interactable"
-                                    title="When enabled, portrait prompts include recent chat messages plus broader story context. When disabled, prompts are built only from the NPC or PC card itself (State Memo block and/or character card description, or the NPC lorebook entry). Location images always include recent story context and are not affected by this toggle."></i>
-                            </label>
-                            <div id="rpg_tracker_portrait_story_lookback_row" style="padding-left: 4px; transition: opacity 0.2s; opacity: 0.35; pointer-events: none;">
-                                <label style="font-size: 0.82em; opacity: 0.75; display: block; margin-bottom: 3px;">Story lookback messages
-                                    <i class="fa-solid fa-circle-question interactable"
-                                        title="Number of recent SillyTavern chat messages to include when generating portrait prompts."></i>
-                                </label>
-                                <input id="rpg_tracker_portrait_story_lookback" type="text" inputmode="numeric" pattern="[0-9]*" min="0" max="100" class="text_pole" value="5" style="font-size: 0.85em; max-width: 72px;" />
-                            </div>
-                            </div>
-
-                            <div class="flex-container flexFlowColumn gap-1" style="margin-bottom: 8px;">
-                                <b style="font-size: 0.85em;">Resolutions &amp; Prompt Behavior</b>
-                            <label class="checkbox_label" style="padding-left: 4px;">
-                                <input id="rpg_tracker_portrait_skip_prompt" type="checkbox" />
-                                <span>Skip Prompt Edit Dialog</span>
-                                <i class="fa-solid fa-circle-question interactable"
-                                    title="When enabled, clicking 'AI Generate' will instantly generate and apply the portrait in the background without opening the confirmation/prompt editor dialog first."></i>
-                            </label>
-
-                            <label class="checkbox_label" style="padding-left: 4px;">
-                                <input id="rpg_tracker_hide_image_gen_toasts" type="checkbox" />
-                                <span>Hide Image Generation Toasts</span>
-                                <i class="fa-solid fa-circle-question interactable"
-                                    title="Suppress progress and success notifications from portrait and location AI auto-generation. Errors and warnings still appear."></i>
-                            </label>
-                            </div>
-
-                            <small style="display: block; padding-left: 4px; font-size: 0.78em; opacity: 0.6; margin-top: 10px;">Location Images &amp; Visualization</small>
-                            <div id="rpg_loc_images_settings_block" class="rt-loc-settings-block flex-container flexFlowColumn gap-1" style="padding-left: 4px;">
-                                <div class="rt-loc-settings-intro">
-                                    Scene art in the Lorebook Agent — location tree thumbnails, wide detail images, and Visuals/Map. Off by default.
-                                </div>
-                                <div id="rpg_loc_images_standard_group" class="rt-loc-settings-section">
-                                    <div id="rpg_loc_images_standard_core">
-                                        <label class="checkbox_label">
-                                            <input id="rpg_tracker_location_images" type="checkbox" />
-                                            <span>Show Location Images</span>
-                                            <i class="fa-solid fa-circle-question interactable"
-                                                title="Master toggle for location scene art in the Lorebook Agent — thumbnails on the Locations tree, detail view with wide scene art, drag &amp; drop upload, and Visuals/Map in the agent panel. Also enabled automatically with Real-Time Visualization Mode or Auto-Generate Locations."></i>
-                                        </label>
-                                        <label class="checkbox_label">
-                                            <input id="rpg_tracker_portrait_auto_locations" type="checkbox" />
-                                            <span>Auto-Generate Locations</span>
-                                            <i class="fa-solid fa-circle-question interactable"
-                                                title="When enabled (and Real-Time Visualization Mode is off), scene images are auto-generated in the background for new location entries that do not already have an image. Also turns on Show Location Images. Disabled while Real-Time Visualization Mode is on."></i>
-                                        </label>
-                                        <label class="checkbox_label">
-                                            <input id="rpg_portrait_location_include_present_npcs" type="checkbox" />
-                                            <span>Include Present NPCs in Location Scene Prompts</span>
-                                            <i class="fa-solid fa-circle-question interactable"
-                                                title="When enabled, NPCs whose names appear in the most recent narrator output (Present-Now name scanner — first/last name only, not Lorebook Agent keys) are injected into location image prompts. The linked Player Character is always included. The Location Scene Prompt also instructs the model to include minor characters from recent narrator output even when they are not in that block. Locked on while Real-Time Visualization Mode is active."></i>
-                                        </label>
-                                    </div>
-                                </div>
-                                <div id="rpg_loc_images_realtime_group" class="rt-loc-settings-section rt-loc-realtime-feature">
-                                    <div class="rt-loc-realtime-feature-header">
-                                        <div class="rt-loc-realtime-feature-icon" aria-hidden="true">✨</div>
-                                        <div class="rt-loc-realtime-feature-titles">
-                                            <div class="rt-loc-realtime-feature-title-row">
-                                                <span class="rt-loc-realtime-feature-title">Real-Time Visualization Mode</span>
-                                                <span id="rpg_loc_realtime_badge" class="rt-loc-realtime-badge" style="display: none;">LIVE</span>
-                                            </div>
-                                            <div class="rt-loc-realtime-feature-tagline">Dynamic scene art that follows your story as you play</div>
-                                        </div>
-                                    </div>
-                                    <div id="rpg_loc_realtime_active_note" class="rt-loc-realtime-active-note" style="display: none;"></div>
-                                    <label class="checkbox_label rt-loc-realtime-enable-label">
-                                        <input id="rpg_tracker_portrait_auto_scene_view" type="checkbox" />
-                                        <span>Enable Real-Time Visualization Mode</span>
-                                        <i class="fa-solid fa-circle-question interactable"
-                                            title="When on, location scene art is generated from Visuals/Map using current chat context and characters present. Choose a trigger below: on location enter, on location change, or every N outputs (still regenerates on location change). Also turns on Show Location Images (locked on until this is off). Auto-Generate Locations is disabled."></i>
-                                    </label>
-                                    <div id="rpg_loc_realtime_trigger_group" class="rt-loc-realtime-trigger-group" style="display: none;">
-                                        <label class="rt-loc-realtime-trigger-label">Generate scene art</label>
-                                        <select id="rpg_tracker_portrait_realtime_trigger" class="text_pole rt-loc-realtime-trigger-select">
-                                            <option value="location_enter">On location enter (once per place)</option>
-                                            <option value="location_change">On location change (including revisits)</option>
-                                            <option value="every_n_outputs">Every N outputs (+ on location change)</option>
-                                        </select>
-                                        <div id="rpg_loc_realtime_every_n_wrap" class="rt-loc-realtime-every-n flex-container gap-1" style="display: none;">
-                                            <span>Every</span>
-                                            <input id="rpg_tracker_portrait_realtime_every_n" type="number" class="text_pole" min="1" step="1" value="1" />
-                                            <span>chat output(s)</span>
-                                            <i class="fa-solid fa-circle-question interactable"
-                                                title="While this mode is on, scene art still regenerates whenever the location changes. Separately, a fresh image is also generated every N assistant/chat outputs — set to 1 to regenerate after every output."></i>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="inline-drawer" style="margin-top: 6px; margin-bottom: 2px;">
-                                <div class="inline-drawer-toggle inline-drawer-header" style="font-size: 0.82em; padding: 3px 6px;">
-                                    <b>Portraits LLM Connection</b>
-                                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
-                                </div>
-                                <div class="inline-drawer-content" style="padding: 6px 4px 0 4px;">
-                                    <div class="flex-container flexFlowColumn gap-1">
-                                        <label style="font-size: 0.8em;">Connection Source</label>
-                                        <select id="rpg_portrait_connection_source" class="text_pole" style="font-size: 0.8em;">
-                                            <option value="default">Main API</option>
-                                            <option value="profile">Saved SQLite profile</option>
-
-                                        </select>
-                                        <div id="rpg_portrait_profile_group" style="display: none;">
-                                            <select id="rpg_portrait_connection_profile" class="text_pole" style="font-size: 0.8em;"></select>
-                                        </div>
-
-                                        <label style="font-size: 0.8em;">Preset</label>
-                                        <select id="rpg_portrait_completion_preset" class="text_pole" style="font-size: 0.8em;"></select>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div id="rpg_portrait_prompt_presets_container" style="margin-top: 8px; margin-bottom: 8px; padding: 8px 6px; border: 1px solid rgba(255,255,255,0.1); border-radius: 6px; background: rgba(0,0,0,0.12);">
-                                <b style="font-size: 0.85em;">Portrait and Location Image Styles</b>
-                                <div style="font-size: 0.72em; opacity: 0.6; line-height: 1.4; margin: 4px 0 8px;">
-                                    Click a style to load it into the <b>Portrait Prompt Templates</b> below (NPC/PC, Character/Party/Combat, and Location Scene). You can edit those templates afterward, then use <b>Save Setup to Library</b> to keep your own preset.
-                                </div>
-                                <div id="rpg_portrait_prompt_presets_list" class="flex-container flexFlowColumn gap-1" style="max-height: 220px; overflow-y: auto; padding-right: 4px;"></div>
-                                <div class="flex-container gap-1" style="margin-top: 8px;">
-                                    <button id="rpg_portrait_prompt_preset_save_btn" class="menu_button interactable" style="flex: 1; font-size: 11px;"><i class="fa-solid fa-bookmark"></i> Save Setup to Library</button>
-                                </div>
-                            </div>
-
-                            <div class="inline-drawer" style="margin-top: 4px; margin-bottom: 2px;">
-                                <div class="inline-drawer-toggle inline-drawer-header" style="font-size: 0.82em; padding: 3px 6px;">
-                                    <b>Portrait Prompt Templates</b>
-                                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
-                                </div>
-                                <div class="inline-drawer-content" style="padding: 6px 4px 0 4px;">
-                                    <div class="flex-container flexFlowColumn gap-1">
-                                        <div style="font-size: 0.72em; opacity: 0.55; line-height: 1.35; margin-bottom: 2px;">
-                                            These are the system prompts sent to the LLM to write an image-generation prompt. The NPC/PC prompt receives the full lorebook entry verbatim — including any custom <code>[CORE]</code> field you've added (e.g. an "Image Tags" section via the NPC Section Editor), so you can instruct it to prioritize that field by name. Tokens: <code>{{name}}</code> is replaced with the entity's name, <code>{{wordtarget}}</code> is replaced with the word target set below.
-                                            <br>Use <b>Portrait and Location Image Styles</b> above to swap art-style guidance across all three prompts. Edit the templates here, then save your own preset from that styles section. <b>Fantasy (Default)</b> matches the historical Multihog prompts and is what Reset restores.
-                                        </div>
-
-                                        <div style="display:flex; align-items:center; gap:8px; margin-bottom: 4px;">
-                                            <label style="font-size: 0.8em; opacity: 0.85; white-space: nowrap;" title="The maximum word count the LLM is instructed to target for the generated image prompt. Referenced by the {{wordtarget}} token in both prompts below.">Portrait Prompt Word Target</label>
-                                            <input id="rpg_portrait_prompt_word_target" type="text" inputmode="numeric" pattern="[0-9]*" class="text_pole" value="200" style="max-width: 90px; font-size: 0.8em;" />
-                                        </div>
-
-                                        <div style="display:flex; align-items:center; gap:6px; margin-bottom: 2px;">
-                                            <label style="font-size: 0.8em; font-weight: bold; flex:1; margin:0;">NPC / PC Portrait Prompt</label>
-                                            <button id="rpg_portrait_npc_btn_reset_prompt" class="menu_button interactable" style="font-size:0.72em; padding:2px 8px;" title="Reset to default prompt">
-                                                <i class="fa-solid fa-arrow-rotate-left"></i> Reset
-                                            </button>
-                                        </div>
-                                        <textarea id="rpg_portrait_npc_system_prompt" class="text_pole" rows="8" style="width:100%; font-size:0.78em; font-family:monospace; resize:vertical; background:rgba(0,0,0,0.3); color:var(--SmartThemeBodyColor); border:1px solid rgba(255,255,255,0.1); border-radius:4px; padding:6px; box-sizing:border-box;" placeholder="System prompt used for NPC/PC portrait prompt generation…"></textarea>
-
-                                        <div style="display:flex; align-items:center; gap:6px; margin-bottom: 2px; margin-top: 6px;">
-                                            <label style="font-size: 0.8em; font-weight: bold; flex:1; margin:0;">Character / Party / Combat Portrait Prompt</label>
-                                            <button id="rpg_portrait_character_btn_reset_prompt" class="menu_button interactable" style="font-size:0.72em; padding:2px 8px;" title="Reset to default prompt">
-                                                <i class="fa-solid fa-arrow-rotate-left"></i> Reset
-                                            </button>
-                                        </div>
-                                        <textarea id="rpg_portrait_character_system_prompt" class="text_pole" rows="8" style="width:100%; font-size:0.78em; font-family:monospace; resize:vertical; background:rgba(0,0,0,0.3); color:var(--SmartThemeBodyColor); border:1px solid rgba(255,255,255,0.1); border-radius:4px; padding:6px; box-sizing:border-box;" placeholder="System prompt used for Character/Party/Combat portrait prompt generation…"></textarea>
-
-                                        <div style="display:flex; align-items:center; gap:6px; margin-bottom: 2px; margin-top: 6px;">
-                                            <label style="font-size: 0.8em; font-weight: bold; flex:1; margin:0;">Location Scene Prompt</label>
-                                            <button id="rpg_portrait_location_btn_reset_prompt" class="menu_button interactable" style="font-size:0.72em; padding:2px 8px;" title="Reset to default prompt">
-                                                <i class="fa-solid fa-arrow-rotate-left"></i> Reset
-                                            </button>
-                                        </div>
-                                        <textarea id="rpg_portrait_location_system_prompt" class="text_pole" rows="8" style="width:100%; font-size:0.78em; font-family:monospace; resize:vertical; background:rgba(0,0,0,0.3); color:var(--SmartThemeBodyColor); border:1px solid rgba(255,255,255,0.1); border-radius:4px; padding:6px; box-sizing:border-box;" placeholder="System prompt used for location/scene image prompt generation…"></textarea>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <button id="rpg_tracker_purge_all_portraits" class="menu_button interactable" style="margin-top: 8px; width: 100%; background: rgba(200, 60, 60, 0.15); border-color: #c0392b;"
-                                title="Deletes every Multihog portrait file on disk and clears portrait data from the live state and all saved chat links. Use if settings.json became huge or portraits are broken. Does not touch memos or lorebooks.">
-                                <i class="fa-solid fa-trash-can"></i> Emergency: Purge All Portraits
-                            </button>
-                        </div>
-                        </div>
-                    </div>
-
                         <!-- DEVELOPER & RESET -->
                         <small style="display: block; margin-top: 10px; margin-bottom: 2px; font-weight: bold; opacity: 0.65; text-transform: uppercase; font-size: 0.7em; letter-spacing: 0.4px;">Developer &amp; Reset</small>
                         <div class="inline-drawer" style="margin-top: 2px;">
@@ -550,7 +279,7 @@
                 <div class="inline-drawer-toggle inline-drawer-header">
                     <i class="fa-solid fa-plug-circle-bolt" style="margin-right: 8px; opacity: 0.7;"></i>
                     <b>Connections &amp; Models</b>
-                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
                 <div class="inline-drawer-content">
                     <div class="rt-connections-models-intro">
@@ -614,12 +343,275 @@
                 </div>
             </div>
 
+            <div id="rpg_portrait_config_block" data-settings-tab="portraits" class="flex-container flexFlowColumn gap-1">
+                <div class="flex-container flexFlowColumn gap-1" style="margin-bottom: 8px;">
+                    <b style="font-size: 0.85em;">Generator Backend</b>
+                <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-left: 4px; margin-top: 4px;">
+                    <label for="rpg_portrait_generator_source" style="font-size: 0.82em; opacity: 0.75; white-space: nowrap;">Generator Source
+                        <i class="fa-solid fa-circle-question interactable"
+                            title="Choose Pollinations.ai or use the provider configured in the Image Generation extension."></i>
+                    </label>
+                    <select id="rpg_portrait_generator_source" class="text_pole" style="font-size: 0.82em; padding: 2px 4px; height: 24px; flex: 1 1 150px; min-width: 0;">
+                        <option value="native">Image Generation extension</option>
+                        <option value="pollinations">Pollinations.ai</option>
+                    </select>
+                    <button id="multihog_image_jobs" type="button" class="menu_button" style="white-space: nowrap; flex: 0 0 auto;">Image jobs</button>
+                </div>
+
+                <div id="rpg_tracker_native_group" style="display: none;">
+                    <button id="multihog_open_image_generation" type="button" class="menu_button interactable rt-settings-shortcut-button"
+                            title="Configure provider and model in the Image Generation extension">
+                        <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Open Image Generation Settings
+                    </button>
+                </div>
+                <div id="rpg_tracker_pollinations_group" style="display: none; margin-bottom: 6px; padding-left: 4px;">
+                    <label style="font-size: 0.82em; opacity: 0.75; display: block; margin-bottom: 3px;">Pollinations API Key
+                        <i class="fa-solid fa-circle-question interactable"
+                            title="Why Pollinations? Pollinations.ai offers image generation models (like Flux and ZImage) via API keys linked to a GitHub account. It operates on a pay-as-you-go / quest system. It only requires a GitHub account to get a permanent API key."></i>
+                    </label>
+                    <input id="rpg_tracker_pollinations_key" type="password" class="text_pole" placeholder="sk_… or pk_…" autocomplete="off" style="font-size: 0.85em;" />
+                    <small style="opacity:0.65;">Stored by SillyTavern's server secret authority; never saved in Multihog settings.</small>
+                    <div style="font-size: 0.72em; opacity: 0.5; margin-top: 2px;">
+                        API key from <a href="https://enter.pollinations.ai/#keys" target="_blank" style="color: #7ec8e3;">enter.pollinations.ai</a>. Requires a GitHub account.
+                    </div>
+                </div>
+                </div>
+
+                <div class="flex-container flexFlowColumn gap-1" style="margin-bottom: 8px;">
+                    <b style="font-size: 0.85em;">Where Images Appear</b>
+                <label class="checkbox_label">
+                    <input id="rpg_tracker_enable_portraits" type="checkbox" />
+                    <span>Enable Portraits in Tracker</span>
+                    <i class="fa-solid fa-circle-question interactable"
+                        title="Show portrait thumbnails on Character and Party cards. Per-chat: each campaign retains its own portraits. Drag &amp; drop an image onto any portrait box, or click to paste a URL."></i>
+                </label>
+
+                <label class="checkbox_label" style="padding-left: 4px;">
+                    <input id="rpg_tracker_npc_portraits" type="checkbox" />
+                    <span>Show NPC Portraits <small>in the Lorebook Agent</small></span>
+                    <i class="fa-solid fa-circle-question interactable"
+                        title="When disabled, the Lorebook Agent NPCs section uses the compact list view (like Events/Locations) and NPC portrait auto-generation is turned off. The NPC/PC Manager on the NPCs header remains available."></i>
+                </label>
+
+                <label class="checkbox_label">
+                    <input id="rpg_tracker_portrait_auto_apply_location_background" type="checkbox" />
+                    <span>Use the current location image as the chat background</span>
+                </label>
+                </div>
+
+                <div class="flex-container flexFlowColumn gap-1" style="margin-bottom: 8px;">
+                    <b style="font-size: 0.85em;">Portrait Auto-Generation &amp; Lookback</b>
+                <small style="display: block; padding-left: 4px; font-size: 0.78em; opacity: 0.6; margin-top: 2px;">Auto-generate for:</small>
+                <label class="checkbox_label" style="padding-left: 4px;">
+                    <input id="rpg_tracker_portrait_auto_player" type="checkbox" />
+                    <span>Player character</span>
+                    <i class="fa-solid fa-circle-question interactable"
+                        title="Automatically generates a portrait for a newly created player character without one. Party members have their own setting."></i>
+                </label>
+                <label class="checkbox_label" style="padding-left: 4px;">
+                    <input id="rpg_tracker_portrait_auto_party" type="checkbox" />
+                    <span>Party members</span>
+                    <i class="fa-solid fa-circle-question interactable"
+                        title="When enabled, portraits will be automatically generated in the background for new party members added to the PARTY block if they don't already have one. Does not include the linked Player Character."></i>
+                </label>
+                <label class="checkbox_label" style="padding-left: 4px;">
+                    <input id="rpg_tracker_portrait_auto_enemies" type="checkbox" />
+                    <span>Combat enemies</span>
+                    <i class="fa-solid fa-circle-question interactable"
+                        title="When enabled, portraits will be automatically generated in the background for new combatants in the COMBAT block if they are not in the party and don't already have one."></i>
+                </label>
+                <label class="checkbox_label" style="padding-left: 4px;">
+                    <input id="rpg_tracker_portrait_auto_npcs" type="checkbox" />
+                    <span>Lorebook NPCs</span>
+                    <i class="fa-solid fa-circle-question interactable"
+                        title="When enabled, portraits will be automatically generated in the background for new NPCs created or updated in the lorebook if they don't already have one."></i>
+                </label>
+
+                <label class="checkbox_label" style="padding-left: 4px;">
+                    <input id="rpg_tracker_portrait_use_story_lookback" type="checkbox" />
+                    <span>Use Story Lookback When Generating Portraits</span>
+                    <i class="fa-solid fa-circle-question interactable"
+                        title="When enabled, portrait prompts include recent chat messages plus broader story context. When disabled, prompts are built only from the NPC or PC card itself (State Memo block and/or character card description, or the NPC lorebook entry). Location images always include recent story context and are not affected by this toggle."></i>
+                </label>
+                <div id="rpg_tracker_portrait_story_lookback_row" style="padding-left: 4px; transition: opacity 0.2s; opacity: 0.35; pointer-events: none;">
+                    <label style="font-size: 0.82em; opacity: 0.75; display: block; margin-bottom: 3px;">Story lookback messages
+                        <i class="fa-solid fa-circle-question interactable"
+                            title="Number of recent SillyTavern chat messages to include when generating portrait prompts."></i>
+                    </label>
+                    <input id="rpg_tracker_portrait_story_lookback" type="text" inputmode="numeric" pattern="[0-9]*" min="0" max="100" class="text_pole" value="5" style="font-size: 0.85em; max-width: 72px;" />
+                </div>
+                </div>
+
+                <div class="flex-container flexFlowColumn gap-1" style="margin-bottom: 8px;">
+                    <b style="font-size: 0.85em;">Resolutions &amp; Prompt Behavior</b>
+                <label class="checkbox_label" style="padding-left: 4px;">
+                    <input id="rpg_tracker_portrait_skip_prompt" type="checkbox" />
+                    <span>Skip Prompt Edit Dialog</span>
+                    <i class="fa-solid fa-circle-question interactable"
+                        title="When enabled, clicking 'AI Generate' will instantly generate and apply the portrait in the background without opening the confirmation/prompt editor dialog first."></i>
+                </label>
+
+                <label class="checkbox_label" style="padding-left: 4px;">
+                    <input id="rpg_tracker_hide_image_gen_toasts" type="checkbox" />
+                    <span>Hide Image Generation Toasts</span>
+                    <i class="fa-solid fa-circle-question interactable"
+                        title="Suppress progress and success notifications from portrait and location AI auto-generation. Errors and warnings still appear."></i>
+                </label>
+                </div>
+
+                <small style="display: block; padding-left: 4px; font-size: 0.78em; opacity: 0.6; margin-top: 10px;">Location Images &amp; Visualization</small>
+                <div id="rpg_loc_images_settings_block" class="rt-loc-settings-block flex-container flexFlowColumn gap-1" style="padding-left: 4px;">
+                    <div class="rt-loc-settings-intro">
+                        Scene art in the Lorebook Agent — location tree thumbnails, wide detail images, and Visuals/Map. Off by default.
+                    </div>
+                    <div id="rpg_loc_images_standard_group" class="rt-loc-settings-section">
+                        <div id="rpg_loc_images_standard_core">
+                            <label class="checkbox_label">
+                                <input id="rpg_tracker_location_images" type="checkbox" />
+                                <span>Show Location Images</span>
+                                <i class="fa-solid fa-circle-question interactable"
+                                    title="Master toggle for location scene art in the Lorebook Agent — thumbnails on the Locations tree, detail view with wide scene art, drag &amp; drop upload, and Visuals/Map in the agent panel. Also enabled automatically with Real-Time Visualization Mode or Auto-Generate Locations."></i>
+                            </label>
+                            <label class="checkbox_label">
+                                <input id="rpg_tracker_portrait_auto_locations" type="checkbox" />
+                                <span>Auto-Generate Locations</span>
+                                <i class="fa-solid fa-circle-question interactable"
+                                    title="When enabled (and Real-Time Visualization Mode is off), scene images are auto-generated in the background for new location entries that do not already have an image. Also turns on Show Location Images. Disabled while Real-Time Visualization Mode is on."></i>
+                            </label>
+                            <label class="checkbox_label">
+                                <input id="rpg_portrait_location_include_present_npcs" type="checkbox" />
+                                <span>Include Present NPCs in Location Scene Prompts</span>
+                                <i class="fa-solid fa-circle-question interactable"
+                                    title="When enabled, NPCs whose names appear in the most recent narrator output (Present-Now name scanner — first/last name only, not Lorebook Agent keys) are injected into location image prompts. The linked Player Character is always included. The Location Scene Prompt also instructs the model to include minor characters from recent narrator output even when they are not in that block. Locked on while Real-Time Visualization Mode is active."></i>
+                            </label>
+                        </div>
+                    </div>
+                    <div id="rpg_loc_images_realtime_group" class="rt-loc-settings-section rt-loc-realtime-feature">
+                        <div class="rt-loc-realtime-feature-header">
+                            <div class="rt-loc-realtime-feature-icon" aria-hidden="true">✨</div>
+                            <div class="rt-loc-realtime-feature-titles">
+                                <div class="rt-loc-realtime-feature-title-row">
+                                    <span class="rt-loc-realtime-feature-title">Real-Time Visualization Mode</span>
+                                    <span id="rpg_loc_realtime_badge" class="rt-loc-realtime-badge" style="display: none;">LIVE</span>
+                                </div>
+                                <div class="rt-loc-realtime-feature-tagline">Dynamic scene art that follows your story as you play</div>
+                            </div>
+                        </div>
+                        <div id="rpg_loc_realtime_active_note" class="rt-loc-realtime-active-note" style="display: none;"></div>
+                        <label class="checkbox_label rt-loc-realtime-enable-label">
+                            <input id="rpg_tracker_portrait_auto_scene_view" type="checkbox" />
+                            <span>Enable Real-Time Visualization Mode</span>
+                            <i class="fa-solid fa-circle-question interactable"
+                                title="When on, location scene art is generated from Visuals/Map using current chat context and characters present. Choose a trigger below: on location enter, on location change, or every N outputs (still regenerates on location change). Also turns on Show Location Images (locked on until this is off). Auto-Generate Locations is disabled."></i>
+                        </label>
+                        <div id="rpg_loc_realtime_trigger_group" class="rt-loc-realtime-trigger-group" style="display: none;">
+                            <label class="rt-loc-realtime-trigger-label">Generate scene art</label>
+                            <select id="rpg_tracker_portrait_realtime_trigger" class="text_pole rt-loc-realtime-trigger-select">
+                                <option value="location_enter">On location enter (once per place)</option>
+                                <option value="location_change">On location change (including revisits)</option>
+                                <option value="every_n_outputs">Every N outputs (+ on location change)</option>
+                            </select>
+                            <div id="rpg_loc_realtime_every_n_wrap" class="rt-loc-realtime-every-n flex-container gap-1" style="display: none;">
+                                <span>Every</span>
+                                <input id="rpg_tracker_portrait_realtime_every_n" type="number" class="text_pole" min="1" step="1" value="1" />
+                                <span>chat output(s)</span>
+                                <i class="fa-solid fa-circle-question interactable"
+                                    title="While this mode is on, scene art still regenerates whenever the location changes. Separately, a fresh image is also generated every N assistant/chat outputs — set to 1 to regenerate after every output."></i>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="inline-drawer" style="margin-top: 6px; margin-bottom: 2px;">
+                    <div class="inline-drawer-toggle inline-drawer-header" style="font-size: 0.82em; padding: 3px 6px;">
+                        <b>Portraits LLM Connection</b>
+                        <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
+                    </div>
+                    <div class="inline-drawer-content" style="padding: 6px 4px 0 4px;">
+                        <div class="flex-container flexFlowColumn gap-1">
+                            <label style="font-size: 0.8em;">Connection Source</label>
+                            <select id="rpg_portrait_connection_source" class="text_pole" style="font-size: 0.8em;">
+                                <option value="default">Main API</option>
+                                <option value="profile">Saved SQLite profile</option>
+
+                            </select>
+                            <div id="rpg_portrait_profile_group" style="display: none;">
+                                <select id="rpg_portrait_connection_profile" class="text_pole" style="font-size: 0.8em;"></select>
+                            </div>
+
+                            <label style="font-size: 0.8em;">Preset</label>
+                            <select id="rpg_portrait_completion_preset" class="text_pole" style="font-size: 0.8em;"></select>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="rpg_portrait_prompt_presets_container" style="margin-top: 8px; margin-bottom: 8px; padding: 8px 6px; border: 1px solid rgba(255,255,255,0.1); border-radius: 6px; background: rgba(0,0,0,0.12);">
+                    <b style="font-size: 0.85em;">Portrait and Location Image Styles</b>
+                    <div style="font-size: 0.72em; opacity: 0.6; line-height: 1.4; margin: 4px 0 8px;">
+                        Click a style to load it into the <b>Portrait Prompt Templates</b> below (NPC/PC, Character/Party/Combat, and Location Scene). You can edit those templates afterward, then use <b>Save Setup to Library</b> to keep your own preset.
+                    </div>
+                    <div id="rpg_portrait_prompt_presets_list" class="flex-container flexFlowColumn gap-1" style="max-height: 220px; overflow-y: auto; padding-right: 4px;"></div>
+                    <div class="flex-container gap-1" style="margin-top: 8px;">
+                        <button id="rpg_portrait_prompt_preset_save_btn" class="menu_button interactable" style="flex: 1; font-size: 11px;"><i class="fa-solid fa-bookmark"></i> Save Setup to Library</button>
+                    </div>
+                </div>
+
+                <div class="inline-drawer" style="margin-top: 4px; margin-bottom: 2px;">
+                    <div class="inline-drawer-toggle inline-drawer-header" style="font-size: 0.82em; padding: 3px 6px;">
+                        <b>Portrait Prompt Templates</b>
+                        <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
+                    </div>
+                    <div class="inline-drawer-content" style="padding: 6px 4px 0 4px;">
+                        <div class="flex-container flexFlowColumn gap-1">
+                            <div style="font-size: 0.72em; opacity: 0.55; line-height: 1.35; margin-bottom: 2px;">
+                                These are the system prompts sent to the LLM to write an image-generation prompt. The NPC/PC prompt receives the full lorebook entry verbatim — including any custom <code>[CORE]</code> field you've added (e.g. an "Image Tags" section via the NPC Section Editor), so you can instruct it to prioritize that field by name. Tokens: <code>{{name}}</code> is replaced with the entity's name, <code>{{wordtarget}}</code> is replaced with the word target set below.
+                                <br>Use <b>Portrait and Location Image Styles</b> above to swap art-style guidance across all three prompts. Edit the templates here, then save your own preset from that styles section. <b>Fantasy (Default)</b> matches the historical Multihog prompts and is what Reset restores.
+                            </div>
+
+                            <div style="display:flex; align-items:center; gap:8px; margin-bottom: 4px;">
+                                <label style="font-size: 0.8em; opacity: 0.85; white-space: nowrap;" title="The maximum word count the LLM is instructed to target for the generated image prompt. Referenced by the {{wordtarget}} token in both prompts below.">Portrait Prompt Word Target</label>
+                                <input id="rpg_portrait_prompt_word_target" type="text" inputmode="numeric" pattern="[0-9]*" class="text_pole" value="200" style="max-width: 90px; font-size: 0.8em;" />
+                            </div>
+
+                            <div style="display:flex; align-items:center; gap:6px; margin-bottom: 2px;">
+                                <label style="font-size: 0.8em; font-weight: bold; flex:1; margin:0;">NPC / PC Portrait Prompt</label>
+                                <button id="rpg_portrait_npc_btn_reset_prompt" class="menu_button interactable" style="font-size:0.72em; padding:2px 8px;" title="Reset to default prompt">
+                                    <i class="fa-solid fa-arrow-rotate-left"></i> Reset
+                                </button>
+                            </div>
+                            <textarea id="rpg_portrait_npc_system_prompt" class="text_pole" rows="8" style="width:100%; font-size:0.78em; font-family:monospace; resize:vertical; background:rgba(0,0,0,0.3); color:var(--SmartThemeBodyColor); border:1px solid rgba(255,255,255,0.1); border-radius:4px; padding:6px; box-sizing:border-box;" placeholder="System prompt used for NPC/PC portrait prompt generation…"></textarea>
+
+                            <div style="display:flex; align-items:center; gap:6px; margin-bottom: 2px; margin-top: 6px;">
+                                <label style="font-size: 0.8em; font-weight: bold; flex:1; margin:0;">Character / Party / Combat Portrait Prompt</label>
+                                <button id="rpg_portrait_character_btn_reset_prompt" class="menu_button interactable" style="font-size:0.72em; padding:2px 8px;" title="Reset to default prompt">
+                                    <i class="fa-solid fa-arrow-rotate-left"></i> Reset
+                                </button>
+                            </div>
+                            <textarea id="rpg_portrait_character_system_prompt" class="text_pole" rows="8" style="width:100%; font-size:0.78em; font-family:monospace; resize:vertical; background:rgba(0,0,0,0.3); color:var(--SmartThemeBodyColor); border:1px solid rgba(255,255,255,0.1); border-radius:4px; padding:6px; box-sizing:border-box;" placeholder="System prompt used for Character/Party/Combat portrait prompt generation…"></textarea>
+
+                            <div style="display:flex; align-items:center; gap:6px; margin-bottom: 2px; margin-top: 6px;">
+                                <label style="font-size: 0.8em; font-weight: bold; flex:1; margin:0;">Location Scene Prompt</label>
+                                <button id="rpg_portrait_location_btn_reset_prompt" class="menu_button interactable" style="font-size:0.72em; padding:2px 8px;" title="Reset to default prompt">
+                                    <i class="fa-solid fa-arrow-rotate-left"></i> Reset
+                                </button>
+                            </div>
+                            <textarea id="rpg_portrait_location_system_prompt" class="text_pole" rows="8" style="width:100%; font-size:0.78em; font-family:monospace; resize:vertical; background:rgba(0,0,0,0.3); color:var(--SmartThemeBodyColor); border:1px solid rgba(255,255,255,0.1); border-radius:4px; padding:6px; box-sizing:border-box;" placeholder="System prompt used for location/scene image prompt generation…"></textarea>
+                        </div>
+                    </div>
+                </div>
+
+                <button id="rpg_tracker_purge_all_portraits" class="menu_button interactable" style="margin-top: 8px; width: 100%; background: rgba(200, 60, 60, 0.15); border-color: #c0392b;"
+                    title="Deletes every Multihog portrait file on disk and clears portrait data from the live state and all saved chat links. Use if settings.json became huge or portraits are broken. Does not touch memos or lorebooks.">
+                    <i class="fa-solid fa-trash-can"></i> Emergency: Purge All Portraits
+                </button>
+            </div>
+
             <!-- SUB-DRAWER 3: GAME SYSTEMS & CUSTOMIZATION -->
             <div class="inline-drawer">
                 <div class="inline-drawer-toggle inline-drawer-header">
                     <i class="fa-solid fa-hat-wizard" style="margin-right: 8px; opacity: 0.7;"></i>
                     <b>Game Systems & Customization</b>
-                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
                 <div class="inline-drawer-content">
                     <div class="flex-container flexFlowColumn gap-1">
@@ -750,7 +742,7 @@
                             <div class="inline-drawer-toggle inline-drawer-header" style="font-size: 0.82em; padding: 3px 6px;">
                                 <i class="fa-solid fa-network-wired" style="opacity: 0.7; margin-right: 6px;"></i>
                                 <b>Wizard Connection Settings</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down" style="font-size: 0.8em;"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content" style="padding: 6px 4px 0 4px;">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -811,7 +803,7 @@
                 <div class="inline-drawer-toggle inline-drawer-header">
                     <i class="fa-solid fa-brain" style="margin-right: 8px; opacity: 0.7;"></i>
                     <b>State Tracker & Modules</b>
-                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
                 <div class="inline-drawer-content">
                     <div class="rt-st-top-group">
@@ -835,7 +827,7 @@
                         <div class="inline-drawer">
                             <div class="inline-drawer-toggle inline-drawer-header rt-centered-drawer-header">
                                 <b>Connection Settings</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -953,7 +945,7 @@
                         <div class="inline-drawer">
                             <div class="inline-drawer-toggle inline-drawer-header rt-centered-drawer-header">
                                 <b>Core Prompt</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1017,7 +1009,7 @@
                 <div class="inline-drawer-toggle inline-drawer-header">
                     <i class="fa-solid fa-route" style="margin-right: 8px; opacity: 0.7;"></i>
                     <b>Lorebook Agent</b>
-                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
                 <div class="inline-drawer-content">
                     <div class="flex-container flexFlowColumn gap-1">
@@ -1038,7 +1030,7 @@
                         <div class="inline-drawer">
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <b>Connection Settings</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1062,7 +1054,7 @@
                         <div class="inline-drawer">
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <b>Agent Core Settings</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1117,7 +1109,7 @@
                         <div class="inline-drawer">
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <b><i class="fa-solid fa-user-gear" style="opacity: 0.7; margin-right: 5px;"></i>NPC and PC Card Settings</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1156,7 +1148,7 @@
                         <div class="inline-drawer">
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <b>Active Lore Injection (Extension)</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1187,7 +1179,7 @@
                         <div class="inline-drawer">
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <b>New Entry Defaults (Native Keyword Activation)</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1223,7 +1215,7 @@
                         <div class="inline-drawer">
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <b>System Prompt</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1271,7 +1263,7 @@
                 <div class="inline-drawer-toggle inline-drawer-header">
                     <i class="fa-solid fa-map" style="margin-right: 8px; opacity: 0.7;"></i>
                     <b>Persistent Maps</b>
-                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
                 <div class="inline-drawer-content">
                     <div class="flex-container flexFlowColumn gap-1">
@@ -1282,7 +1274,7 @@
                         <div class="inline-drawer">
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <b>Connection Settings</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1305,7 +1297,7 @@
                         <div class="inline-drawer">
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <b>Connection Settings</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1328,7 +1320,7 @@
                         <div class="inline-drawer">
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <b>Connection Settings</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1351,7 +1343,7 @@
                         <div class="inline-drawer">
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <b>Map Architect</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1379,7 +1371,7 @@
                         <div class="inline-drawer">
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <b>Map Updater</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1410,7 +1402,7 @@
                         <div class="inline-drawer">
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <b>Map Evolution</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <button id="rpg_map_evolution_testing_ground" class="menu_button interactable" title="Open the Map Evolution sandbox: advance time, spawn entities, and run ticks without playing" style="margin: 0 0 8px; padding: 5px 10px; width: auto; max-width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap; font-size: 0.8em; font-weight: bold; align-self: flex-start;">
@@ -1552,7 +1544,7 @@
                         <div class="inline-drawer" id="rpg_map_themes_drawer">
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <b>Map Themes</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1604,7 +1596,7 @@
                 <div class="inline-drawer-toggle inline-drawer-header">
                     <i class="fa-solid fa-globe" style="margin-right: 8px; opacity: 0.7;"></i>
                     <b>World Progression</b>
-                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
                 <div class="inline-drawer-content">
                     <div class="flex-container flexFlowColumn gap-1">
@@ -1620,10 +1612,10 @@
                             <div class="inline-drawer-toggle inline-drawer-header" style="font-size: 0.88em; padding: 6px 10px; background: rgba(0, 180, 216, 0.08) !important; border-color: rgba(0, 180, 216, 0.2) !important;">
                                 <i class="fa-solid fa-circle-info" style="color: #00b4d8; margin-right: 8px;"></i>
                                 <b>Quick Start Guide</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content" style="padding: 10px; font-size: 0.82em; line-height: 1.45; background: rgba(0, 0, 0, 0.15);">
-                                <p style="margin: 0 0 10px; opacity: 0.85;">Creating a World Skeleton is optional but recommended. It seeds places and wider-world premises beyond the player's immediate surroundings. World Progression later reads the full lore dossier for each selected location, but never receives its hidden map.</p>
+                                <p style="margin: 0 0 10px; opacity: 0.85;">The optional World Skeleton is mainly for empty or sparse worlds. It seeds locations, factions, and conflicts so there is something happening in the background beyond the player's immediate surroundings. If you brought in an existing setting with <b>Create or Import World</b>, you can usually skip the first two steps. World Reports already draw on the imported campaign lore for the locations they cover. World Progression reads each selected location's lore dossier and omits its hidden map.</p>
                                 <ol style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px;">
                                     <li><b>Create the Skeleton Source</b>: Write anything from a short thematic seed to a granular world description. <i>Auto-Generate</i> safely extracts only a generalized world backdrop from recent chat, without carrying named story entities into the skeleton. You can also source existing lorebooks below.</li>
                                     <li><b>Generate the Skeleton</b>: Click <i>Generate Skeleton</i>. Locations become potential macro-simulation subjects; factions and conflicts provide wider-world context. Named entities may inform a location dossier but are never advanced independently by World Progression.</li>
@@ -1647,7 +1639,7 @@
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <i class="fa-solid fa-network-wired" style="opacity: 0.7; margin-right: 8px;"></i>
                                 <b>Connection Settings</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1715,7 +1707,7 @@
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <i class="fa-solid fa-skull" style="opacity: 0.7; margin-right: 8px;"></i>
                                 <b>World Skeleton & Atmosphere</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1825,7 +1817,7 @@
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <i class="fa-solid fa-shuffle" style="opacity: 0.7; margin-right: 8px;"></i>
                                 <b>Location Rotation</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1853,7 +1845,7 @@
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <i class="fa-solid fa-clock" style="opacity: 0.7; margin-right: 8px;"></i>
                                 <b>Timing & Narrative Input</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1877,7 +1869,7 @@
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <i class="fa-solid fa-arrow-right-to-bracket" style="opacity: 0.7; margin-right: 8px;"></i>
                                 <b>Context Injection Settings</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1907,7 +1899,7 @@
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <i class="fa-solid fa-book-open" style="opacity: 0.7; margin-right: 8px;"></i>
                                 <b>Report History & Consolidation</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1951,7 +1943,7 @@
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <i class="fa-solid fa-terminal" style="opacity: 0.7; margin-right: 8px;"></i>
                                 <b>Report System Prompt</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -1977,14 +1969,14 @@
                 <div class="inline-drawer-toggle inline-drawer-header">
                     <i class="fa-solid fa-compass" style="margin-right: 8px; opacity: 0.7;"></i>
                     <b>Adventure Companion</b>
-                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
                 <div class="inline-drawer-content">
                     <div class="flex-container flexFlowColumn gap-1">
-                        <div style="font-size: 0.8em; opacity: 0.72; line-height: 1.4;">Open Adventure Companion with the <b>CHAT</b> button at the top of the State Tracker. It can help with your adventure when <b>TUTORIAL MODE</b> is enabled, getting you to grips with the extension. In this mode, it has access to robust documentation.<br><br>Otherwise, it's there if you just feel like chatting about your adventure or brainstorm, etc. You can also ask it to make changes in the State Tracker, Lorebook Agent, or Map Updater, and it can take actions for you if you ask it to (by typing messages or making CYOA mode choices for you.)</div>
+                        <div style="font-size: 0.8em; opacity: 0.72; line-height: 1.4;">Open Adventure Companion with the <b>CHAT</b> button at the top of the State Tracker. It can help with your adventure when <b>Tutorial Mode</b> is enabled, getting you to grips with the extension. In this mode, it has access to robust documentation.<br><br>Otherwise, it's there if you just feel like chatting about your adventure or brainstorm, etc. You can also ask it to make changes in the State Tracker, Lorebook Agent, or Map Updater, and it can take actions for you if you ask it to (by typing messages or making CYOA mode choices for you.)</div>
                         <label class="checkbox_label" title="Attach the Multihog guide to every Adventure Companion request.">
                             <input id="rpg_adventure_companion_tutorial_mode" type="checkbox" />
-                            <span>TUTORIAL MODE</span>
+                            <span>Tutorial Mode</span>
                             <i class="fa-solid fa-circle-question interactable"
                                 title="Injects the Multihog documentation Markdown file into every Adventure Companion request. This is useful while learning the framework, but adds a few thousand input tokens."></i>
                         </label>
@@ -1992,7 +1984,7 @@
                         <div class="inline-drawer">
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <b>Context Settings</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -2021,7 +2013,7 @@
                         <div class="inline-drawer">
                             <div class="inline-drawer-toggle inline-drawer-header">
                                 <b>Connection Settings</b>
-                                <div class="inline-drawer-icon fa-solid fa-circle-down down"></div>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                             </div>
                             <div class="inline-drawer-content">
                                 <div class="flex-container flexFlowColumn gap-1">
@@ -2048,9 +2040,17 @@
                 <div class="inline-drawer-toggle inline-drawer-header">
                     <i class="fa-solid fa-book-open" aria-hidden="true"></i>
                     <b>Multihog Help</b>
-                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
                 <div class="inline-drawer-content">
+                    <section class="rt-help-section">
+                        <article class="rt-help-article">
+                            <div class="rt-settings-action-row">
+                                <span>Ask the Adventure Companion about Multihog with Tutorial Mode enabled.</span>
+                                <button id="rt-help-open-companion" type="button" class="menu_button rt-settings-action-button">Open Adventure Companion</button>
+                            </div>
+                        </article>
+                    </section>
                     <section id="rt-help-sillytavern-changes" class="rt-help-section">
                         <h3>Coming from SillyTavern?</h3>
                         <article class="rt-help-article">

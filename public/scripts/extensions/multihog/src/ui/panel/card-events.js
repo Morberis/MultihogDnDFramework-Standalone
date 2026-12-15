@@ -34,7 +34,7 @@ import { runOnboardingCharacter, createPlayerCardFromTracker } from '../../../..
 import { readCharacterCreationConfiguration, readCreatorPreferences } from '../../../../../multihog/character-creator-state.js';
 import { saveCharacterCreatorValues } from '../../../../../multihog/character-creator-editor.js';
 import { bindOnboardingPreferences } from '../../../../../multihog/onboarding-preferences.js';
-import { openConnectionsModelsSettings, openSettingsOverlay, setSettingsDrawerOpen } from '../settings-overlay.js';
+import { openConnectionsModelsSettings, openSettingsOverlay } from '../settings-overlay.js';
 
 // Card selection is UI-only and belongs to this controller, not the app entrypoint.
 let pillDeselectDocument = null;
@@ -160,10 +160,7 @@ export function bindRenderedCardEvents(el, memo, isDetachedContext = false, onRe
         openImageSettingsBtn.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();
-            openSettingsOverlay('general');
-            const portraitBlock = document.getElementById('rpg_portrait_config_block');
-            setSettingsDrawerOpen(portraitBlock?.closest('.inline-drawer'));
-            portraitBlock?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+            openSettingsOverlay('portraits');
         });
     }
 

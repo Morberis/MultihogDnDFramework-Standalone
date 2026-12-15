@@ -140,7 +140,6 @@ function expandDrawer(drawer) {
         content.style.overflow = 'visible';
         content.style.height = 'auto';
     }
-    drawer.querySelector(':scope > .inline-drawer-toggle .inline-drawer-icon')?.classList.add('down');
 }
 
 function collapseDrawer(drawer) {
@@ -153,7 +152,6 @@ function collapseDrawer(drawer) {
         content.style.overflow = '';
         content.style.height = '';
     }
-    drawer.querySelector(':scope > .inline-drawer-toggle .inline-drawer-icon')?.classList.remove('down');
 }
 
 /** Remember open/closed state once per search session, before matches are expanded. */

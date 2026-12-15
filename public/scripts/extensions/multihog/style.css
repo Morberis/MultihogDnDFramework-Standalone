@@ -7098,18 +7098,6 @@ textarea.rt-cr-input {
     opacity: 0.92;
 }
 
-.rpg-tracker-settings .rt-central-connection-header .rt-central-connection-chevron {
-    position: absolute;
-    right: 12px;
-    font-size: 16px !important;
-    transform: rotate(-90deg) !important;
-    transition: transform 0.2s ease-in-out;
-}
-
-.rpg-tracker-settings .rt-central-connection-drawer.open > .rt-central-connection-header .rt-central-connection-chevron {
-    transform: rotate(0deg) !important;
-}
-
 .rt-connection-shortcut {
     display: flex;
     align-items: center;
@@ -7748,12 +7736,13 @@ textarea.rt-cr-input {
     right: 14px;
 }
 
-.rpg-tracker-settings .inline-drawer-icon {
+.rpg-tracker-settings .inline-drawer-toggle > .inline-drawer-icon {
+    transform: rotate(-90deg);
     transition: transform 0.2s ease-in-out;
 }
 
-.rpg-tracker-settings .inline-drawer-icon.down {
-    transform: rotate(-180deg);
+.rpg-tracker-settings .inline-drawer.open > .inline-drawer-toggle > .inline-drawer-icon {
+    transform: rotate(0deg);
 }
 
 /* Mobile settings: skip drawer animations/transitions. Native drawer visibility
@@ -10825,6 +10814,10 @@ dialog .rt-dungeon-graph-asset-tip,
     margin: 0;
 }
 
+.rt-help-section + .rt-help-section {
+    margin-top: 12px;
+}
+
 .rt-help-article {
     padding: 10px 12px;
     border: 1px solid var(--rt-so-border);
@@ -11127,6 +11120,11 @@ dialog.popup.rt-help-popup {
 .rt-settings-overlay .rpg-tracker-settings > .rt-settings-tab > .inline-drawer > .inline-drawer-toggle {
     /* Primary section header is redundant with the left rail */
     display: none;
+}
+
+.rt-settings-overlay #rpg_portrait_config_block .menu_button {
+    min-width: max-content;
+    white-space: nowrap;
 }
 
 /* Locked appearance for all settings chrome / form controls inside the window */

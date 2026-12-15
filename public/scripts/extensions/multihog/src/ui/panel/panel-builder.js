@@ -714,7 +714,7 @@ export function createPanel(dependencies) {
         });
     }
 
-    // Chat Link toggle lives in extension settings (General & Visuals) only.
+    // Chat Link toggle lives in General & UI settings.
 
     // ── Router Agent UI ──
     const agentPanel = /** @type {HTMLElement} */ (panel.querySelector('#rpg-tracker-agent'));

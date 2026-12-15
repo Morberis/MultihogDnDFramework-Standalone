@@ -22,9 +22,11 @@ describe('External world drift rolls', () => {
     const roll = (elapsedMinutes, values, controls = {}) => rollWorldDrift(
         { ...WORLD_DRIFT_DEFAULTS, ...controls }, { elapsedMinutes, force: true, random: () => values.shift() });
 
-    test.each(Object.entries(DYNAMISM_PRESETS))('preserves the %s distribution at the reference interval', (preset, weights) => {
-        expect(Object.values(roll(1440, [0], { preset }).probabilities.development)).toEqual(weights);
-    });
+    for (const [preset, weights] of Object.entries(DYNAMISM_PRESETS)) {
+        test(`preserves the ${preset} distribution at the reference interval`, () => {
+            expect(Object.values(roll(1440, [0], { preset }).probabilities.development)).toEqual(weights);
+        });
+    }
 
     test('scales the chance of change over time and permits a manual override at zero elapsed time', () => {
         const hourly = roll(60, [0]);

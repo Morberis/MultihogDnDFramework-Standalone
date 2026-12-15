@@ -20,10 +20,11 @@ import {
     installSettingsSearch,
 } from './settings-search.js';
 
-/** @type {{ id: string, icon: string, label: string, match: RegExp }[]} */
+/** @type {{ id: string, icon: string, label: string, match?: RegExp }[]} */
 const TAB_DEFS = [
-    { id: 'general', icon: 'fa-gears', label: 'General & Visuals', match: /General\s*&\s*Visuals/i },
+    { id: 'general', icon: 'fa-gears', label: 'General & UI', match: /General\s*&\s*UI/i },
     { id: 'connections', icon: 'fa-plug', label: 'Connections', match: /Connections/i },
+    { id: 'portraits', icon: 'fa-image', label: 'Portraits' },
     { id: 'gamesystems', icon: 'fa-dice-d20', label: 'Game Systems', match: /Game Systems/i },
     { id: 'statetracker', icon: 'fa-brain', label: 'State Tracker', match: /State Tracker/i },
     { id: 'agent', icon: 'fa-route', label: 'Lorebook Agent', match: /Lorebook Agent/i },
@@ -86,7 +87,7 @@ export async function setSettingsOverlayAppearance(mode) {
 }
 
 /**
- * Appearance toggle pinned to the top of the General & Visuals tab.
+ * Appearance toggle pinned to the top of the General & UI tab.
  * @param {HTMLElement} tabsHost
  */
 function installAppearanceToggle(tabsHost) {
@@ -148,7 +149,7 @@ function backgroundSvg() {
  */
 function resolveTabId(drawer) {
     const label = drawer.querySelector(':scope > .inline-drawer-toggle b')?.textContent?.trim() || '';
-    const hit = TAB_DEFS.find(t => t.match.test(label));
+    const hit = TAB_DEFS.find(t => t.match?.test(label));
     return hit?.id || null;
 }
 
@@ -184,7 +185,6 @@ function expandPrimaryDrawer(tab) {
         content.style.overflow = 'visible';
         content.style.height = 'auto';
     }
-    drawer.querySelector(':scope > .inline-drawer-toggle .inline-drawer-icon')?.classList.add('down');
 }
 
 /**
@@ -210,35 +210,22 @@ export function initSettingsOverlay(settingsHtml, opts = {}) {
 
     const frameworkContent = settingsRoot.querySelector(':scope > .inline-drawer > .inline-drawer-content')
         || settingsRoot;
-    const primaryDrawers = [...frameworkContent.children].filter(
-        (el) => el instanceof HTMLElement && el.classList.contains('inline-drawer'),
-    );
-
     const tabsHost = document.createElement('div');
     tabsHost.className = 'rpg-tracker-settings rt-so-settings-root';
 
-    for (const drawer of primaryDrawers) {
-        const tabId = resolveTabId(drawer);
-        if (!tabId) {
-            // Unmatched primary drawers still ship (appended under general).
-            ensureTabPane(tabsHost, 'general').appendChild(drawer);
-            continue;
-        }
-        const tab = ensureTabPane(tabsHost, tabId);
-        tab.appendChild(drawer);
-        expandPrimaryDrawer(tab);
-    }
-
-    // Preserve any non-drawer nodes (comments / whitespace ignored).
-    for (const node of [...frameworkContent.childNodes]) {
-        if (node.nodeType === Node.ELEMENT_NODE && !(/** @type {Element} */ (node)).classList?.contains('inline-drawer')) {
-            ensureTabPane(tabsHost, 'general').appendChild(node);
-        }
+    for (const section of [...frameworkContent.children]) {
+        if (!(section instanceof HTMLElement)) continue;
+        const isDrawer = section.classList.contains('inline-drawer');
+        const tabId = isDrawer ? resolveTabId(section) : section.dataset.settingsTab;
+        const tab = ensureTabPane(tabsHost, tabId || 'general');
+        tab.appendChild(section);
+        if (isDrawer && tabId) expandPrimaryDrawer(tab);
     }
 
     const overlay = document.createElement('div');
     overlay.id = 'rt-settings-overlay';
     overlay.className = 'rt-settings-overlay';
+    overlay.setAttribute('data-custom-inline-drawers', '');
     overlay.setAttribute('aria-hidden', 'true');
     overlay.innerHTML = `
         <div class="rt-so-dim" data-rt-so-close="1"></div>
@@ -426,7 +413,6 @@ export function setSettingsDrawerOpen(drawer) {
     drawer.classList.add('open');
     const content = drawer.querySelector(':scope > .inline-drawer-content');
     if (content instanceof HTMLElement) content.style.display = 'block';
-    drawer.querySelector(':scope > .inline-drawer-toggle .inline-drawer-icon')?.classList.add('down');
 }
 
 export function openConnectionsModelsSettings(targetKey = '') {

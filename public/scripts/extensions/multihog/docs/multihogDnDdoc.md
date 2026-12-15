@@ -101,7 +101,7 @@ There is no fixed model list that stays current for every provider or setup. Che
 2. **Connect Background Agents:** Open **Multihog's connection settings** (boar icon in the top bar → **Connections & Models**) and assign a fast, cheap model to the State Tracker, Lorebook Agent, and other background agents. **Summaryception's** connection lives under **Extensions → Summaryception**.
 3. **Choose Your Preferences in Narrator Configuration (Optional):** On the onboarding screen's **Narrator Configuration** drawer, choose your **Pacing/Output Length**, **RNG**, **Quests**, and **Optional Components** (then apply to the system prompt if needed). Hybrid RNG tool rolls and Persistent Maps (`CreateAreaMap`) use function calling by default. Prefer skipping tool calls? Switch the Map Architect opener to **Text command** under **Narrator Configuration** (or Multihog Settings → Persistent Maps → Map Architect) and use **Pre-Seeded Only** RNG — or disable Persistent Maps under **Game Systems / Components**.
 4. **Roll Your Character:** Pick one of the starting options on the onboarding screen — **Character Creator** for a full build, **Other Ways to Begin** for a quick custom/rolled-name build, or **Instant Action** to drop straight in.
-5. **Set Up Image Generation (Optional):** Configure image generation under **Portraits and Location Images** in Multihog Settings.
+5. **Set Up Image Generation (Optional):** Configure image generation under **Portraits** in Multihog Settings.
 
 ### How It Works (At a Glance)
 
@@ -546,7 +546,7 @@ Caps default around ±150 (per-chat override possible in Campaign Records under 
 
 ### Portraits & Visualization
 
-- Portraits via built-in Image Generation (**Portraits and Location Images** in Multihog Settings) **or** Pollinations.ai.
+- Portraits via built-in Image Generation (**Portraits** in Multihog Settings) **or** Pollinations.ai.
 - Auto-gen toggles for linked PC, party, combat enemies, lorebook NPCs, locations.
 - **Visuals/Map** (Lorebook Agent tab): location hero image when scene art is on, present NPC/PC tiles, and — while inside a mapped site — a knowledge-filtered site graph. Real-Time Visualization Mode is the *scene-art* generator; it is **not** required just to see the map tab. The Campaign Records / Visuals/Map switch appears when location images are on **or** the party is inside a mapped site. See **Persistent Maps** below.
 - Real-time scene-art triggers: on location enter/change and/or every N outputs.
@@ -658,6 +658,8 @@ The same report creates two pressures. It biases the narrator immediately throug
 Previous trends are causal state, not a command to escalate. WP may intensify, persist, plateau, fragment, transform, backfire, resolve, reverse abruptly, or supersede a trend when plausible. “Build on previous trends” means preserve causal continuity, not linearly continue the same direction forever; a credible reversal is allowed when the macro situation changes.
 
 ### Quick Start Guide
+
+The optional **World Skeleton** is mainly for empty or sparse worlds. It seeds locations, factions, and conflicts so there is something happening in the background beyond the player's immediate surroundings. If you used **Create or Import World** to bring in an existing setting, you can usually skip the first two steps. World Reports already draw on the imported campaign lore for the locations they cover.
 
 1. **Skeleton Source** — this replaces the former Atmosphere Summary and can be a short thematic seed or a detailed description of what you want the world and skeleton to be. Auto-Generate remains intentionally conservative: it derives a generalized backdrop from recent chat without copying named characters, party members, locations, factions, or plot events.
 2. **Generate Skeleton** — the macro-only skeleton creates locations, factions, and conflicts. It has no NPC output category, does not create named NPCs, and does not promote granular entities into simulation subjects. Legacy NPC skeleton entries may remain in older campaigns, but WP ignores them; established ordinary NPC lore may still constrain a location dossier.

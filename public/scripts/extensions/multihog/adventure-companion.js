@@ -518,14 +518,14 @@ function ensureChatShell(panel) {
             <button type="button" class="rpg-tracker-nav-btn rt-tutorial-back" id="rt-tutorial-back" title="Back to State Tracker">← Back</button>
             <button type="button" class="rpg-tracker-icon-btn rt-chat-detach-btn" id="rt-chat-detach-btn" title="Detach Adventure Companion" aria-label="Detach Adventure Companion">⧉</button>
             <div class="rt-chat-tutorial-mode-wrap">
-                <label class="rt-chat-tutorial-mode-toggle" title="Attach the Multihog guide to every Adventure Companion request">
+                <label class="rt-chat-tutorial-mode-toggle" title="Attaches the full Multihog guide to every request. Turn it off when you’re done with the guide unless API costs aren’t a concern, for example when running a local model.">
                     <input type="checkbox" id="rt-chat-tutorial-mode" ${_prefs.tutorialMode ? 'checked' : ''}>
-                    <span>TUTORIAL MODE</span>
+                    <span>Tutorial Mode</span>
                 </label>
                 <button type="button" class="rt-chat-tutorial-info-btn" id="rt-chat-tutorial-info-btn" aria-label="About Tutorial Mode" aria-haspopup="dialog" aria-expanded="false">?</button>
                 <div class="rt-chat-tutorial-info" id="rt-chat-tutorial-info" role="dialog" aria-label="About Tutorial Mode" style="display:none;">
-                    <strong>TUTORIAL MODE</strong>
-                    <span>Injects the Multihog documentation Markdown file into every Adventure Companion request. It is great while learning the system, but veterans can leave it off to avoid a few thousand extra input tokens. That added cost is usually negligible with inexpensive models such as Gemini Flash-Lite/Flash, Deepseek V4 Flash 0731, or GPT-5.6 Luna.</span>
+                    <strong>Tutorial Mode</strong>
+                    <span>Injects the full Multihog documentation Markdown file into every Adventure Companion request, adding thousands of input tokens each time. Turn Tutorial Mode off when you’re done with the guide unless API costs aren’t a concern, for example when running a local model.</span>
                 </div>
             </div>
             <div class="rt-chat-gear-wrap">
@@ -1107,7 +1107,7 @@ export function toggleAdventureCompanion() {
     else showAdventureCompanion();
 }
 
-export function openAdventureCompanion() {
+export function openAdventureCompanion({ tutorialMode = false } = {}) {
     let panel = document.getElementById('rpg-tracker-panel');
     if (!(panel instanceof HTMLElement)) {
         toastr['warning']('State Tracker panel is not available yet.', 'CHAT');
@@ -1119,7 +1119,11 @@ export function openAdventureCompanion() {
         localStorage.setItem('rpg_tracker_visible', 'true');
     }
     ensureChatShell(panel);
+    const preferenceWrite = tutorialMode && !isTutorialModeEnabled()
+        ? updateAdventureCompanionPreferences({ tutorialMode: true })
+        : undefined;
     showAdventureCompanion();
+    return preferenceWrite;
 }
 
 function readLookbackFromUi() {

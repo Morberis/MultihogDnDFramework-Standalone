@@ -11397,7 +11397,7 @@ jQuery(async function () {
     });
 
     $(document).on('click', '.inline-drawer-toggle', async function (e) {
-        if ($(e.target).hasClass('text_pole')) {
+        if (this.closest('[data-custom-inline-drawers]') || $(e.target).hasClass('text_pole')) {
             return;
         }
         const drawer = $(this).closest('.inline-drawer');

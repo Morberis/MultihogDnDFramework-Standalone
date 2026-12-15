@@ -215,7 +215,7 @@ export async function showLorebookAgentDocumentation() {
                             <p style="margin-top:4px;">When <b>Show Location Images</b> is enabled or the party is inside a mapped site, the panel header switches between <b>Campaign Records</b> and <b>Visuals/Map</b>. Otherwise only the standard Campaign Records tree is shown.</p>
 
                             <h4 style="margin-bottom: 5px;">🗺️ Location Images &amp; Visuals/Map</h4>
-                            <p>Location scene art is <b>opt-in</b> and <b>off by default</b>. Enable it from <b>Multihog Settings → Portraits and Location Images → Location Images &amp; Visualization</b>.</p>
+                            <p>Location scene art is <b>opt-in</b> and <b>off by default</b>. Enable it from <b>Multihog Settings → Portraits → Location Images &amp; Visualization</b>.</p>
                             <ul style="padding-left: 20px; margin-top: 0;">
                                 <li><b>Show Location Images</b> — Master toggle. When on, the Locations book gains hierarchical scene art: thumbnails on the location tree, wide 16:9 images in detail view, drag-and-drop upload, and the <b>Campaign Records / Visuals/Map</b> switch in this panel. Also turns on automatically if you enable Real-Time Visualization Mode or Auto-Generate Locations.</li>
                                 <li><b>Auto-Generate Locations</b> — Background scene art for new location lorebook entries that do not already have an image. Mutually exclusive with Real-Time Visualization Mode.</li>

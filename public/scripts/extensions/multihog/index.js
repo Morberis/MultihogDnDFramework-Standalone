@@ -605,12 +605,6 @@ function normalizeCentralConnectionDrawer(drawer, key, label) {
     const title = drawerHeader?.querySelector('b');
     if (title && label) title.textContent = label;
 
-    const chevron = drawerHeader?.querySelector('.inline-drawer-icon');
-    if (chevron) {
-        chevron.className = 'inline-drawer-icon fa-solid fa-circle-chevron-down rt-central-connection-chevron';
-        chevron.removeAttribute('style');
-    }
-
     drawer.classList.add('rt-central-connection-drawer');
     drawer.classList.remove('open');
     drawer.dataset.connectionKey = key;
@@ -739,7 +733,6 @@ export const multihogReady = (async function init() {
             const content = drawer.find('> .inline-drawer-content');
             drawer.toggleClass('open');
             jqueryToggleSlide(content, drawer.hasClass('open'));
-            $(this).find('.inline-drawer-icon').toggleClass('down');
         });
         $(document).on('click.rpgTrackerSettingsDrawers', '#rt-settings-overlay .rt-connection-shortcut-button', function (e) {
             e.preventDefault();
@@ -836,6 +829,11 @@ export const multihogReady = (async function init() {
 
         $('#rpg_tracker_tutorial_help').on('click', function () {
             openAdventureCompanion();
+        });
+
+        $('#rt-help-open-companion').on('click', function () {
+            closeSettingsOverlay();
+            void openAdventureCompanion({ tutorialMode: true });
         });
 
         $('#rpg_tracker_create_game_master_card').on('click', async function () {

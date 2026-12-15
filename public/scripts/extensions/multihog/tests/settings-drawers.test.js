@@ -9,10 +9,10 @@ function divDepthAt(marker) {
     return tags.reduce((depth, tag) => depth + (tag.startsWith('</') ? -1 : 1), 0);
 }
 
-describe('General & Visuals settings', () => {
+describe('General & UI settings', () => {
     it('keeps every primary section inside the framework drawer', () => {
         const primaryHeaders = [
-            '<b>General & Visuals</b>',
+            '<b>General &amp; UI</b>',
             '<b>Connections &amp; Models</b>',
             '<b>Game Systems & Customization</b>',
             '<b>State Tracker & Modules</b>',
@@ -29,14 +29,16 @@ describe('General & Visuals settings', () => {
             .toBe((settingsMarkup.match(/<\/div>/g) || []).length);
     });
 
-    it('organizes settings into Core & Branching, UI Appearance, and Portraits and Location Images drawers', () => {
+    it('keeps Core & Branching and UI Appearance under General & UI and exposes a drawer-free Portraits tab', () => {
         expect(settingsMarkup).toContain('<b>Core &amp; Branching</b>');
         expect(settingsMarkup).toContain('<b>UI Appearance</b>');
-        expect(settingsMarkup).toContain('<b>Portraits and Location Images</b>');
+        const portraits = '<div id="rpg_portrait_config_block" data-settings-tab="portraits"';
+        expect(settingsMarkup).toContain(portraits);
+        expect(divDepthAt(portraits)).toBe(divDepthAt('<div class="inline-drawer" id="rpg_connections_models_drawer">'));
     });
 
     it('keeps narrator creation available in Core & Branching', () => {
-        const generalStart = settingsMarkup.indexOf('<b>General & Visuals</b>');
+        const generalStart = settingsMarkup.indexOf('<b>General &amp; UI</b>');
         const connectionsStart = settingsMarkup.indexOf('<b>Connections &amp; Models</b>');
         const generalMarkup = settingsMarkup.slice(generalStart, connectionsStart);
         expect(generalMarkup).toContain('id="rpg_tracker_game_master_name"');
@@ -46,8 +48,8 @@ describe('General & Visuals settings', () => {
         expect(indexSource).toContain("$('#rpg_tracker_create_game_master_card')");
     });
 
-    it('links General & Visuals to the canonical Map Themes controls', () => {
-        const generalStart = settingsMarkup.indexOf('<b>General & Visuals</b>');
+    it('links General & UI to the canonical Map Themes controls', () => {
+        const generalStart = settingsMarkup.indexOf('<b>General &amp; UI</b>');
         const connectionsStart = settingsMarkup.indexOf('<b>Connections &amp; Models</b>');
         const generalMarkup = settingsMarkup.slice(generalStart, connectionsStart);
         expect(generalMarkup).toContain('<b>Map Appearance</b>');
@@ -55,8 +57,8 @@ describe('General & Visuals settings', () => {
         expect(generalMarkup).toContain('managed under Persistent Maps');
     });
 
-    it('places Connections & Models immediately after General & Visuals', () => {
-        const general = settingsMarkup.indexOf('<b>General & Visuals</b>');
+    it('places Connections & Models immediately after General & UI', () => {
+        const general = settingsMarkup.indexOf('<b>General &amp; UI</b>');
         const connections = settingsMarkup.indexOf('<b>Connections &amp; Models</b>');
         const gameSystems = settingsMarkup.indexOf('<b>Game Systems & Customization</b>');
 
@@ -101,33 +103,33 @@ describe('General & Visuals settings', () => {
         expect(indexSource).toContain("control: '#rpg_portrait_connection_source'");
         expect(indexSource).not.toContain('rt-connection-recommendation');
         expect(indexSource).toMatch(/key: 'map_evolution'[^\n]+label: 'Map Evolution' \}/);
-        expect(indexSource).toContain("chevron.className = 'inline-drawer-icon fa-solid fa-circle-chevron-down rt-central-connection-chevron'");
         expect(settingsMarkup).toContain('id="rpg_connection_apply_all_box"');
         expect(settingsMarkup).toContain('Apply Connection Setup to All');
 
         const style = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
         expect(style).toContain('.rpg-tracker-settings .rt-central-connection-header');
         expect(style).toContain('font-size: 0.88em !important;');
-        expect(style).toContain('.rt-central-connection-chevron');
-        expect(style).toContain('transform: rotate(-90deg) !important;');
-        expect(style).toContain('.rt-central-connection-drawer.open');
-        expect(style).toContain('transform: rotate(0deg) !important;');
     });
 
-    it('centers the State Tracker utility drawer labels without moving their arrows', () => {
+    it('uses the same chevron across settings drawers and keeps State Tracker utility labels centered', () => {
         expect(settingsMarkup).toContain('<b>Connection Settings</b>');
         expect(settingsMarkup).toContain('<b>Combat API Override</b>');
         expect(settingsMarkup).toContain('<b>Core Prompt</b>');
+        const drawerIconClasses = [...settingsMarkup.matchAll(/class="(inline-drawer-icon [^"]+)"/g)]
+            .map(([, classes]) => classes);
+        expect(new Set(drawerIconClasses)).toEqual(new Set(['inline-drawer-icon fa-solid fa-circle-chevron-down']));
         const style = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+        expect(style).toMatch(/\.rpg-tracker-settings \.inline-drawer-toggle > \.inline-drawer-icon\s*\{\s*transform: rotate\(-90deg\);/);
+        expect(style).toMatch(/\.rpg-tracker-settings \.inline-drawer\.open > \.inline-drawer-toggle > \.inline-drawer-icon\s*\{\s*transform: rotate\(0deg\);/);
         expect(style).toContain('.rpg-tracker-settings .rt-centered-drawer-header');
         expect(style).toContain('justify-content: center;');
         expect(style).toContain('right: 14px;');
     });
 
-    it('keeps portrait-specific drawers and the emergency purge within Portraits and Location Images', () => {
-        const portraitsStart = settingsMarkup.indexOf('<b>Portraits and Location Images</b>');
-        const developerStart = settingsMarkup.indexOf('Developer &amp; Reset');
-        const portraitsMarkup = settingsMarkup.slice(portraitsStart, developerStart);
+    it('keeps portrait-specific drawers and the emergency purge within the Portraits tab', () => {
+        const portraitsStart = settingsMarkup.indexOf('data-settings-tab="portraits"');
+        const gameSystemsStart = settingsMarkup.indexOf('<b>Game Systems & Customization</b>');
+        const portraitsMarkup = settingsMarkup.slice(portraitsStart, gameSystemsStart);
 
         expect(portraitsMarkup).toContain('<b>Portraits LLM Connection</b>');
         expect(portraitsMarkup).toContain('<b>Portrait and Location Image Styles</b>');
@@ -148,7 +150,7 @@ describe('General & Visuals settings', () => {
         const companionStart = settingsMarkup.indexOf('<b>Adventure Companion</b>');
         const companionMarkup = settingsMarkup.slice(companionStart);
 
-        expect(companionMarkup).toContain('Open Adventure Companion with the <b>CHAT</b> button at the top of the State Tracker. It can help with your adventure when <b>TUTORIAL MODE</b> is enabled, getting you to grips with the extension.');
+        expect(companionMarkup).toContain('Open Adventure Companion with the <b>CHAT</b> button at the top of the State Tracker. It can help with your adventure when <b>Tutorial Mode</b> is enabled, getting you to grips with the extension.');
         expect(companionMarkup).toContain('Otherwise, it\'s there if you just feel like chatting about your adventure or brainstorm, etc.');
         expect(companionMarkup).toContain('You can also ask it to make changes in the State Tracker, Lorebook Agent, or Map Updater, and it can take actions for you if you ask it to (by typing messages or making CYOA mode choices for you.)');
 
@@ -163,6 +165,14 @@ describe('General & Visuals settings', () => {
             'rpg_adventure_companion_connection_profile',
             'rpg_adventure_companion_completion_preset',
         ].forEach((id) => expect(companionMarkup).toContain(`id="${id}"`));
+    });
+
+    it('offers the Tutorial Mode shortcut at the top of Multihog Help', () => {
+        const helpMarkup = settingsMarkup.split('<b>Multihog Help</b>')[1];
+        const firstHelpSection = helpMarkup.split('</section>')[0];
+        expect(firstHelpSection).toContain('id="rt-help-open-companion"');
+        const indexSource = readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+        expect(indexSource).toMatch(/\$\('#rt-help-open-companion'\)\.on\('click', function \(\) \{\s*closeSettingsOverlay\(\);\s*void openAdventureCompanion\(\{ tutorialMode: true \}\);/);
     });
 
     it('places Persistent Maps directly below Lorebook Agent', () => {

@@ -20,11 +20,11 @@ describe('portrait story lookback', () => {
         expect(portraitStoryLookbackCount({})).toBe(5);
     });
 
-    it('exposes portrait story lookback controls in the Portraits drawer', () => {
+    it('exposes portrait story lookback controls in the Portraits tab', () => {
         const settingsMarkup = readFileSync(new URL('../settings.html', import.meta.url), 'utf8');
-        const portraitsStart = settingsMarkup.indexOf('<b>Portraits and Location Images</b>');
-        const developerStart = settingsMarkup.indexOf('Developer &amp; Reset');
-        const portraitsMarkup = settingsMarkup.slice(portraitsStart, developerStart);
+        const portraitsStart = settingsMarkup.indexOf('data-settings-tab="portraits"');
+        const gameSystemsStart = settingsMarkup.indexOf('<b>Game Systems & Customization</b>');
+        const portraitsMarkup = settingsMarkup.slice(portraitsStart, gameSystemsStart);
 
         expect(portraitsMarkup).toContain('id="rpg_tracker_portrait_use_story_lookback"');
         expect(portraitsMarkup).toContain('Use Story Lookback When Generating Portraits');

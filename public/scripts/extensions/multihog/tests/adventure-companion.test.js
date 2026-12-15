@@ -424,6 +424,20 @@ describe('Companion message edit and delete controls', () => {
         expect(companion.getAdventureCompanionSnapshot().history).toEqual([{ role: 'user', content: 'Survives' }]);
     });
 
+    it('opens with Tutorial Mode enabled and saves the preference only once', async () => {
+        const dom = createCompanionDomFixture();
+        const companion = await import('../adventure-companion.js');
+        companion.bindAdventureCompanion(dom.panel);
+
+        const write = companion.openAdventureCompanion({ tutorialMode: true });
+        expect(companion.isTutorialModeEnabled()).toBe(true);
+        await write;
+        await companion.openAdventureCompanion({ tutorialMode: true });
+
+        expect(state.global.adventureCompanionPreferences.tutorialMode).toBe(true);
+        expect(state.commit).toHaveBeenCalledTimes(1);
+    });
+
     it('renders edit/delete controls per message (not welcome) and wires inline edit, cancel, save, and delete', async () => {
         wireCommitPersistence();
         const dom = createCompanionDomFixture();

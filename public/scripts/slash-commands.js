@@ -596,8 +596,16 @@ export function initDefaultSlashCommands() {
     }));
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: '?',
+        callback: async () => {
+            const { openAdventureCompanion } = await import('./extensions/multihog/adventure-companion.js');
+            await openAdventureCompanion({ tutorialMode: true });
+            return '';
+        },
+        helpString: t`Opens the Adventure Companion with Tutorial Mode enabled.`,
+    }));
+    SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+        name: 'help',
         callback: helpCommandCallback,
-        aliases: ['help'],
         unnamedArgumentList: [SlashCommandArgument.fromProps({
             description: t`help topic`,
             typeList: [ARGUMENT_TYPE.STRING],
