@@ -2253,26 +2253,15 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    margin-bottom: 0;
-    font-size: 1.5em;
+    margin-bottom: 4px;
     line-height: 1;
 }
 
-.rt-onboarding-crest-fencer {
-    display: inline-block;
-    font-size: 0.82em;
-    filter: saturate(0.88) brightness(1.05);
-}
-
-.rt-onboarding-crest-fencer-mirrored {
-    transform: scaleX(-1);
-}
-
-.rt-onboarding-crest-shield {
-    display: inline-block;
-    font-size: 1.15em;
-    filter: drop-shadow(0 1px 3px rgba(100, 66, 210, 0.55));
+.rt-onboarding-crest-logo {
+    width: 56px;
+    height: 56px;
+    object-fit: contain;
+    filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.45));
 }
 
 .rt-empty small {
