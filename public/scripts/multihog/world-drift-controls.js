@@ -2,11 +2,12 @@ import { DEVELOPMENT_TYPES, DYNAMISM_PRESETS, MAGNITUDE_TYPES, readWorldDriftSet
 import { readWorldPanelState } from './world-panel-state.js';
 
 function driftWeightControls(labels, field, title) {
-    return `<fieldset style="min-width:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 150px),1fr)); gap:4px;">
+    return `<fieldset style="min-width:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 210px),1fr)); gap:8px 18px; padding:8px 10px;">
         <legend>${title}</legend>
-        ${labels.map((label, index) => `<label style="display:flex; align-items:center; gap:4px; justify-content:space-between;">
-            ${label} <span style="white-space:nowrap;"><input type="number" class="text_pole" style="width:5em;" min="0" max="100" step="0.01"
-                required data-drift-weight="${field}" data-index="${index}"> %</span>
+        ${labels.map((label, index) => `<label style="min-width:0; display:flex; align-items:center; gap:8px; justify-content:space-between; margin:0;">
+            <span style="min-width:0; line-height:1.25;">${label}</span>
+            <span style="flex-shrink:0; display:inline-flex; align-items:center; gap:4px; white-space:nowrap;"><input type="number" class="text_pole" style="width:4.5em; margin:0;" min="0" max="100" step="0.01"
+                required data-drift-weight="${field}" data-index="${index}"><span>%</span></span>
         </label>`).join('')}
     </fieldset>`;
 }
@@ -24,9 +25,9 @@ export function renderExternalDriftMenu() {
                 <label>Dynamism Preset
                     <select data-drift-field="preset">${[...Object.keys(DYNAMISM_PRESETS), 'Custom'].map(preset => `<option>${preset}</option>`).join('')}</select>
                 </label>
-                <label><input type="checkbox" data-drift-field="domainRolls"> Enable Domain Rolls</label>
-                <label><input type="checkbox" data-drift-field="originRolls"> Enable Origin Rolls</label>
-                <label><input type="checkbox" data-drift-field="temporalScaling"> Enable Temporal Scaling</label>
+                <label style="display:flex; align-items:center; gap:6px; margin:0;"><input type="checkbox" data-drift-field="domainRolls" style="margin:0;"> Enable Domain Rolls</label>
+                <label style="display:flex; align-items:center; gap:6px; margin:0;"><input type="checkbox" data-drift-field="originRolls" style="margin:0;"> Enable Origin Rolls</label>
+                <label style="display:flex; align-items:center; gap:6px; margin:0;"><input type="checkbox" data-drift-field="temporalScaling" style="margin:0;"> Enable Temporal Scaling</label>
                 <label>Reference Interval
                     <input type="number" class="text_pole" style="width:6em;" min="0.01" step="any"
                         required data-drift-field="referenceHours"> in-world hours
