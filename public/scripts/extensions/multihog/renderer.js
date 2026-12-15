@@ -1947,11 +1947,6 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                     <div style="margin: 8px auto 0; max-width: 520px; color: var(--rt-text-muted); font-size: 0.9em; line-height: 1.4;">Welcome to Multihog D&D Framework! For the latest additions, read the dev blogs in <a href="https://github.com/MultihogAurelius/MultihogDnDFramework-Standalone/discussions" target="_blank" rel="noopener noreferrer" style="color: var(--rt-accent);">GitHub Discussions</a>.</div>
                 </div>
 
-                <div class="rt-onboarding-hero">
-                    <button type="button" class="rt-onboarding-hero-btn rt-random-char-btn" data-archetype="char_roll">🎲 Character Creator</button>
-                    <div class="rt-onboarding-hero-sub">Build your character step by step — presets, Lorebook Player Card, and full stat generation.</div>
-                </div>
-
                 <div class="rt-adventure-wizard" id="rt-adventure-wizard">
                     <button type="button" class="rt-aw-header-toggle" id="rt-aw-toggle" aria-expanded="false" aria-controls="rt-aw-body">
                         <span class="rt-aw-header-copy">
@@ -2180,8 +2175,19 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                     </div>
                 </div>
 
-                <div class="rt-quickstart" id="rt-quickstart">
-                    <div class="rt-quickstart-title">⚡ Instant Action</div>
+                <div class="rt-onboarding-hero">
+                    <button type="button" class="rt-onboarding-hero-btn rt-random-char-btn" data-archetype="char_roll">🎲 Character Creator</button>
+                    <div class="rt-onboarding-hero-sub">Build your character step by step — presets, Lorebook Player Card, and full stat generation.</div>
+                </div>
+
+                <div class="rt-onboarding-drawer rt-onboarding-instant-drawer" id="rt-quickstart">
+                <button type="button" class="rt-onboarding-drawer-toggle" id="rt-onboarding-instant-toggle" aria-expanded="false" aria-controls="rt-onboarding-instant-body">
+                    <span class="rt-onboarding-drawer-toggle-label"><span class="rt-onboarding-drawer-icon" aria-hidden="true">⚡</span><span>Instant Action<small>Pick a genre and jump straight in — no world creation</small></span></span>
+                    <span class="rt-onboarding-drawer-chevron" aria-hidden="true">&#9656;</span>
+                </button>
+                <div class="rt-onboarding-drawer-body" id="rt-onboarding-instant-body">
+                <div class="rt-onboarding-drawer-body-inner">
+                <div class="rt-quickstart">
                     <div class="rt-quickstart-sub">Choose a genre, optionally enter a name or Initial Setup, then begin. Leave the name blank to let the AI choose it. The extension uses your Narrator Configuration, starts at Level 1 with 0 XP unless Random Level is on, rolls a class and other unspecified details, and builds a Lorebook Agent Player Card for this chat. Uncheck Send Starter Message if you want to type your own first action instead of letting the AI open the campaign.</div>
                     <div class="rt-quickstart-genres" role="group" aria-label="Quick Start genre">
                         <button type="button" class="rt-quickstart-genre-btn" data-genre="fantasy" aria-pressed="false">⚔️ Fantasy</button>
@@ -2227,6 +2233,9 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                     </div>
                     <button type="button" class="rt-quickstart-begin-btn" id="rt-quickstart-begin" disabled>⚡ Begin Instant Action</button>
                     <div class="rt-quickstart-status" id="rt-quickstart-status">Select a genre to begin</div>
+                </div>
+                </div>
+                </div>
                 </div>
 
                 <div class="rt-onboarding-secondary rt-onboarding-drawer rt-onboarding-other-drawer">

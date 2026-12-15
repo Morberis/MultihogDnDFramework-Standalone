@@ -491,7 +491,7 @@ export function showCharacterRollPanel(el) {
     const panel = /** @type {HTMLElement|null} */ (el.querySelector('#rt-char-roll-panel'));
     if (!panel) return;
     const heroEl = /** @type {HTMLElement|null} */ (el.querySelector('.rt-onboarding-hero'));
-    const secondaryEl = /** @type {HTMLElement|null} */ (el.querySelector('.rt-onboarding-secondary'));
+    const secondaryEls = /** @type {HTMLElement[]} */ ([...el.querySelectorAll('.rt-onboarding-secondary')]);
     const quickStartEl = /** @type {HTMLElement|null} */ (el.querySelector('#rt-quickstart'));
     const adventureWizardEl = /** @type {HTMLElement|null} */ (el.querySelector('#rt-adventure-wizard'));
 
@@ -500,7 +500,7 @@ export function showCharacterRollPanel(el) {
     if (heroEl) heroEl.style.display = 'none';
     if (quickStartEl) quickStartEl.style.display = 'none';
     if (adventureWizardEl) adventureWizardEl.style.display = 'none';
-    if (secondaryEl) secondaryEl.style.display = 'none';
+    secondaryEls.forEach(secondaryEl => { secondaryEl.style.display = 'none'; });
     panel.style.display = 'flex';
     bindCalendarConfiguration(el);
 
@@ -609,7 +609,7 @@ export function showCharacterRollPanel(el) {
             if (heroEl) heroEl.style.display = '';
             if (quickStartEl) quickStartEl.style.display = '';
             if (adventureWizardEl) adventureWizardEl.style.display = '';
-            if (secondaryEl) secondaryEl.style.display = '';
+            secondaryEls.forEach(secondaryEl => { secondaryEl.style.display = ''; });
         });
     }
 

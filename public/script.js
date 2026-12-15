@@ -2090,6 +2090,20 @@ export async function openChatView(identity) {
     await generationSession.open();
 }
 
+function openStartingOption(selector) {
+    const control = document.querySelector(selector);
+    if (!(control instanceof HTMLElement)) {
+        toastr.info(t`Open the Multihog panel to use this option.`);
+        return;
+    }
+    if (control.getAttribute('aria-expanded') === 'false') control.click();
+    else if (!control.hasAttribute('aria-expanded')) control.click();
+    const drawer = control.closest('.rt-onboarding-drawer, .rt-adventure-wizard') ?? control;
+    drawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    drawer.classList.add('rt-drawer-flash');
+    setTimeout(() => drawer.classList.remove('rt-drawer-flash'), 1300);
+}
+
 function renderChatStartControls(signal) {
     if (chatElement.children('#chat-start-hint').length) return;
     const panel = $('<div>', { id: 'chat-start-hint' });
@@ -2173,22 +2187,24 @@ function renderChatStartControls(signal) {
         $('<ol>', { class: 'rt-getstarted-list' }).append(...[
             ['🗺️', t`Create Adventure`, t`Most powerful`,
                 t`Creates an initial world and optionally also your character. Creates Multihog lore entries in Lorebook Agent, then connects these together narratively, and finally creates an initial chat message using the created lore.`,
-                t`📜 Can also connect your character card (PC Card) background to the world it creates.`],
+                t`📜 Can also connect your character card (PC Card) background to the world it creates.`, '#rt-aw-toggle'],
             ['⚡', t`Instant Action`, t`Simplest`,
                 t`The simplest option if you don't want to also create a world.`,
-                t`🎲 Simply choose a genre, roll a name, and optionally give a starting premise.`],
+                t`🎲 Simply choose a genre, roll a name, and optionally give a starting premise.`, '#rt-onboarding-instant-toggle'],
             ['🎭', t`Character Creator`, t`Granular control`,
                 t`Allows granular control over your character.`,
-                t`🔗 Can be combined with Create Adventure, using CA to create your world, and only afterward creating your character through the Character Creator.`],
+                t`🔗 Can be combined with Create Adventure, using CA to create your world, and only afterward creating your character through the Character Creator.`, '.rt-onboarding-hero-btn'],
             ['✦', t`Other Ways to Begin`, t`Middle ground`,
                 t`Another way to create a character.`,
-                t`⚖️ Less detailed than the Character Creator proper, but more than Instant Action.`],
-        ].map(([icon, name, badge, main, extra], index) => $('<li>', { class: 'rt-getstarted-card' }).append(
+                t`⚖️ Less detailed than the Character Creator proper, but more than Instant Action.`, '#rt-onboarding-drawer-toggle'],
+        ].map(([icon, name, badge, main, extra, target], index) => $('<li>', { class: 'rt-getstarted-card' }).append(
             $('<span>', { class: 'rt-getstarted-icon', 'aria-hidden': 'true' }).text(icon),
             $('<div>', { class: 'rt-getstarted-body' }).append(
                 $('<div>', { class: 'rt-getstarted-name' }).append(
                     $('<span>', { class: 'rt-getstarted-num' }).text(index + 1),
-                    document.createTextNode(name),
+                    $('<a>', { href: '#', class: 'rt-getstarted-link', title: t`Open ${name}` })
+                        .text(name)
+                        .on('click', (event) => { event.preventDefault(); openStartingOption(target); }),
                     $('<span>', { class: 'rt-getstarted-badge' }).text(badge),
                 ),
                 $('<p>').text(main),
