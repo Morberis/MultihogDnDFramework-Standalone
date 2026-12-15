@@ -1944,7 +1944,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                     <button type="button" class="rt-aw-header-toggle" id="rt-aw-toggle" aria-expanded="false" aria-controls="rt-aw-body">
                         <span class="rt-aw-header-copy">
                             <span class="rt-aw-title">🗺️ Create Adventure (including character)</span>
-                            <small class="rt-aw-subtitle">Generate a connected world, import existing material, create your character, and begin with a narrated opening.</small>
+                            <small class="rt-aw-subtitle">Generate a connected world, optionally import existing material, create your character, and begin with a narrated opening.</small>
                         </span>
                         <span class="rt-aw-chevron" aria-hidden="true">&#9656;</span>
                     </button>
