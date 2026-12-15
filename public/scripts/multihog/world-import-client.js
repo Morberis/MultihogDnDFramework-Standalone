@@ -17,12 +17,19 @@ const FILE_LIMIT = 8 * 1024 * 1024;
 const MAX_CHUNK_CHARACTERS = 64 * 1024;
 const encoder = new TextEncoder();
 
-export async function readWorldFiles(files) {
-    if (files.length > WORLD_IMPORT_BOOK_LIMIT) {
+function measureBookBytes(book) {
+    let bytes = encoder.encode(book.name).length;
+    for (const entry of book.entries) bytes += encoder.encode(entry).length;
+    return bytes;
+}
+
+export async function readWorldFiles(files, existingBooks = null) {
+    const existing = Array.isArray(existingBooks) && existingBooks.length ? existingBooks : null;
+    if ((existing?.length || 0) + files.length > WORLD_IMPORT_BOOK_LIMIT) {
         throw new Error(`Choose up to ${WORLD_IMPORT_BOOK_LIMIT} World Info books.`);
     }
-    const worldBooks = [];
-    let bytes = 0;
+    const worldBooks = existing ? [...existing] : [];
+    let bytes = existing ? existing.reduce((sum, book) => sum + measureBookBytes(book), 0) : 0;
     for (const upload of files) {
         try {
             if (upload.size > FILE_LIMIT) throw new Error('Choose a file up to 8 MB.');
@@ -32,7 +39,7 @@ export async function readWorldFiles(files) {
                 : JSON.parse(await upload.text());
             const entries = png ? null : readSillyTavernWorldInfo(payload);
             if (!entries) {
-                if (files.length > 1) {
+                if (existing || files.length > 1) {
                     throw new Error('Select one character card or a set of World Info JSON files.');
                 }
                 return {
@@ -40,8 +47,7 @@ export async function readWorldFiles(files) {
                     artwork: png ? new Blob([upload], { type: 'image/png' }) : null,
                 };
             }
-            bytes += encoder.encode(upload.name).length;
-            for (const entry of entries) bytes += encoder.encode(entry).length;
+            bytes += measureBookBytes({ name: upload.name, entries });
             if (bytes > WORLD_IMPORT_SOURCE_LIMIT) {
                 throw new Error('World Info text exceeds 2 MB. Select fewer books per import.');
             }
@@ -171,6 +177,7 @@ export function createWorldImportControls(root, {
     const syncVisibility = () => {
         sourceLabel.style.display = worldBooks ? 'none' : '';
         clearBtn.style.display = (worldBooks || artwork || source.value.trim()) ? '' : 'none';
+        browse.textContent = worldBooks?.length ? 'Add files' : 'Choose files';
     };
 
     const emitChange = () => {
@@ -208,13 +215,13 @@ export function createWorldImportControls(root, {
         source.disabled = true;
         status.textContent = 'Reading files…';
         try {
-            const loaded = await readWorldFiles(files);
+            const loaded = await readWorldFiles(files, worldBooks);
             worldBooks = loaded.worldBooks || null;
             artwork = loaded.artwork || null;
             source.value = loaded.source || '';
             fileLabel = worldBooks ? worldBooks.map(book => book.name).join(', ') : files[0].name;
             status.textContent = worldBooks
-                ? `Selected books · ${fileLabel}`
+                ? `Selected books (${worldBooks.length}) · ${fileLabel}`
                 : `${files[0].name}${artwork ? ' · Artwork available after import' : ''}`;
             emitChange();
         } catch (error) {
