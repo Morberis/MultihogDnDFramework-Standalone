@@ -18,6 +18,7 @@ import { refreshRenderedView } from './tracker-view.js';
 import { refreshAgentManifestNow } from './agent-view-refresh.js';
 import { renderSectionsHtml } from './card-sections-view.js';
 import { saveCampaignNpcToLibrary } from './campaign-card-library.js';
+import { formatNpcEditBody } from './npc-edit-format.js';
 
 export async function showNpcDetail(item, rel = readNpcRelationship(item?.id)) {
 
@@ -242,6 +243,7 @@ export async function showNpcDetail(item, rel = readNpcRelationship(item?.id)) {
         catch { return false; }
     };
     let npcPaneEpoch = 0;
+    let editBaseline = '';
     const npcShowPane = (pane) => {
         npcPaneEpoch++;
         viewPane.style.display = 'none';
@@ -251,7 +253,8 @@ export async function showNpcDetail(item, rel = readNpcRelationship(item?.id)) {
     };
 
     editBtn.addEventListener('click', () => {
-        textarea.value = item.content || '';
+        textarea.value = formatNpcEditBody(item.fields, item.content);
+        editBaseline = textarea.value;
         npcShowPane(editPane);
         textarea.focus();
     });
@@ -334,7 +337,7 @@ export async function showNpcDetail(item, rel = readNpcRelationship(item?.id)) {
         }
         saveBtn.disabled = true;
         saveBtn.textContent = '…';
-        const ok = await saveNpcContent(textarea.value);
+        const ok = await saveNpcContent(textarea.value, { fullEntry: true });
         if (ok && await refreshAcknowledgedViews()) {
             // @ts-ignore
             toastr.success('Entry saved.', 'Lorebook Agent');
@@ -352,9 +355,9 @@ export async function showNpcDetail(item, rel = readNpcRelationship(item?.id)) {
     const popup = new Popup(popupDom, POPUP_TYPE.TEXT, '', { okButton: 'Close', cancelButton: false, wide: true, large: true });
     popup.onClosing = async () => {
         if (contentSaving) return false;
-        if (editPane.style.display === 'none' || textarea.value === (item.content || '')) return true;
+        if (editPane.style.display === 'none' || textarea.value === editBaseline) return true;
         if (isRouterRunning()) { toastr.warning('Agent is running — wait for it to finish before saving.', 'Lorebook Agent'); return false; }
-        const ok = await saveNpcContent(textarea.value);
+        const ok = await saveNpcContent(textarea.value, { fullEntry: true });
         if (!ok) return false;
         if (await refreshAcknowledgedViews()) toastr.success('Entry saved.', 'Lorebook Agent');
         return true;

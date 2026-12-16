@@ -50,6 +50,15 @@ describe('SillyTavern verbatim import', () => {
         });
     });
 
+    it('preserves SillyTavern Lore when chronicle text follows the block', () => {
+        const block = '[CORE]\r\nSillyTavern Lore:\r\nName: Sera\r\n\r\n## Description\r\nQuiet miller.\r\n[/CORE]\r\n\r\n[Day 1, 11:00 AM] Met at the sluice.';
+        expect(splitEmbeddedCore(block)).toEqual({
+            hasCore: true,
+            fields: [{ key: 'SillyTavern Lore', value: 'Name: Sera\n\n## Description\nQuiet miller.' }],
+            content: '[Day 1, 11:00 AM] Met at the sluice.',
+        });
+    });
+
     it('formats V1 and V2 cards and omits empty optional sections', () => {
         const data = { name: 'Sera', personality: ' Patient. ', alternate_greetings: [' '], character_book: { entries: [{ enabled: false, content: 'Omit.' }] } };
         const v1 = buildSillyTavernLoreBlock(data);

@@ -1,5 +1,6 @@
 import { MultihogStateError } from './errors.js';
 import { parseCoreInnerFields, readEntryFields, renderEntityFields, splitEmbeddedCore } from '../lorebooks/entity-fields.js';
+import { formatNpcEditBody } from '../../public/scripts/multihog/npc-edit-format.js';
 
 const invalid = (message, code = 'INVALID_NPC_EDIT_INTENT', status = 400) => { throw new MultihogStateError(message, code, status); };
 
@@ -64,8 +65,7 @@ export function buildNpcEditPayload(intent, values, main, { database, chatId, in
     if (snapshot.entry.revision !== intent.entryRevision || snapshot.entry.bookRevision !== intent.bookRevision
         || snapshot.scopeRevision !== intent.scopeRevision) invalid('NPC lore changed. Reopen the editor.', 'REVISION_CONFLICT', 409);
     const { fields, content } = recoverNpcProfiles(snapshot.entry.content, snapshot.entry.fields);
-    const core = fields.length ? `[CORE]\n${fields.map(({ key, value }) => `${key}: ${value}`).join('\n')}\n[/CORE]` : '';
-    const combinedBody = [core, content.trim()].filter(Boolean).join('\n\n');
+    const combinedBody = formatNpcEditBody(fields, content);
     if (!combinedBody.trim() || combinedBody.length > 64_000) invalid('The NPC entry is empty or exceeds its editing limit.');
     inputRevisions.npcEntry = { id: snapshot.entry.id, revision: snapshot.entry.revision, bookId: snapshot.entry.bookId,
         bookRevision: snapshot.entry.bookRevision, scopeId: snapshot.scopeId, scopeRevision: snapshot.scopeRevision };

@@ -375,6 +375,28 @@ describe('server-owned utility generation', () => {
         expect(record.entry.content).toBe('Patient chronicle.');
     });
 
+    test('fullEntry commits update multiline structured fields, SillyTavern Lore, and chronicle text together', () => {
+        const { read, commit } = npcEditorFixture();
+        const multilineEdit = chats.commitNpcEditorEntry({
+            ...commit, fields: undefined, fullEntry: true,
+            content: '[CORE]\nSpecies: Human woman.\nStrengths: - Spots damp flakes.\n- Settles disputes.\n[/CORE]\n\n[Day 1, 11:00 AM] Weighing dry flakes.',
+        }, lore);
+        expect(multilineEdit.entry.fields).toEqual([
+            { key: 'Species', value: 'Human woman.' },
+            { key: 'Strengths', value: '- Spots damp flakes.\n- Settles disputes.' },
+        ]);
+        expect(multilineEdit.entry.content).toBe('[Day 1, 11:00 AM] Weighing dry flakes.');
+
+        const stEdit = chats.commitNpcEditorEntry({
+            ...commit, fields: undefined, fullEntry: true, mutationId: 'npc-st-full-edit',
+            expectedEntryRevision: multilineEdit.entry.revision, expectedBookRevision: multilineEdit.entry.bookRevision,
+            expectedScopeRevision: multilineEdit.scopeRevision,
+            content: '[CORE]\nSillyTavern Lore:\nName: Sera\n\n## Description\nQuiet miller.\n[/CORE]\n\n[Day 2, 9:00 AM] Guarded the mill.',
+        }, lore);
+        expect(stEdit.entry.fields).toEqual([{ key: 'SillyTavern Lore', value: 'Name: Sera\n\n## Description\nQuiet miller.' }]);
+        expect(stEdit.entry.content).toBe('[Day 2, 9:00 AM] Guarded the mill.');
+    });
+
     test('NPC AI edits recover the latest legacy profile and keep only narrative in the chronicle', () => {
         const { read, commit } = npcEditorFixture();
         const profile = (age, strength) => [

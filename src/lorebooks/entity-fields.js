@@ -253,7 +253,10 @@ export function splitEmbeddedCore(content) {
     if (importedLore !== null) return { hasCore: true, fields: [{ key: SILLYTAVERN_LORE_LABEL, value: importedLore }], content: '' };
     const match = text.match(CORE_BLOCK_PATTERN);
     if (!match) return { hasCore: false, fields: [], content: text };
-    const fields = parseCoreInnerFields(match[1]);
+    const embeddedImport = readSillyTavernLoreBlock(match[0].replace(/\r\n/g, '\n'));
+    const fields = embeddedImport !== null
+        ? [{ key: SILLYTAVERN_LORE_LABEL, value: embeddedImport }]
+        : parseCoreInnerFields(match[1]);
     const chronicle = text.replace(CORE_BLOCK_PATTERN, '').replace(/\n{3,}/g, '\n\n').trim();
     return { hasCore: true, fields, content: chronicle };
 }

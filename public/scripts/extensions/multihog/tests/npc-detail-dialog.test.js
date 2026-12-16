@@ -115,4 +115,51 @@ describe('direct NPC dialog owner', () => {
         await fixture.bindRelationship.mock.calls[0][2].afterSaved();
         expect(fixture.refresh).toHaveBeenCalledOnce(); expect(fixture.tracker).toHaveBeenCalledOnce();
     });
+    it('loads structured fields and chronicle into Edit Text, skips clean closes, and saves full entries', async () => {
+        const initialFields = [
+            { key: 'Species', value: 'Human woman, Ternwash-born.' },
+            { key: 'Strengths', value: '- Spots damp flakes.\n- Settles disputes.' },
+        ];
+        const initialContent = '[Day 1, 11:00 AM] Weighing dry flakes from higher ground.';
+        const updatedFields = [
+            { key: 'Species', value: 'Human woman, Ternwash-born.' },
+            { key: 'Strengths', value: '- Spots damp flakes.\n- Settles disputes.\n- Reads the river.' },
+        ];
+        const updatedContent = '[Day 2, 8:00 AM] Moved camp above the flood line.';
+        entry = { ...entry, fields: initialFields, content: initialContent };
+        fixture.editor.entry = entry;
+        fixture.editor.saveContent.mockResolvedValue({ ...entry, fields: updatedFields, content: updatedContent });
+        await showNpcDetail(entry);
+
+        node('.rt-npc-popup-edit-btn').handlers.click();
+        expect(node('.rt-npc-popup-textarea').value).toBe(
+            '[CORE]\nSpecies: Human woman, Ternwash-born.\nStrengths: - Spots damp flakes.\n- Settles disputes.\n[/CORE]\n\n[Day 1, 11:00 AM] Weighing dry flakes from higher ground.');
+        expect(await fixture.popup.onClosing()).toBe(true);
+        expect(fixture.editor.saveContent).not.toHaveBeenCalled();
+
+        const editedText = '[CORE]\nSpecies: Human woman, Ternwash-born.\nStrengths: - Spots damp flakes.\n- Settles disputes.\n- Reads the river.\n[/CORE]\n\n[Day 2, 8:00 AM] Moved camp above the flood line.';
+        node('.rt-npc-popup-textarea').value = editedText;
+        await node('.rt-npc-popup-save-btn').handlers.click();
+        expect(fixture.editor.saveContent).toHaveBeenCalledWith(editedText, { fullEntry: true });
+        expect(fixture.renderSections).toHaveBeenLastCalledWith(updatedContent, false, { fields: updatedFields });
+
+        node('.rt-npc-popup-edit-btn').handlers.click();
+        expect(node('.rt-npc-popup-textarea').value).toBe(editedText);
+        const closedText = `${editedText}\n\n[Day 2, 4:00 PM] Tally balanced.`;
+        node('.rt-npc-popup-textarea').value = closedText;
+        expect(await fixture.popup.onClosing()).toBe(true);
+        expect(fixture.editor.saveContent).toHaveBeenLastCalledWith(closedText, { fullEntry: true });
+    });
+    it('formats a verbatim SillyTavern Lore card with Day X chronicle text in Edit Text', async () => {
+        entry = {
+            ...entry,
+            fields: [{ key: 'SillyTavern Lore', value: 'Name: Sera\n\n## Description\nQuiet miller.' }],
+            content: '[Day 1, 9:00 AM] Guarded the sluice gate.',
+        };
+        fixture.editor.entry = entry;
+        await showNpcDetail(entry);
+        node('.rt-npc-popup-edit-btn').handlers.click();
+        expect(node('.rt-npc-popup-textarea').value).toBe(
+            '[CORE]\nSillyTavern Lore:\nName: Sera\n\n## Description\nQuiet miller.\n[/CORE]\n\n[Day 1, 9:00 AM] Guarded the sluice gate.');
+    });
 });
