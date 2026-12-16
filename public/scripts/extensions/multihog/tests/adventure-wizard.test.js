@@ -506,6 +506,10 @@ describe('Create Adventure routing, call estimates, and world-context isolation'
         });
         expect(opening).toContain('OPENING SCENARIO');
         expect(opening).toContain('Talia');
+        expect(opening).toContain('first encounter with the world, even if their character grew up here');
+        expect(opening).toContain('one immediate event, encounter, or opportunity');
+        expect(opening).toContain('OPENING LORE (narrator reference)');
+        expect(opening).toContain('[LOC:1]');
         expect(opening).toContain('preserve hidden motives, secrets');
         expect(opening).toContain('Start at dusk.');
         expect(new TextEncoder().encode(opening).length).toBeLessThanOrEqual(24 * 1024);

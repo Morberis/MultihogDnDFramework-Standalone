@@ -356,10 +356,11 @@ export function buildWizardOpeningInstruction({
     const sections = [
         `Begin the adventure by writing the opening scene directly in natural, immersive narration.`,
         `NARRATOR DIRECTION:
-- Establish the immediate surroundings, atmosphere, and present situation organically through prose.
-- Introduce relevant NPCs, factions, and locations naturally where appropriate rather than dumping lore encyclopedias.
-- Respect player knowledge and preserve hidden motives, secrets, and undiscovered threads in the world.
-- Leave the player's choices and next actions completely open.`,
+- Assume this is the player's first encounter with the world, even if their character grew up here. Ground them in one place with a few concrete details and make it clear why the immediate situation matters.
+- Follow one immediate event, encounter, or opportunity. Name the starting place and any person directly involved. Introduce a faction or an unfamiliar term only if the player needs it to understand the scene, and give it a plain-language cue on first use.
+- Use the scenario and lore as background for a consistent world. Bring in other people, places, history, and hooks through play as they become relevant.
+- Respect what the character could know and preserve hidden motives, secrets, and undiscovered threads in the world.
+- Aim for 2–4 short paragraphs. End at a moment the player can respond to, with their choices and next actions open.`,
     ];
 
     if (scenario?.scenario) {
@@ -380,7 +381,7 @@ export function buildWizardOpeningInstruction({
             const body = String(entry.body || entry.renderedCore || entry.content || '').trim().slice(0, 900);
             return `• [${entry.id}] (${entry.category}) ${label}\n${body}`;
         });
-        sections.push(`RELEVANT OPENING LORE:\n${loreBlocks.join('\n\n')}`);
+        sections.push(`OPENING LORE (narrator reference):\n${loreBlocks.join('\n\n')}`);
     }
 
     const extra = String(openingInstructions || '').trim();

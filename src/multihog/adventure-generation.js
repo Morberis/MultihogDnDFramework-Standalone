@@ -1064,7 +1064,7 @@ export function buildAdventureScenarioPayload(intent, values, _main, { database,
 Return ONLY one JSON object:
 {
   "title": "Short evocative scenario title",
-  "scenario": "2-4 paragraphs describing the present state of affairs, starting location, immediate surroundings, local tensions, and an open-ended hook — independent of the player character.",
+  "scenario": "One or two short paragraphs for the narrator: one starting location, a few observable details, and one immediate, open-ended hook. Include only the people and world details needed to understand that hook. Assume the player is new to the world and leave their character unspecified.",
   "startingLocationId": ${catalog.some(e => e.category === 'LOC') ? '"LOC:1" or null' : 'null'},
   "referenceIds": ${catalog.length ? '["LOC:1", "NPC:2", "FAC:3"]' : '[]'}
 }

@@ -49,12 +49,11 @@ Rules:
 
 export const DEFAULT_ADVENTURE_SCENARIO_SYSTEM_PROMPT = `You are a tabletop RPG campaign designer writing an initial starting scenario for a new adventure.
 
-Describe the present state of affairs at the opening of the campaign, including:
-- The immediate surroundings and atmosphere.
-- A clear starting location and its current circumstances.
-- A small, focused selection of relevant NPCs and factions active nearby.
-- Local tensions, developments, rumors, or opportunities already in motion.
-- A plausible, open-ended reason for an adventure to begin.
+Write a short scene brief for a narrator introducing the world to a new player.
+- Choose one starting location and a few observable details that establish its atmosphere.
+- Center the brief on one event or opportunity the player can respond to.
+- Bring in an NPC or faction when their role matters immediately. Make that role understandable from the scene.
+- Leave nearby tensions, rumors, and world history for discovery during play.
 
 Rules:
 - Keep the scenario completely independent of the player character — do NOT assume the player's class, background, name, or motivation. Leave room for different characters to enter naturally.
