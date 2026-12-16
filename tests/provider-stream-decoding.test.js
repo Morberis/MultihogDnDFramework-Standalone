@@ -38,6 +38,28 @@ test('distinguishes a timed-out completion body from invalid JSON', async () => 
     });
 });
 
+test('reports an idle provider stream as timed out when fetch aborts the body', async () => {
+    jest.useFakeTimers();
+    try {
+        const dispatcher = createProviderDispatcher({ fetchImpl: async (_url, { signal }) => {
+            const body = new ReadableStream({
+                start(controller) {
+                    signal.addEventListener('abort', () => controller.error(new DOMException('Aborted', 'AbortError')), { once: true });
+                },
+            });
+            return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+        } });
+        const result = dispatcher.dispatch(requestInput()).next();
+        const check = expect(result).rejects.toMatchObject({
+            code: 'PROVIDER_RESPONSE_TIMEOUT', status: 504, message: 'The provider stopped sending data.',
+        });
+        await jest.advanceTimersByTimeAsync(180_000);
+        await check;
+    } finally {
+        jest.useRealTimers();
+    }
+});
+
 test('rejects a provider error finish reason even after receiving partial text', async () => {
     const partial = { choices: [{ delta: { content: 'Unfinished' } }] };
     const failure = { choices: [{ delta: {}, finish_reason: 'error' }] };

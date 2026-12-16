@@ -631,12 +631,12 @@ export function createProviderDispatcher({
             };
             let observation, usage = null, invalidUsage = false, completed = false;
             let idleTimer = null, hardTimer = null, touch = () => {};
+            const deadline = new AbortController();
             try {
                 let response;
                 try {
                     const streaming = prepared.body.stream !== false;
-                    const controller = new AbortController();
-                    const abortFor = message => () => controller.abort(new DOMException(message, 'TimeoutError'));
+                    const abortFor = message => () => deadline.abort(new DOMException(message, 'TimeoutError'));
                     const arm = () => {
                         clearTimeout(idleTimer);
                         idleTimer = setTimeout(abortFor('The provider stopped sending data.'), streaming ? PROVIDER_STREAM_IDLE_MS : PROVIDER_TIMEOUT_MS);
@@ -647,8 +647,8 @@ export function createProviderDispatcher({
                         hardTimer = setTimeout(abortFor('The provider response exceeded the maximum duration.'), PROVIDER_STREAM_MAX_MS);
                     }
                     const signal = request.signal
-                        ? AbortSignal.any([request.signal, controller.signal])
-                        : controller.signal;
+                        ? AbortSignal.any([request.signal, deadline.signal])
+                        : deadline.signal;
                     response = await fetchImpl(prepared.url, {
                         method: 'POST',
                         headers: prepared.headers,
@@ -656,6 +656,7 @@ export function createProviderDispatcher({
                         signal,
                     });
                 } catch (error) {
+                    if (deadline.signal.aborted) throw deadline.signal.reason;
                     throw new MultihogStateError(redactSecrets(error.message, secrets), 'PROVIDER_DISPATCH_FAILED', 502);
                 }
                 if (!response?.ok) {
@@ -919,6 +920,11 @@ export function createProviderDispatcher({
                 }
                 throw new MultihogStateError('Provider disconnected before completing the reply.', 'PROVIDER_STREAM_INCOMPLETE', 502);
             } catch (error) {
+                if (!request.signal?.aborted && deadline.signal.aborted) {
+                    error = new MultihogStateError(deadline.signal.reason.message, 'PROVIDER_RESPONSE_TIMEOUT', 504);
+                } else if (!request.signal?.aborted && error?.name === 'AbortError') {
+                    error = new MultihogStateError('The provider connection closed before the response completed.', 'PROVIDER_RESPONSE_READ_FAILED', 502);
+                }
                 if (logProviderTraffic && !request.signal?.aborted) {
                     const detail = error instanceof MultihogStateError ? `${error.code}: ${error.message}` : 'Unexpected provider error.';
                     console.warn(color.yellow(terminalText(`[Multihog Generation] Provider failed (request ${requestId})\n${redactSecrets(detail, secrets)}`)));

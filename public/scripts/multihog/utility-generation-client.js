@@ -18,12 +18,13 @@ async function readJson(response) {
     return response.json().catch(() => ({}));
 }
 
-async function requestJson(url, { method = 'GET', body, headers = {}, fetchImpl } = {}) {
+async function requestJson(url, { method = 'GET', body, headers = {}, fetchImpl, signal } = {}) {
     const response = await multihogFetch(url, {
         method,
         cache: 'no-store',
         headers,
         fetchImpl,
+        signal,
         body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (!response.ok) {
@@ -36,11 +37,16 @@ async function requestJson(url, { method = 'GET', body, headers = {}, fetchImpl 
 
 function wait(ms, signal) {
     return new Promise((resolve, reject) => {
-        const timer = setTimeout(resolve, ms);
-        signal?.addEventListener('abort', () => {
+        signal?.throwIfAborted();
+        const abort = () => {
             clearTimeout(timer);
-            reject(new DOMException('Utility generation was aborted.', 'AbortError'));
-        }, { once: true });
+            reject(signal.reason);
+        };
+        const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', abort);
+            resolve();
+        }, ms);
+        signal?.addEventListener('abort', abort, { once: true });
     });
 }
 
@@ -128,7 +134,8 @@ export async function waitForUtilityGeneration(runId, {
 } = {}) {
     while (true) {
         if (signal?.aborted) throw new DOMException('Utility generation was aborted.', 'AbortError');
-        const run = await getUtilityGeneration(runId, { headers, fetchImpl });
+        const run = await getUtilityGeneration(runId, { headers, fetchImpl, signal });
+        signal?.throwIfAborted();
         if (TERMINAL.has(run.status)) return run;
         await wait(Math.max(25, Number(pollIntervalMs) || 150), signal);
     }

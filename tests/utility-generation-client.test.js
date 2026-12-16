@@ -41,6 +41,24 @@ describe('utility generation browser client', () => {
         expect(body.policy).toEqual({});
     });
 
+    test('cancel interrupts a pending status request and cancels the server run', async () => {
+        const controller = new AbortController();
+        const urls = [];
+        await expect(runUtilityGeneration({
+            callerId: 'adventure-wizard-entities', purpose: 'Adventure World Entities',
+            signal: controller.signal,
+            fetchImpl: async (url, { signal }) => {
+                urls.push(url);
+                if (url.endsWith('/start')) return response(202, { runId: 'npc-run' });
+                if (url.endsWith('/abort')) return response(200, { status: 'cancelled' });
+                expect(signal).toBe(controller.signal);
+                controller.abort();
+                signal.throwIfAborted();
+            },
+        })).rejects.toMatchObject({ name: 'AbortError' });
+        expect(urls).toContain('/api/multihog/utility/npc-run/abort');
+    });
+
     test('binds campaign requests to the loaded immutable chat revision', async () => {
         setLoadedChatIdentity({ chatId: 'chat-1', name: 'Campaign', revision: 7, loadToken: 'token' });
         let body;

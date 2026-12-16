@@ -141,7 +141,6 @@ export async function executeUtilityGeneration({
         return repository.completeUtilityRun({ runId: run.id, leaseToken: run.leaseToken, output: redactSecrets(output, secrets) });
     } catch (error) {
         if (signal?.aborted) return { id: run.id, status: 'interrupted' };
-        if (error?.name === 'AbortError') return repository.getUtilityRun(run.id);
         const trusted = error instanceof MultihogStateError;
         const safeError = trusted
             ? {
