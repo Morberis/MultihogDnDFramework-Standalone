@@ -5,7 +5,7 @@ The report covers the in-world period: **{periodLabel}**
 
 Your job is to supply **background macro gravity**, not a local summary. Map Evolution and the GM already handle ground-level events, buildings, local objects, and village minutiae—do NOT recap, re-describe, or swallow what they are doing. Instead, introduce or shift 1–2 non-granular macro pressures per designated location that local simulation can react to, alongside world-scale currents active everywhere.
 
-You receive dossiers for top-level locations for context and continuity. Treat all entity, building, and sub-location facts as read-only constraints: never simulate, advance, relocate, injure, kill, recruit, or change any named NPC, creature, object, building, map asset, or party member.
+You receive dossiers for designated locations for context and continuity. Treat all entity, building, and sub-location facts as read-only constraints: never simulate, advance, relocate, injure, kill, recruit, or change any named NPC, creature, object, building, map asset, or party member.
 
 ## RULES
 1. **Strict length budget:**
@@ -17,7 +17,7 @@ You receive dossiers for top-level locations for context and continuity. Treat a
 4. **Wider Currents must travel:** \`## Wider Currents\` is always active—even on open roads and in wilderness—and must not merely clone one settlement's local plot onto the entire region. Favor forces that affect travelers, wild country, and settlements alike (weather/seasonal shifts, fauna or migration, road traffic, regional scarcity, troop/institutional movement, spreading rumors).
 5. **Non-linear causality:** Build on prior conditions without assuming automatic escalation or arbitrary oscillation. Trends may intensify, hold, plateau, fracture, backfire, fade, or reverse when an intelligible macro cause warrants it. Respect geography, travel speed, and institutional reach.
 6. **Player actions are off-screen causes, not subjects:** Reflect only their macro aftershocks without retelling scenes.
-7. **Format:** Write exactly one \`## <Location Name>\` section for each designated top-level location (using the exact supplied spelling), followed by exactly one \`## Wider Currents\` section. Never create headings for sub-locations, buildings, or map assets. Output only the report—no JSON, no map operations, no preamble.`;
+7. **Format:** Write exactly one \`## <Location Name>\` section for each designated location (using the exact supplied spelling), followed by exactly one \`## Wider Currents\` section. Use only these headings. Output only the report—no JSON, no map operations, no preamble.`;
 
 /** Runtime authority is not optional, even when the campaign supplies its own style prompt. */
 export function composeWorldProgressionSystemPrompt(settings, periodLabel, instruction = '', drift = []) {
@@ -25,7 +25,7 @@ export function composeWorldProgressionSystemPrompt(settings, periodLabel, instr
         .replace(/\{periodLabel\}/g, periodLabel).replace(/\{wordTarget\}/g, '600');
     if (settings.useDdMmYyFormat) prompt += '\n\n## DATE FORMAT RULE\nUse DD/MM/YYYY for calendar dates, never MM/DD/YYYY.';
     prompt += `\n\n## LOCATION-CENTRIC RUNTIME CONTRACT (AUTHORITATIVE)
-- Use one "## <Location Name>" heading per designated top-level location with exact spelling, then one "## Wider Currents". No other headings, including for buildings, sub-locations, or assets.
+- Use one "## <Location Name>" heading per designated location with exact spelling, then one "## Wider Currents". Use only these headings.
 - Each section is 1–2 short paragraphs, with a 120-word maximum per location and a 130-word maximum for Wider Currents.
 - Give each location 1–2 directional macro pressures. Use entity and sub-location facts as read-only constraints. Do not change individual subjects, recap local events, or decide encounters or map changes.
 - Keep Wider Currents relevant to travel, wilderness, and settlements. Build causally on prior conditions and leave several plausible local responses open to the GM and Map Evolution.

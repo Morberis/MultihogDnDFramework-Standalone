@@ -12,7 +12,7 @@ import {
 import { composeWorldProgressionSystemPrompt, DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT } from '../world-progression-prompt.js';
 
 const sites = ['Morrowfen', 'Glassmere'].map(siteRoot => ({
-    siteRoot, document: { kind: 'SETTLEMENT' },
+    siteRoot, document: { kind: 'SETTLEMENT', assets: siteRoot === 'Morrowfen' ? [{ name: 'Docks' }] : [] },
 }));
 
 const books = {
@@ -100,7 +100,7 @@ describe('location-centric World Progression', () => {
     it('keeps an unmapped seed in rotation as live lore takes over, with sub-locations folded into its dossier', () => {
         const lore = { Mixed: { entries: {
             1: { comment: 'LOCATION: Old Barrow', content: 'Day zero.', extensions: { rpgCategory: 'LOC', rpgSkeleton: true } },
-            2: { comment: 'Old Barrow :: East Gate', content: 'Graves border the gate.', extensions: { rpgCategory: 'LOC' } },
+            2: { comment: 'Old Barrow :: Burial Ground :: East Gate', content: 'Graves border the gate.', extensions: { rpgCategory: 'LOC' } },
             3: { comment: 'Old Barrow', content: 'A new road reaches the burial hill.', extensions: { rpgCategory: 'LOC' } },
             4: { comment: 'LOCATION: Glass Lake', content: 'A lake to the north.', extensions: { rpgCategory: 'LOC', rpgSkeleton: true } },
             5: { comment: 'Glass Lake', content: 'A faction named after the lake.', extensions: { rpgCategory: 'FAC' } },
@@ -109,11 +109,11 @@ describe('location-centric World Progression', () => {
         expect(dossiers.map(row => row.name)).toEqual(['Glass Lake', 'Old Barrow']);
         expect(dossiers[0].text).toContain('A lake to the north.');
         expect(dossiers[1].text).toContain('A new road reaches the burial hill.');
-        expect(dossiers[1].text).toContain('- Old Barrow :: East Gate: Graves border the gate.');
+        expect(dossiers[1].text).toContain('- Old Barrow :: Burial Ground :: East Gate: Graves border the gate.');
         expect(dossiers[1].text).not.toContain('Day zero.');
         const lastAdvanced = { 'old barrow': 'Day 1, 08:00' };
         expect(selectWorldProgressionLocations(dossiers, { count: 1, lastAdvanced })[0].name).toBe('Glass Lake');
-        expect(selectWorldProgressionLocations(dossiers, { count: 1, lastAdvanced, currentLocation: 'Old Barrow :: East Gate' })[0].name)
+        expect(selectWorldProgressionLocations(dossiers, { count: 1, lastAdvanced, currentLocation: 'Old Barrow :: Burial Ground :: East Gate' })[0].name)
             .toBe('Old Barrow');
         expect(buildWorldProgressionLocationDossiers(lore, { exclusionList: 'old barrow' }).dossiers.map(row => row.name))
             .toEqual(['Glass Lake']);
@@ -132,7 +132,7 @@ describe('location-centric World Progression', () => {
         expect(stamped).toEqual({ morrowfen: 'Day 4, 08:00', 'old barrow': 'Day 4, 08:00' });
     });
 
-    it('uses mapped roots only and folds hosted maps and building lore into bounded read-only context', () => {
+    it('includes unmapped places and folds hosted maps and building lore into bounded read-only context', () => {
         const mapped = (siteRoot, kind, hostSite = '') => ({ siteRoot, document: { kind, hostSite } });
         const town = mapped('Morrowfen', 'SETTLEMENT');
         town.document.assets = [{ kind: 'BUILDING', name: 'Chapel' }];
@@ -146,13 +146,37 @@ describe('location-centric World Progression', () => {
                 extensions: { rpgCategory: 'LOC' } }]));
         const { dossiers } = buildWorldProgressionLocationDossiers({ Locations: { entries } }, { sites: maps });
         const selected = selectWorldProgressionLocations(dossiers, { sites: maps });
-        expect(selected.map(row => row.name)).toEqual(['Morrowfen']);
-        const local = selected[0].text.split('## SUB-LOCATIONS / LOCAL CONTEXT (READ-ONLY — DO NOT CREATE SEPARATE HEADINGS)')[1];
+        expect(selected.map(row => row.name).sort()).toEqual(['Morrowfen', 'Unmapped Village']);
+        const local = selected.find(row => row.name === 'Morrowfen').text
+            .split('## SUB-LOCATIONS / LOCAL CONTEXT (READ-ONLY — DO NOT CREATE SEPARATE HEADINGS)')[1];
         for (const label of ['Inn', 'Inn Cellar', 'Forge', 'Chapel']) {
             expect(local).toContain(`- ${label}: Visible lore about ${label}.`);
         }
         expect(local).not.toContain('End marker.');
         expect(local).not.toContain('##');
+    });
+
+    it('rotates through a region and its immediate places while folding deeper lore into the nearest eligible place', () => {
+        const maps = [{ entryId: 'Rillhook', siteRoot: 'Rillhook', path: 'The Ternwash :: Rillhook', document: { kind: 'SETTLEMENT' } }];
+        const paths = [
+            'The Ternwash :: Rillhook :: Reedfinder Workspace',
+            'The Ternwash :: Sedgegate Ferry :: Landing',
+            'The Ternwash :: Sedgegate Ferry',
+            'The Ternwash :: The White Mile',
+            'The Ternwash :: Rillhook',
+            'The Ternwash',
+        ];
+        const entries = Object.fromEntries(paths.map(path => [path.split(' :: ').at(-1),
+            { comment: path, content: 'Readable place lore.', extensions: { rpgCategory: 'LOC' } }]));
+        const { dossiers } = buildWorldProgressionLocationDossiers({ Locations: { entries } }, { sites: maps });
+        const selected = selectWorldProgressionLocations(dossiers, {
+            count: 4, sites: maps, currentLocation: 'The Ternwash, Sedgegate Ferry, Landing', randomize: false,
+        });
+        expect(selected.map(row => row.name)).toEqual([
+            'The Ternwash :: Sedgegate Ferry', 'Rillhook', 'The Ternwash', 'The Ternwash :: The White Mile',
+        ]);
+        expect(selected[0].text).toContain('- The Ternwash :: Sedgegate Ferry :: Landing:');
+        expect(selected[1].text).toContain('- The Ternwash :: Rillhook :: Reedfinder Workspace:');
     });
 
     it('prioritizes the active child’s top-level host and uses only one slot for that host', () => {
@@ -230,13 +254,13 @@ A colder trade wind reverses the prior season's migration pattern.`;
     it('sets budgets and restricts headings in both the default and custom-prompt runtime contract', () => {
         expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('1–2 short paragraphs, up to 120 words.');
         expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('1–2 short paragraphs, up to 130 words.');
-        expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('Never create headings for sub-locations, buildings, or map assets.');
+        expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('Use only these headings.');
         expect(DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT).toContain('## Wider Currents');
         const runtime = composeWorldProgressionSystemPrompt({ worldProgressionSystemPrompt: 'Custom {periodLabel}' }, 'Day 2');
         expect(runtime).toContain('Custom Day 2');
         expect(runtime).toContain('120-word maximum');
         expect(runtime).toContain('130-word maximum');
-        expect(runtime).toContain('No other headings, including for buildings, sub-locations, or assets.');
+        expect(runtime).toContain('Use only these headings.');
     });
 
     it('keeps progression guidance for rotating locations and quiet periods with custom prompts', () => {

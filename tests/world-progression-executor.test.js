@@ -135,7 +135,7 @@ describe('World Progression inspected completion', () => {
         expect(lore.listHistory(chat.chatId)).toHaveLength(1);
         expect(chats.getChat(chat.chatId)).toEqual(chatBefore);
     });
-    test('uses scoped map roots for prompt headings, report coverage and location watermarks', async () => {
+    test('uses mapped and unmapped places for prompt headings, report coverage and location watermarks', async () => {
         const [ward] = lore.listMaps({ scopeId: chat.chatId });
         const map = (site, kind, hostSite = '') => ({
             version: 3, site, kind, threat: 'LOW',
@@ -154,23 +154,24 @@ describe('World Progression inspected completion', () => {
         lore.commitEntries({ scopeId: chat.chatId, mutationId: 'maps', operations: [
             { op: 'removeMap', id: ward.entryId }, ...entries,
         ] });
-        const report = '## Canal Town\nCanal freight grows scarce.\n\n## Wider Currents\nA wet season slows travel.';
+        const canalExcerpt = '## Canal Town\nCanal freight grows scarce.\n\n## Wider Currents\nA wet season slows travel.';
+        const report = '## Old Ward\nWarehouse leases grow scarce.\n\n' + canalExcerpt;
         let prompt;
         await execute(provider(request => { prompt = request.messages[1].content; }, report));
-        expect(prompt.split('## LOCATION DOSSIERS')[0]).toBe('## DESIGNATED TOP-LEVEL LOCATIONS\n- Canal Town\n\n');
+        expect(prompt.split('## LOCATION DOSSIERS')[0]).toBe('## DESIGNATED LOCATIONS\n- Old Ward\n- Canal Town\n\n');
         expect(prompt).toContain('- Canal Inn: The inn has few spare beds.');
         expect(prompt).not.toContain('Private host detail.');
         const [stored] = lore.readEntries([reports().at(-1).id]);
-        expect(stored.entry.extensions.rpgWorldProgression.selectedLocations).toEqual(['Canal Town']);
+        expect(stored.entry.extensions.rpgWorldProgression.selectedLocations).toEqual(['Old Ward', 'Canal Town']);
         expect(Object.keys(state.getComponent('campaign', chat.chatId, 'scheduler').value.worldProgressionLocationLastAdvanced))
-            .toEqual(['canal town']);
+            .toEqual(['old ward', 'canal town']);
         const maps = lore.listMaps({ scopeId: chat.chatId });
         const inn = maps.find(site => site.label === 'Canal Inn');
         expect(inn.hostEntryId).toBe(maps.find(site => site.label === 'Canal Town').entryId);
         const pressures = pendingEvolutionReports(scopedEvolutionReports(lore, chat.chatId), {}, inn, maps);
-        expect(pressures.at(-1).excerpt).toBe(report);
+        expect(pressures.at(-1).excerpt).toBe(canalExcerpt);
     });
-    test('a campaign with only skeleton locations still gets location sections and wider-world context', async () => {
+    test('skeleton and live locations share the rotation in a campaign without maps', async () => {
         const [ward] = lore.listMaps({ scopeId: chat.chatId });
         const premises = [
             { category: 'LOC', label: 'Cedar Ridge', content: 'The dam powers the settlement.' },
@@ -182,20 +183,20 @@ describe('World Progression inspected completion', () => {
             { op: 'removeMap', id: ward.entryId }, ...premises.map(premise => createSkeletonOperation('Macro Premises', premise)),
         ] });
         expect(lore.listMaps({ scopeId: chat.chatId })).toEqual([]);
-        const report = '## Cedar Ridge\nRepairs slow.\n\n## Port Alcott\nWater prices rise.\n\n## Wider Currents\nTraffic shifts to the coast.';
+        const report = '## Cedar Ridge\nRepairs slow.\n\n## Port Alcott\nWater prices rise.\n\n## Old Ward\nStorage costs rise.\n\n## Wider Currents\nTraffic shifts to the coast.';
         let prompt;
         await execute(provider(request => { prompt = request.messages[1].content; }, report));
         const [designations, context] = prompt.split('## LOCATION DOSSIERS');
-        expect(designations.trim().split('\n').slice(1).sort()).toEqual(['- Cedar Ridge', '- Port Alcott']);
+        expect(designations.trim().split('\n').slice(1).sort()).toEqual(['- Cedar Ridge', '- Old Ward', '- Port Alcott']);
         const [dossiers, wider] = context.split('## WIDER-WORLD CONTEXT');
         expect(dossiers).toContain('The dam powers the settlement.');
         expect(dossiers).toContain('Water is rationed.');
         expect(wider).toContain('### Trade League');
         expect(wider).toContain('### Dam dispute');
         const [stored] = lore.readEntries([reports().at(-1).id]);
-        expect(stored.entry.extensions.rpgWorldProgression.selectedLocations.slice().sort()).toEqual(['Cedar Ridge', 'Port Alcott']);
+        expect(stored.entry.extensions.rpgWorldProgression.selectedLocations.slice().sort()).toEqual(['Cedar Ridge', 'Old Ward', 'Port Alcott']);
         expect(Object.keys(state.getComponent('campaign', chat.chatId, 'scheduler').value.worldProgressionLocationLastAdvanced).sort())
-            .toEqual(['cedar ridge', 'port alcott']);
+            .toEqual(['cedar ridge', 'old ward', 'port alcott']);
     });
     test('a future explicit due time suppresses an otherwise due automatic report without rewriting Last Generated', async () => {
         field('worldProgressionNextDueAtMinutes', 10000);
@@ -332,7 +333,8 @@ describe('World Progression inspected completion', () => {
             expect(prompt).not.toContain('private');
             expect(prompt).not.toContain('obsolete individual seed');
         }));
-        expect(state.getGenerationRun(queued.runId).jobs.find(row => row.id === job.id).output.selectedLocations).toEqual(['Old Ward']);
+        expect(state.getGenerationRun(queued.runId).jobs.find(row => row.id === job.id).output.selectedLocations.slice().sort())
+            .toEqual(['Old Ward', 'Old Ward :: Docks']);
         expect(JSON.stringify(lore.getMap(wardId).document)).toContain('private coordinates');
     });
 
