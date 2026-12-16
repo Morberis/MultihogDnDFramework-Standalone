@@ -2506,11 +2506,14 @@
                                 For privacy reasons, your API key will be hidden after you click 'Connect'.
                             </div>
                             <div>
-                                <h4 data-i18n="Endpoint">Endpoint</h4>
-                                <select id="openai_api_format">
+                                <h4 id="openai_endpoint_label" data-i18n="Endpoint">Endpoint</h4>
+                                <select id="openai_api_format" aria-labelledby="openai_endpoint_label" aria-describedby="openai_endpoint_help">
                                     <option value="chat_completions" data-i18n="Chat Completions (/chat/completions)">Chat Completions (/chat/completions)</option>
                                     <option value="responses" data-i18n="Responses (/responses) (Beta)">Responses (/responses) (Beta)</option>
                                 </select>
+                                <div id="openai_endpoint_help">
+                                    <small data-i18n="OpenAI Endpoint Description">Chat Completions uses OpenAI’s older message-based API and works for standard chat. Responses is the newer API. Choose it to use Multihog function tools with reasoning enabled on models such as GPT-6 Luna.</small>
+                                </div>
                             </div>
                             <div>
                                 <div class="flex-container alignItemsCenter">
