@@ -9,6 +9,7 @@ import { MultihogRepository } from '../src/multihog/repository.js';
 import { GenerationCoordinator } from '../src/multihog/generation-coordinator.js';
 import { createNarratorDiceTools, renderDiceToolResult } from '../src/multihog/dice-tools.js';
 import { readNarratorToolResults } from '../src/multihog/narrator-tool-store.js';
+import { buildProviderRequest } from '../src/multihog/provider-dispatch.js';
 import { executeNarratorJob } from '../src/multihog/narrator-executor.js';
 import { maintainRecoveryBases } from '../src/app-state/backup.js';
 import { recoverUserStateDatabase } from '../src/user-state/recovery.js';
@@ -60,6 +61,10 @@ test('dice definitions are frozen with the prompt and server execution needs no 
     } };
     await executeNarratorJob({ repository, chats, lore, job, directories, provider, readSecret: () => 'fixture-key' });
     expect(requests[0].tools).toEqual(snapshot.diceTools);
+    const { body } = buildProviderRequest({ ...requests[0], secrets: { apiKey: 'fixture-key' },
+        profile: { provider: 'openai', config: { apiFormat: 'responses', model: 'fixture' } } });
+    expect(body.tools.find(tool => tool.name === 'RollTheDice').strict).toBe(false);
+    expect(requests[0].tools[0].function.strict).toBeUndefined();
     expect(requests[1].messages.find(m => m.role === 'tool').content).toContain('Sera (lock) rolls a 1d20+3 against DC 15.');
     expect(readNarratorToolResults(repository.database, queued.runId)).toHaveLength(1);
     expect(repository.getGenerationRun(queued.runId).status).not.toBe('awaiting_client_tool');

@@ -15,12 +15,12 @@ export function normalizeMapAttachment(value) {
     }
     const site = String(value.site || '').trim();
     const cell = String(value.cell || '').trim();
-    if (!site && !cell) throw attachmentFailure('attachTo requires both site and cell. Omit attachTo entirely for a standalone map.');
+    if (!site && !cell) throw attachmentFailure('attachTo requires both site and cell. Set attachTo to null for a standalone map.');
     return { site, cell };
 }
 
-function attachmentFailure(message) {
-    return new Error(`[MAP_ARCHITECT_ATTACHMENT_ERROR — PRIVATE]\n${message}\nCorrect attachTo using the exact names supplied above, then retry CreateAreaMap once. Do not move the player or alter the Location footer.\n[/MAP_ARCHITECT_ATTACHMENT_ERROR]`);
+function attachmentFailure(message, correction = 'Correct attachTo using the exact names supplied above') {
+    return new Error(`[MAP_ARCHITECT_ATTACHMENT_ERROR — PRIVATE]\n${message}\n${correction}, then retry CreateAreaMap once. Do not move the player or alter the Location footer.\n[/MAP_ARCHITECT_ATTACHMENT_ERROR]`);
 }
 
 function resolveHostChain(record, sites) {
@@ -68,7 +68,7 @@ function buildHostTopologyPrompt(hostDocument, hostArea) {
 export function resolveHostedCreationContext(current, currentLocation, args) {
     const attachTo = normalizeMapAttachment(args.attachTo);
     if (!['DUNGEON', 'INTERIOR'].includes(args.kind)) {
-        if (attachTo) throw attachmentFailure('attachTo is valid only when creating a DUNGEON or INTERIOR child map. SETTLEMENT maps cannot be nested.');
+        if (attachTo) throw attachmentFailure('attachTo is valid only when creating a DUNGEON or INTERIOR child map. SETTLEMENT maps cannot be nested.', 'Set attachTo to null');
         return null;
     }
     const records = Object.values(current.sites || {}).filter(record => record?.document || record?.mapChunks?.length);

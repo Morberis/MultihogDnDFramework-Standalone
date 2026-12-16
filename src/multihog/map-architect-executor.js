@@ -46,6 +46,7 @@ const MAX_CORRECTION_ATTEMPTS = 1;
 
 const CREATE_AREA_MAP_PARAMETERS = Object.freeze({
     type: 'object',
+    additionalProperties: false,
     properties: {
         site: { type: 'string', description: 'Name of the map being created. Reuse the exact established site name, even if already inside. Invent a name only for an unnamed site. On entry, copy this exact name into the footer. Never translate an already-mapped name.' },
         entrance: { type: 'string', description: 'Exact first area inside the new map: a gate, threshold, landing, door, square, or docks. Never translate it. Explicit offsite attachment leaves it UNREVEALED; active-location creation marks it VISITED.' },
@@ -55,21 +56,21 @@ const CREATE_AREA_MAP_PARAMETERS = Object.freeze({
         prompt: { type: 'string', description: 'Complete private map-generation guidance: purpose/history, topology, expected inhabitants or danger, tone, and anything that must not be contradicted. This can be detailed. Prompt facts do not by themselves grant player knowledge.' },
         brief_description: { type: 'string', description: 'Brief current description of the site (1–2 sentences: what it is, notable features, typical atmosphere). Stored as the Location CORE General field, and as parent SUBDUNGEON/SUBINTERIOR gateway detail. Do not copy the full prompt.' },
         attachTo: {
-            type: 'object',
+            type: ['object', 'null'],
             additionalProperties: false,
-            description: 'Optional structural address for a nested map. Use it from any player location. Omit it only for a standalone map or when deliberately using the active-cell shorthand.',
+            description: 'Use null for every SETTLEMENT, standalone map, or active-cell shorthand. Only nested DUNGEON and INTERIOR maps can specify a parent.',
             properties: {
                 site: { type: 'string', description: 'Exact canonical name/path of the existing parent map being edited.' },
                 cell: { type: 'string', description: 'Exact existing AREA name on the parent map that receives the new map gateway. No BUILDING or asset is required.' },
             },
             required: ['site', 'cell'],
         },
-        include: { type: 'array', items: { type: 'string' }, description: 'Optional only for first creation of a SETTLEMENT. Exact existing mapped DUNGEON/INTERIOR names to absorb as SUBDUNGEON/SUBINTERIOR peers.' },
+        include: { type: 'array', items: { type: 'string' }, description: 'Use [] unless creating a SETTLEMENT that absorbs existing peers. Exact existing mapped DUNGEON/INTERIOR names to absorb as SUBDUNGEON/SUBINTERIOR peers.' },
     },
-    required: ['site', 'entrance', 'kind', 'scale', 'threat', 'prompt', 'brief_description'],
+    required: ['site', 'entrance', 'kind', 'scale', 'threat', 'prompt', 'brief_description', 'attachTo', 'include'],
 });
 
-const CREATE_AREA_MAP_DESCRIPTION = 'Create and save one private objective map. LOC IDs alone never establish a map. Skip single-room stops. If play spans connected rooms of an unmapped site, call before narration even when already inside. Use INTERIOR for peaceful multi-room play. You are also a soft map editor: a map may be created and attached from anywhere, without moving the player and without first creating a BUILDING. For a standalone map, omit attachTo. For a nested map, set attachTo.site to the exact existing parent map and attachTo.cell to the exact parent AREA that receives the gateway. site names the new child map; attachTo.cell names where it belongs, so similar names such as Cellar Crypt and Cellar Crypt Dungeon remain different. Example: site="Cellar Crypt Dungeon", attachTo={site:"Malarkey Monument", cell:"Cellar Crypt"}. Request only DUNGEON, INTERIOR, or SETTLEMENT; runtime creates/promotes the appropriate SUB* gateway, canonical path, host metadata, and inactive-parent edit. Explicit attachTo never changes the Location footer or implies entry. Nesting is limited to three mapped levels. If attachTo is omitted while a mapped site is active, runtime may use the active cell as shorthand. Never create placeholder structures, move the party merely to authorize creation, map OBJECT props/wilderness/roads/districts, or call again after success. include[] remains creation-only for a new SETTLEMENT that absorbs exact standalone DUNGEON/INTERIOR peers.';
+const CREATE_AREA_MAP_DESCRIPTION = 'Create and save one private objective map. LOC IDs alone never establish a map. Skip single-room stops. If play spans connected rooms of an unmapped site, call before narration even when already inside. Use INTERIOR for peaceful multi-room play. You are also a soft map editor: a map may be created and attached from anywhere, without moving the player and without first creating a BUILDING. For every SETTLEMENT or standalone map, set attachTo to null. For a nested map, set attachTo.site to the exact existing parent map and attachTo.cell to the exact parent AREA that receives the gateway. site names the new child map; attachTo.cell names where it belongs, so similar names such as Cellar Crypt and Cellar Crypt Dungeon remain different. Example: site="Cellar Crypt Dungeon", attachTo={site:"Malarkey Monument", cell:"Cellar Crypt"}. Request only DUNGEON, INTERIOR, or SETTLEMENT; runtime creates/promotes the appropriate SUB* gateway, canonical path, host metadata, and inactive-parent edit. Explicit attachTo never changes the Location footer or implies entry. Nesting is limited to three mapped levels. If attachTo is null while a mapped site is active, runtime may use the active cell as shorthand. Never create placeholder structures, move the party merely to authorize creation, map OBJECT props/wilderness/roads/districts, or call again after success. include[] remains creation-only for a new SETTLEMENT that absorbs exact standalone DUNGEON/INTERIOR peers.';
 
 function asObject(value) {
     return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -614,6 +615,7 @@ export function createCreateAreaMapTool() {
             type: 'function',
             function: {
                 name: CREATE_AREA_MAP_TOOL_NAME,
+                strict: true,
                 description: CREATE_AREA_MAP_DESCRIPTION,
                 parameters: CREATE_AREA_MAP_PARAMETERS,
             },

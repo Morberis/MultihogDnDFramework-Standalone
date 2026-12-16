@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import { extractDungeonMapSection, parseDungeonMapDocument } from '../public/scripts/extensions/multihog/dungeon-reality.js';
 import { LOCATION_MAPPING_SECTION_TAG } from '../public/scripts/extensions/multihog/src/state/section-enabled.js';
 import { MULTIHOG_COMPONENTS } from '../public/scripts/multihog/schema-registry.js';
+import { formatResponsesTools } from '../src/openai-responses-adapter.js';
 import { AppStateRepository } from '../src/app-state/repository.js';
 import { ChatStateRepository } from '../src/chat-state/repository.js';
 import { LorebookRepository } from '../src/lorebooks/repository.js';
@@ -779,6 +780,34 @@ describe('server-owned CreateAreaMap tool', () => {
             .toMatchObject({ payload: { clientToolCall: { name: 'browser_tool' } } });
     });
 
+    test('Responses permits null attachment and stops repeated settlement attachment attempts', async () => {
+        const queued = queue();
+        const requests = [];
+        const provider = { async *dispatch(request) {
+            requests.push(request);
+            if (requests.length <= 2) {
+                yield { type: 'tool_call', id: 'bad-' + requests.length, name: 'CreateAreaMap',
+                    arguments: JSON.stringify({ ...TOOL_ARGS, kind: 'SETTLEMENT', include: [], attachTo: { site: SITE, cell: ENTRANCE } }) };
+            } else yield { type: 'delta', text: 'The square is quiet.' };
+            yield { type: 'done', finishReason: 'stop' };
+        } };
+        await new GenerationCoordinator(multihog, { chats, lore, directories, readSecret, provider }).waitForIdle();
+        expect(multihog.getGenerationRun(queued.runId).jobs.find(job => job.kind === 'narrator').status).toBe('succeeded');
+        expect(requests.filter(request => request.purpose === 'narrator')).toHaveLength(3);
+        expect(requests.some(request => request.purpose.startsWith('map-architect'))).toBe(false);
+        const mapTool = request => formatResponsesTools(request.tools).find(tool => tool.name === 'CreateAreaMap');
+        const { strict, parameters } = mapTool(requests[0]);
+        expect(strict).toBe(true);
+        expect(parameters.additionalProperties).toBe(false);
+        expect(parameters.required).toEqual(Object.keys(parameters.properties));
+        expect(parameters.properties.attachTo).toMatchObject({ type: ['object', 'null'], required: ['site', 'cell'], additionalProperties: false });
+        expect(mapTool(requests[1])).toBeDefined();
+        expect(requests[1].messages.at(-1).content).toContain('Set attachTo to null');
+        expect(requests[2].messages.at(-1).content).toContain('Do not retry');
+        expect(mapTool(requests[2])).toBeUndefined();
+        expect(lore.catalog({ scopeId: chat.chatId })).toHaveLength(0);
+    });
+
     test('the native tool loop absorbs a scoped peer into a newly generated settlement', async () => {
         lore.replaceBook('Older sites', { entries: { 0: { uid: 0, comment: SITE, key: [SITE],
             content: `[CORE]\nThe cistern.\n[/CORE]\n[MAP]\n${JSON.stringify(TOPOLOGY)}\n[/MAP]`,
@@ -797,7 +826,7 @@ describe('server-owned CreateAreaMap tool', () => {
             } else if (!called) {
                 called = true;
                 yield { type: 'tool_call', id: 'settlement-map', name: 'CreateAreaMap',
-                    arguments: JSON.stringify({ ...TOOL_ARGS, site: 'Riverton', kind: 'SETTLEMENT', include: [SITE] }) };
+                    arguments: JSON.stringify({ ...TOOL_ARGS, site: 'Riverton', kind: 'SETTLEMENT', attachTo: null, include: [SITE] }) };
             } else yield { type: 'delta', text: 'Riverton surrounds the cistern.' };
             yield { type: 'done', finishReason: 'stop' };
         } };

@@ -1915,6 +1915,7 @@ function reportServerGenerationFailure(error) {
 }
 
 const generationDraftDisplay = createGenerationDraftDisplay();
+let lastResponsesApiNoticeRunId;
 const generationSession = createGenerationSession({
     requestOptions: () => ({ headers: getRequestHeaders() }),
     showReplySaved: () => appStateClient.startupReady
@@ -1935,6 +1936,15 @@ const generationSession = createGenerationSession({
             }
         },
         onStatus(status, run) {
+            if (run?.id && run.id !== lastResponsesApiNoticeRunId && run.jobs?.some(({ error }) =>
+                error?.code === 'PROVIDER_DISPATCH_FAILED'
+                && /\bfunction (?:tools|calling)\b/i.test(error.message)
+                && error.message?.includes('/v1/chat/completions')
+                && error.message?.includes('/v1/responses'))) {
+                lastResponsesApiNoticeRunId = run.id;
+                toastr.error(t`Chat Completions is unsupported for this OpenAI generation. Switch the OpenAI connection to the Responses API.`,
+                    t`OpenAI Responses API required`, { preventDuplicates: true });
+            }
             if (!run || status.kind === 'connection-error') generationDraftDisplay.reset();
             activeServerRunId = run?.id && !['finalized', 'failed', 'aborted'].includes(run.status) ? run.id : null;
             if (activeServerRunId && is_send_press) showStopButton();

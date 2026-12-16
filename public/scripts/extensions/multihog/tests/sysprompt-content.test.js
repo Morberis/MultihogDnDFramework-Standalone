@@ -130,8 +130,8 @@ If the party is traveling through a dangerous area, you can narrate enemy encoun
             expect(source).toContain('rumors are canoninized by the Map Updater');
             expect(source).not.toContain('A first-entry footer remains a retry fallback');
             expect(source).not.toContain('establishes its objective hidden contents before your next narration');
-            expect(source).toContain('optional settlement-only include[]');
-            expect(source).toContain('creation-only for SETTLEMENT absorption');
+            expect(source).toContain('Use null for every SETTLEMENT');
+            expect(source).toContain('SETTLEMENT absorption at creation. Otherwise use []');
             expect(source).toContain('BUILDING has no map unless explicitly promoted');
             expect(source).toContain('Invent `site` only for an unnamed place');
             expect(source).toContain('Reuse the exact established site name');

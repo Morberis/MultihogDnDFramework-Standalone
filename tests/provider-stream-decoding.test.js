@@ -53,10 +53,55 @@ test('provider requests preserve snapshotted sampler policy', () => {
         secrets: { apiKey: 'secret' }, messages: [],
     });
     expect(request.body).toMatchObject({
-        model: 'test/model', temperature: 0.2, max_tokens: 1200, top_p: 0.8, top_k: 40,
+        model: 'test/model', temperature: 0.2, max_tokens: 1200, top_p: 0.8,
         min_p: 0.03, repetition_penalty: 1.1, presence_penalty: 0.1, frequency_penalty: 0.2,
         reasoning: { effort: 'medium', exclude: false },
     });
+    expect(request.body).not.toHaveProperty('top_k');
+});
+
+test.each(['openai', 'openrouter', 'custom'])('%s chat completions require supported opt-in for top_k', provider => {
+    const input = requestInput();
+    input.profile.provider = provider;
+    Object.assign(input.profile.config, { endpoint: 'https://example.test/v1/chat/completions', top_k: 40, top_p: 0.8 });
+
+    const { body } = buildProviderRequest(input);
+    expect(body).not.toHaveProperty('top_k');
+    expect(body.top_p).toBe(0.8);
+
+    input.profile.config.sendTopK = true;
+    expect(buildProviderRequest(input).body.top_k).toBe(provider === 'openai' ? undefined : 40);
+});
+
+test('OpenRouter Responses requires opt-in for top_k', () => {
+    const input = requestInput();
+    input.profile.provider = 'openrouter';
+    Object.assign(input.profile.config, { apiFormat: 'responses', top_k: 40 });
+
+    expect(buildProviderRequest(input).body).not.toHaveProperty('top_k');
+    input.profile.config.sendTopK = true;
+    expect(buildProviderRequest(input).body.top_k).toBe(40);
+});
+
+test('OpenAI dispatch sends only supported chat completion parameters', async () => {
+    const input = requestInput();
+    input.profile.provider = ' OpenAI ';
+    Object.assign(input.profile.config, {
+        model: 'gpt-4o', max_tokens: 1200, temperature: 0.6, top_p: 0.9,
+        frequency_penalty: 0.2, presence_penalty: 0.1, response_format: { type: 'json_object' },
+        top_k: 40, sendTopK: true, min_p: 0.05, top_a: 0.1, repetition_penalty: 1.1,
+        provider: { order: ['test'] }, unknown_parameter: true,
+    });
+    const dispatcher = createProviderDispatcher({ fetchImpl: async (url, init) => {
+        expect(url).toBe(PROVIDER_CHAT_URLS.openai);
+        expect(JSON.parse(init.body)).toEqual({
+            model: 'gpt-4o', messages: input.messages, stream: false, max_completion_tokens: 1200,
+            temperature: 0.6, top_p: 0.9, frequency_penalty: 0.2, presence_penalty: 0.1,
+            response_format: { type: 'json_object' },
+        });
+        return Response.json({ choices: [{ message: { content: '{}' } }] });
+    } });
+    await expect(dispatcher.dispatch({ ...input, stream: false }).next()).resolves.toMatchObject({ value: { text: '{}' } });
 });
 
 test('provider requests repair legacy SillyTavern reasoning values', () => {
@@ -291,7 +336,8 @@ test.each(Object.entries(PROVIDER_CHAT_URLS).flatMap(([provider, endpoint]) =>
     expect(received.url).toBe(endpoint || 'https://custom.test/v1/chat/completions');
     expect(received.headers.Authorization).toBe('Bearer test-key');
     expect(received.body).toMatchObject({ model: 'test/model', stream, messages: input.messages,
-        temperature: 0.3, max_tokens: 400, top_p: 0.8,
+        temperature: 0.3, top_p: 0.8,
+        [provider === 'openai' ? 'max_completion_tokens' : 'max_tokens']: 400,
         tools: input.tools, response_format: input.responseFormat });
     expect(received.body).not.toHaveProperty('seed');
     if (provider === 'openrouter') expect(received.body).toMatchObject({ provider: input.profile.config.provider,

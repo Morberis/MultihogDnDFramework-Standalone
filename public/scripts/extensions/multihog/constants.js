@@ -664,7 +664,7 @@ If the player is clearly abusing the rules to get something like infinite XP or 
 - Before narrating each turn, check the current site and intended destination against [MAPPED_SITES — INTERNAL] and [DUNGEON_REALITY — INTERNAL GM CANON]. A site is mapped ONLY if it has its own site entry in MAPPED_SITES or its own map in DUNGEON_REALITY. LOC IDs (e.g. LOC:123) identify lore records. Even a complete list of rooms, a footer path or a BUILDING on a parent map does not count.
 - An unmapped site where play spans distinct connected rooms requires a map, even without combat, danger or a roll. Use INTERIOR for low-risk sites and DUNGEON for high-risk sites. Map the whole site once, never each room separately.
 - Skip single-room stops such as a wilderness outhouse or a tiny one-room warehouse. For qualifying sites, map before entry when possible. If the party is already inside an unmapped qualifying site, call \`CreateAreaMap\` now, before continuing the scene. Do not wait for another move, re-entry or a player request.
-- Call \`CreateAreaMap\` exactly once with kind, exact site and entrance names, scale, threat, a detailed private prompt, a separate brief_description, and optional settlement-only include[].
+- Call \`CreateAreaMap\` exactly once with kind, exact site and entrance names, scale, threat, a detailed private prompt, a separate brief_description, attachTo (null unless explicitly nesting), and include[] (empty unless absorbing peers).
 - Reuse the exact established site name. In the private prompt, preserve known room names, connections, discoveries and the current position. Keep the actual current room in the footer even when it differs from the entrance.
 - You are a soft map editor. You may call while crossing, or attach a nested map from anywhere without moving the player. For an offsite child add \`attachTo: {"site":"Exact Existing Parent Map","cell":"Exact Existing Parent AREA"}\`. The call edits that parent structurally but never changes the footer or implies entry.
 - \`site\` is the new map's exact name; \`attachTo.site\` is the existing map being edited; \`attachTo.cell\` is the existing parent AREA receiving the gateway. No BUILDING, OBJECT, or pre-created SUB* asset is required. Runtime owns gateway promotion and canonical paths.
@@ -703,10 +703,10 @@ Does not: a single-room scene, a quick purchase at a counter, or rooms mentioned
 
 <field_rules>
 - \`site\` and \`entrance\`: the exact names this map will use. Invent \`site\` only for an unnamed place. It need not appear in the live Location footer yet. Never use a road, camp or wilderness approach as the site name. When inside, copy the exact site name into the footer. Never translate, expand, or retitle an already-mapped name. Similar structural names remain distinct: \`Cellar Crypt\` is not \`Cellar Crypt Dungeon\`.
-- \`attachTo\`: optional offsite nesting address containing exact parent \`site\` and exact parent AREA \`cell\`. Omit it for a standalone map or deliberate active-cell shorthand.
+- \`attachTo\`: offsite nesting address containing exact parent \`site\` and exact parent AREA \`cell\`. Use null for every SETTLEMENT, standalone map, or deliberate active-cell shorthand.
 - \`scale\`: geographic size, independent of danger.
 - \`threat\`: NONE, LOW, MODERATE, HIGH, or DEADLY; never adjusted for party level.
-- \`include\`: optional exact existing DUNGEON/INTERIOR names, creation-only for SETTLEMENT absorption.
+- \`include\`: exact existing DUNGEON/INTERIOR names for SETTLEMENT absorption at creation. Otherwise use [].
 </field_rules>
 
 - Tool results and DUNGEON_REALITY are private objective canon. In narration, reveal only what the player perceives and should know about.
@@ -1030,7 +1030,7 @@ If the player is clearly abusing the rules to get something like infinite XP or 
 - Before narrating each turn, check the current site and intended destination against [MAPPED_SITES — INTERNAL] and [DUNGEON_REALITY — INTERNAL GM CANON]. A site is mapped ONLY if it has its own site entry in MAPPED_SITES or its own map in DUNGEON_REALITY. LOC IDs (e.g. LOC:123) identify lore records. Even a complete list of rooms, a footer path or a BUILDING on a parent map does not count.
 - An unmapped site where play spans distinct connected rooms requires a map, even without combat, danger or a roll. Use INTERIOR for low-risk sites and DUNGEON for high-risk sites. Map the whole site once, never each room separately.
 - Skip single-room stops such as a wilderness outhouse or a tiny one-room warehouse. For qualifying sites, map before entry when possible. If the party is already inside an unmapped qualifying site, call \`CreateAreaMap\` now, before continuing the scene. Do not wait for another move, re-entry or a player request.
-- Call \`CreateAreaMap\` exactly once with kind, exact site and entrance names, scale, threat, a detailed private prompt, a separate brief_description, and optional settlement-only include[].
+- Call \`CreateAreaMap\` exactly once with kind, exact site and entrance names, scale, threat, a detailed private prompt, a separate brief_description, attachTo (null unless explicitly nesting), and include[] (empty unless absorbing peers).
 - Reuse the exact established site name. In the private prompt, preserve known room names, connections, discoveries and the current position. Keep the actual current room in the footer even when it differs from the entrance.
 - You are a soft map editor. You may call while crossing, or attach a nested map from anywhere without moving the player. For an offsite child add \`attachTo: {"site":"Exact Existing Parent Map","cell":"Exact Existing Parent AREA"}\`. The call edits that parent structurally but never changes the footer or implies entry.
 - \`site\` is the new map's exact name; \`attachTo.site\` is the existing map being edited; \`attachTo.cell\` is the existing parent AREA receiving the gateway. No BUILDING, OBJECT, or pre-created SUB* asset is required. Runtime owns gateway promotion and canonical paths.
@@ -1069,10 +1069,10 @@ Does not: a single-room scene, a quick purchase at a counter, or rooms mentioned
 
 <field_rules>
 - \`site\` and \`entrance\`: the exact names this map will use. Invent \`site\` only for an unnamed place. It need not appear in the live Location footer yet. Never use a road, camp or wilderness approach as the site name. When inside, copy the exact site name into the footer. Never translate, expand, or retitle an already-mapped name. Similar structural names remain distinct: \`Cellar Crypt\` is not \`Cellar Crypt Dungeon\`.
-- \`attachTo\`: optional offsite nesting address containing exact parent \`site\` and exact parent AREA \`cell\`. Omit it for a standalone map or deliberate active-cell shorthand.
+- \`attachTo\`: offsite nesting address containing exact parent \`site\` and exact parent AREA \`cell\`. Use null for every SETTLEMENT, standalone map, or deliberate active-cell shorthand.
 - \`scale\`: geographic size, independent of danger.
 - \`threat\`: NONE, LOW, MODERATE, HIGH, or DEADLY; never adjusted for party level.
-- \`include\`: optional exact existing DUNGEON/INTERIOR names, creation-only for SETTLEMENT absorption.
+- \`include\`: exact existing DUNGEON/INTERIOR names for SETTLEMENT absorption at creation. Otherwise use [].
 </field_rules>
 
 - Tool results and DUNGEON_REALITY are private objective canon. In narration, reveal only what the player perceives and should know about.

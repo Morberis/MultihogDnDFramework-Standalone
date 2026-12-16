@@ -49,6 +49,15 @@ const PROVIDER_CHAT_URLS = Object.freeze({
 });
 
 const SENSITIVE_HEADER_NAMES = Object.freeze(['authorization', 'x-api-key', 'api-key', 'cookie']);
+// Documented top-level OpenAI request fields used by Multihog, per API format.
+const OPENAI_CHAT_REQUEST_FIELDS = new Set([
+    'model', 'messages', 'stream', 'stream_options', 'max_completion_tokens',
+    'temperature', 'top_p', 'presence_penalty', 'frequency_penalty', 'response_format', 'tools',
+]);
+const OPENAI_RESPONSES_REQUEST_FIELDS = new Set([
+    'model', 'input', 'instructions', 'store', 'stream', 'include', 'max_output_tokens',
+    'temperature', 'top_p', 'reasoning', 'user', 'text', 'tools', 'tool_choice',
+]);
 const MAX_COMPLETION_TOKENS = 131_072;
 const PROVIDER_TIMEOUT_MS = 180_000;
 // Streaming requests are bounded by inactivity (any bytes reset it) plus a hard ceiling,
@@ -188,7 +197,7 @@ export function resolveProviderEndpoint(profile) {
 
 export function buildProviderRequest({ profile, secrets = {}, messages, tools = [], stream, responseFormat }) {
     const snapshot = asObject(profile);
-    const provider = String(snapshot.provider || '').toLowerCase();
+    const provider = String(snapshot.provider || '').trim().toLowerCase();
     const config = asObject(snapshot.config);
     const url = resolveProviderEndpoint(snapshot);
     const model = String(config.model || '').trim();
@@ -207,6 +216,8 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
         throw new MultihogStateError('Generation profile is missing an API key reference.', 'PROVIDER_SECRET_MISSING', 409);
     }
     const requestTools = tools.length ? tools : (Array.isArray(config.tools) ? config.tools : []);
+    // Presets can carry top_k across providers. Only forward it on explicit opt-in.
+    const topK = provider !== 'openai' && config.sendTopK === true ? config.top_k : undefined;
     const useResponses = supportsResponsesApiFormat(provider)
         && normalizeApiFormat(config.apiFormat) === OPENAI_API_FORMATS.RESPONSES;
     if (useResponses) {
@@ -218,12 +229,19 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
             provider,
             model,
             messages: messages || [],
-            tools: requestTools,
+            // Preserve optional arguments such as RollTheDice.compare on Responses.
+            tools: requestTools.map(tool => {
+                const fn = tool?.function;
+                const schema = fn?.parameters;
+                if (fn?.strict !== undefined || !schema?.properties
+                    || Object.keys(schema.properties).every(key => schema.required?.includes(key))) return tool;
+                return { ...tool, function: { ...fn, strict: false } };
+            }),
             stream: stream == null ? true : Boolean(stream),
             maxTokens,
             temperature: config.temperature,
             topP: config.top_p,
-            topK: config.top_k,
+            topK,
             responseFormat: responseFormat || config.response_format,
             reasoning,
             includeReasoning: config.includeReasoning ?? (reasoning.exclude !== undefined ? !reasoning.exclude : undefined),
@@ -234,7 +252,7 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
         return {
             url,
             headers,
-            body,
+            body: provider === 'openai' ? filterOpenAIRequestBody(body, OPENAI_RESPONSES_REQUEST_FIELDS) : body,
             apiFormat: OPENAI_API_FORMATS.RESPONSES,
             publicRequest: {
                 url,
@@ -259,14 +277,16 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
     };
     if (config.temperature != null) body.temperature = Number(config.temperature);
     if (config.max_tokens != null && Number.isFinite(Number(config.max_tokens)) && Number(config.max_tokens) > 0) {
-        body.max_tokens = Math.min(Number(config.max_tokens), MAX_COMPLETION_TOKENS);
+        const tokenLimitField = provider === 'openai' ? 'max_completion_tokens' : 'max_tokens';
+        body[tokenLimitField] = Math.min(Number(config.max_tokens), MAX_COMPLETION_TOKENS);
     }
     if (responseFormat) body.response_format = responseFormat;
     else if (config.response_format) body.response_format = config.response_format;
     if (config.provider) body.provider = config.provider;
-    for (const key of ['presence_penalty', 'frequency_penalty', 'top_p', 'top_k', 'min_p', 'top_a', 'repetition_penalty']) {
+    for (const key of ['presence_penalty', 'frequency_penalty', 'top_p', 'min_p', 'top_a', 'repetition_penalty']) {
         if (config[key] != null && Number.isFinite(Number(config[key]))) body[key] = Number(config[key]);
     }
+    if (topK != null && Number.isFinite(Number(topK))) body.top_k = Number(topK);
     const reasoning = normalizeProviderReasoning(config.reasoning);
     if (provider === 'openrouter') {
         body.reasoning = Object.keys(reasoning).length
@@ -280,7 +300,7 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
     return {
         url,
         headers,
-        body,
+        body: provider === 'openai' ? filterOpenAIRequestBody(body, OPENAI_CHAT_REQUEST_FIELDS) : body,
         publicRequest: {
             url,
             provider: snapshot.provider,
@@ -290,6 +310,10 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
             toolCount: requestTools.length,
         },
     };
+}
+
+function filterOpenAIRequestBody(body, allowedFields) {
+    return Object.fromEntries(Object.entries(body).filter(([field]) => allowedFields.has(field)));
 }
 
 function collectToolCalls(existing, deltas) {
