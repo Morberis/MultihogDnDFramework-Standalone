@@ -220,22 +220,20 @@ function defaultAssetOrigin(evidence) {
     return 'NARRATOR_ESTABLISHED';
 }
 
-function operationTouchesFrozenArea(working, operation, frozenAreaIds) {
+function frozenAreaViolation(working, operation, frozenAreaIds) {
     const frozen = new Set((frozenAreaIds || []).filter(Boolean));
-    if (!frozen.size) return false;
-    const areaFrozen = (ref) => {
-        const area = resolveMapEffectiveArea(working, ref).area;
-        return !!(area && frozen.has(area.id));
-    };
-    if (operation.location && areaFrozen(operation.location)) return true;
-    if (operation.to && areaFrozen(operation.to)) return true;
-    if (operation.from && areaFrozen(operation.from)) return true;
-    if (operation.area_id && areaFrozen(operation.area_id)) return true;
+    if (!frozen.size) return null;
+    for (const field of ['location', 'to', 'from', 'area_id']) {
+        if (!operation[field]) continue;
+        const area = resolveMapEffectiveArea(working, operation[field]).area;
+        if (area && frozen.has(area.id)) return { field, frozenAreaId: area.id };
+    }
     if (operation.asset_id) {
         const asset = resolveMapAsset(working, operation.asset_id).asset;
-        if (asset && frozen.has(resolveAssetEffectiveArea(working, asset)?.id)) return true;
+        const area = asset && resolveAssetEffectiveArea(working, asset);
+        if (area && frozen.has(area.id)) return { field: 'asset_id', frozenAreaId: area.id };
     }
-    return false;
+    return null;
 }
 
 function normalizeChronicleFields(chronicle) {
@@ -2081,8 +2079,10 @@ export function applyDungeonMapTransaction(document, transaction, options = {}) 
             errors.push(mapError('EVOLUTION_OP_NOT_ALLOWED', `${path}.evidence`, evidence, `${op} is not allowed for Map Evolution. Use ADD_ASSET, MOVE_ASSET, SET_ASSET, REMOVE_ASSET, SET_CONNECTION, or SET_AREA (geometry_append only).`));
             continue;
         }
-        if (evidence === 'EVOLVED' && operationTouchesFrozenArea(working, operation, frozenAreaIds)) {
-            errors.push(mapError('PLAYER_BUBBLE_FROZEN', path, operation, 'Map Evolution must not mutate the party\'s current area. Change an unrevealed or vacated room instead.'));
+        const violation = evidence === 'EVOLVED' && frozenAreaViolation(working, operation, frozenAreaIds);
+        if (violation) {
+            errors.push(mapError('PLAYER_BUBBLE_FROZEN', path, operation,
+                `Remove this operation. ${violation.field} resolves to the party's frozen area ${violation.frozenAreaId}. Assets there cannot change or move out.`, violation));
             continue;
         }
 
@@ -2588,7 +2588,15 @@ export function formatDungeonMapForUpdater(document, currentLocation = '', optio
             : '(Current location did not match an area id/name.)';
         sections.push('', '## CURRENT AREA GEOMETRY', currentGeometry);
     }
-    const interiorHint = (occupancyHints && kind === 'SETTLEMENT' && unmatchedInterior && !interiorAsset)
+    if (occupancyHints && !currentArea && unmatchedInterior && locationContainsSiteRoot(currentLocation, map.site)
+        && !dungeonSiteRootsMatch(unmatchedInterior, map.site) && splitLocationSegments(currentLocation).length > 1) {
+        sections.push('', '## UNMAPPED CURRENT LOCATION',
+            `The footer names "${unmatchedInterior}". Check existing areas and landmarks for aliases first. If the GM established a distinct place the party occupies here, add it before referencing it. A missing room or settlement outdoor area is a durable change.`,
+            JSON.stringify({ op: 'ADD_AREA', evidence: 'CONFIRMED', name: unmatchedInterior, knowledge: 'VISITED', geometry: [], connections: [], cause: 'The party reached this location.' }),
+            'Use the exact footer name for subsequent references in this transaction. Fill geometry from narration and connections with existing area IDs only for established open routes. Party placement follows the footer automatically. Never add a party asset or invent a route.',
+            'Do not split off an alias, incidental feature or relative position. In settlements, an ordinary building entered in an established district still uses ADD_ASSET kind BUILDING in that district.');
+    }
+    const interiorHint = (occupancyHints && currentArea && kind === 'SETTLEMENT' && unmatchedInterior && !interiorAsset)
         ? `\n\n## SETTLEMENT BUILDING NOT ON MAP\n"${unmatchedInterior}" is in CURRENT LOCATION but is not an area or settlement asset. ADD_ASSET kind BUILDING, knowledge KNOWN, location = ${currentArea?.id || 'the current district'}. Do not promote it to SUBDUNGEON/SUBINTERIOR; CreateAreaMap owns promotion. Do not output {"noop":true} for this.`
         : '';
     return sections.join('\n') + interiorHint;

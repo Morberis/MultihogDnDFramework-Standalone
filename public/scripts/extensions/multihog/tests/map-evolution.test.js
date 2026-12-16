@@ -262,6 +262,11 @@ describe('Map Evolution', () => {
         expect(prompt).toContain('OPEN threshold: The party examined the marker.');
         expect(prompt).toContain('Close completed observations and spent threads on the same subject with thread_status "resolved".');
         expect(prompt).toContain('When in doubt between stasis and a plausible change, choose change.');
+        const correction = correctionPrompt({ ...options, attempt: 1, priorOutput: '{}',
+            errors: [{ code: 'PLAYER_BUBBLE_FROZEN', path: 'map.operations[2]', hint: 'Remove this operation.' }],
+        });
+        expect(correction.slice(correction.lastIndexOf(prompt) + prompt.length)).toContain('map.operations[2]: Remove this operation.');
+        expect(correction).toContain('Drop dependent operations and chronicles');
         expect(correctionPrompt({ ...options, attempt: 2, priorOutput: '{}' })).toContain(prompt);
         const curveball = selectEvolutionCurveball(480, 0, 0.42);
         const injected = initialUserPrompt({ ...options, curveball });

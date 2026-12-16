@@ -261,7 +261,12 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
                             currentTime, frozenAreaIds: prompt.bubble.frozenAreaIds });
                 if (committed.ok) break;
                 const error = committed.errors?.[0];
-                if (committed.retryable === false || attempt === 2) throw new MultihogStateError(error?.hint || 'Map Evolution transaction was rejected.',
+                const exhausted = committed.retryable === false || attempt === 2;
+                console.warn('[Multihog] Map Evolution validation rejected', {
+                    jobId: job.id, attempt: attempt + 1, correcting: !exhausted,
+                    errors: committed.errors?.map(({ code, path, field, frozenAreaId }) => ({ code, path, field, frozenAreaId })),
+                });
+                if (exhausted) throw new MultihogStateError(error?.hint || 'Map Evolution transaction was rejected.',
                     error?.code || 'MAP_EVOLUTION_COMMIT_FAILED', 502, committed.errors);
                 userPrompt = correctionPrompt({ ...prompt.options, priorOutput: raw, errors: committed.errors, attempt: attempt + 1 });
                 repository.renewJobLease({ jobId: job.id, leaseToken: job.leaseToken, leaseMs: MAP_EVOLUTION_LEASE_MS });

@@ -53,6 +53,7 @@ KIND: DUNGEON / INTERIOR
 If the party enters a newly invented room the room-scale map lacks, ADD_AREA (or ADD_ASSET for an incidental feature) from the narrative. Do not wait for the status footer to name it. INTERIOR obeys the same geometry rules while retaining its lower-risk premise.
 
 KIND: SETTLEMENT
+- A distinct outdoor area the party occupies (shoreline, square, district) may be missing. Check for aliases first. ADD_AREA with the exact footer name and knowledge VISITED before referencing a new area. Connect only established open routes. Do not turn outdoor areas into BUILDING assets.
 - A chapel, inn, shop, house, or similar ordinary structure the party actually enters is a BUILDING asset in the current district, not a new area or child map. 
 - OBJECT is props only. 
 - BUILDING is a lightweight container with no rooms or connections. Contained occupants and things use the BUILDING id as location. Named people are CREATURE; unnamed bands, watches, and crowds are GROUP with count. Entering it is durable even when the district was already VISITED. 

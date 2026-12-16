@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { formatDungeonMapForUpdater, resolveBuildingIntentPopulationTarget, resolveBuildingPopulationTarget } from '../dungeon-reality.js';
+import { applyDungeonMapTransaction, formatDungeonMapForEvolution, formatDungeonMapForUpdater, resolveBuildingIntentPopulationTarget, resolveBuildingPopulationTarget, resolveCurrentMapPlacement } from '../dungeon-reality.js';
 import { DEFAULT_MAP_UPDATER_SYSTEM_PROMPT } from '../map-updater-prompt.js';
 import { DEFAULT_MAP_UPDATER_DIRECT_SYSTEM_PROMPT, selectMapUpdaterSystemPrompt } from '../map-updater-direct-prompt.js';
 import { validateBuildingPopulationTransaction, validatePartyMemberRemovalTransaction } from '../map-updater-lib.js';
@@ -192,6 +192,28 @@ describe('Map Updater', () => {
         expect(snapshot).toContain('odran | CREATURE | Odran | loc=shrine-quarter');
         expect(snapshot).toContain('Narrow lanes of salt-stained stone.');
         expect(snapshot).not.toContain('long hidden pier description');
+    });
+
+    it('maps an unmapped shoreline and resolves the footer without creating a building', () => {
+        const map = {
+            version: 3, site: 'Rillhook', kind: 'SETTLEMENT', assets: [],
+            areas: [{ id: 'landing-track', name: 'Landing Track', knowledge: 'VISITED', geometry: [], connections: [] }],
+        };
+        const footer = 'Rillhook, Low-Water Shingle';
+        const snapshot = formatDungeonMapForUpdater(map, footer);
+        expect(snapshot).not.toContain('SETTLEMENT BUILDING NOT ON MAP');
+        expect(formatDungeonMapForEvolution(map, footer)).not.toContain('UNMAPPED CURRENT LOCATION');
+        for (const location of ['Rillhook', 'Rillhook, outside the inn', 'Elsewhere, Shore']) {
+            expect(formatDungeonMapForUpdater(map, location)).not.toContain('UNMAPPED CURRENT LOCATION');
+        }
+        const operation = JSON.parse(snapshot.split('\n').find(line => line.startsWith('{"op":"ADD_AREA"')));
+        operation.connections = ['landing-track'];
+        const result = applyDungeonMapTransaction(map, { operation_id: 'shore-arrival', operations: [operation] });
+        expect(result.ok).toBe(true);
+        expect(resolveCurrentMapPlacement(result.document, footer).area).toMatchObject({
+            name: 'Low-Water Shingle', knowledge: 'VISITED', connections: [expect.objectContaining({ to: 'landing-track' })],
+        });
+        expect(formatDungeonMapForUpdater(result.document, footer)).not.toContain('UNMAPPED CURRENT LOCATION');
     });
 
     it('flags a settlement building in CURRENT LOCATION that is not yet a BUILDING asset', () => {

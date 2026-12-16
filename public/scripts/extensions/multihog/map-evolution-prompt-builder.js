@@ -226,6 +226,12 @@ Output only the required JSON object. Include report_outcomes when World Report 
 }
 
 export function correctionPrompt({ site, priorOutput, errors, attempt, ...options }) {
+    const frozen = errors?.filter(error => error.code === 'PLAYER_BUBBLE_FROZEN') || [];
+    const reminder = frozen.length ? `
+
+FROZEN AREA CORRECTION
+${frozen.map(error => `${error.path}: ${error.hint}`).join('\n')}
+Drop dependent operations and chronicles too. Keep independent valid changes. Never change evidence to bypass the freeze. If nothing valid remains, return {"noop":true}.` : '';
     return `CORRECTION PASS ${attempt}
 Your previous map evolution was rejected. Return a complete corrected JSON object, not a patch. Reuse the same operation_id unless the error says to mint a new one.
 
@@ -239,6 +245,6 @@ Field reminder: Every operation needs cause. DEAD/DESTROYED also needs actor ("p
 PREVIOUS OUTPUT
 ${priorOutput}
 
-${initialUserPrompt({ site, ...options })}`;
+${initialUserPrompt({ site, ...options })}${reminder}`;
 }
 

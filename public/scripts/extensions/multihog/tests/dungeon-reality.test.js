@@ -2018,7 +2018,7 @@ The last guard falls and a loose stone reveals a niche.
             operations: [{ op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'crypt-ghoul', detail: 'Should not change in the player bubble.' }],
         }, { frozenAreaIds: ['crypt-passage'] });
         expect(frozen.ok).toBe(false);
-        expect(frozen.errors[0]).toMatchObject({ code: 'PLAYER_BUBBLE_FROZEN' });
+        expect(frozen.errors[0]).toMatchObject({ code: 'PLAYER_BUBBLE_FROZEN', field: 'asset_id', frozenAreaId: 'crypt-passage' });
 
         const knowledgeChange = applyDungeonMapTransaction(map, {
             operation_id: 'evo-day2-0800-reveal-ossuary',
