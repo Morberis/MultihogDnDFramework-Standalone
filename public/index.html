@@ -2475,26 +2475,9 @@
                             </div>
                         </div>
                         <form id="openai_form" data-source="openai" action="javascript:void(null);" method="post" enctype="multipart/form-data">
-                            <h4><span data-i18n="OpenAI API key">OpenAI API key</span></h4>
-                            <div>
-                                <a id="openai_api_usage" href="https://platform.openai.com/account/usage" target="_blank">
-                                    <span data-i18n="View API Usage Metrics">View API Usage Metrics</span>
-                                </a>
-                            </div>
-                            <span>
-                                <ol>
-                                    <li>
-                                        <span data-i18n="Follow">Follow</span>
-                                        <a href="https://docs.sillytavern.app/usage/api-connections/openai/" class="notes-link" target="_blank"><span data-i18n="these directions"> these directions </span></a>
-                                        <span data-i18n="to get your OpenAI API key.">to get your OpenAI API key.</span>
-                                    </li>
-                                    <li>
-                                        <span data-i18n="Enter it in the box below">Enter it in the box below:</span>
-                                    </li>
-                                </ol>
-                            </span>
                             <div class="flex-container">
-                                <input id="api_key_openai" name="api_key_openai" class="text_pole flex1" value="" type="text" autocomplete="off">
+                                <input id="api_key_openai" name="api_key_openai" class="text_pole flex1" value="" type="text" autocomplete="off"
+                                    aria-label="OpenAI API key" data-i18n="[aria-label]OpenAI API key">
                                 <div title="Manage API keys" data-i18n="[title]Manage API keys" class="menu_button fa-solid fa-key fa-fw manage-api-keys" data-key="api_key_openai"></div>
                             </div>
                             <div id="ReverseProxyWarningMessage2" class="reverse_proxy_warning">
