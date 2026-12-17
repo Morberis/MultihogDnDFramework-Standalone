@@ -39,7 +39,7 @@ export const SYSTEM_CONTRIBUTION_KINDS = Object.freeze([
 export const POST_HISTORY_CONTRIBUTION_KINDS = Object.freeze(['jailbreak', 'bench-returns']);
 export const USER_CORE_CONTRIBUTION_KINDS = Object.freeze([
     'player-character', 'npc-relations', 'narrative-pacing', 'cyoa', 'rng',
-    'memo', 'quests', 'footer-reminder', 'maps', 'lore', 'world-progression',
+    'memo', 'quests', 'maps', 'lore', 'world-progression', 'footer-reminder',
 ]);
 
 function asObject(value) {
@@ -276,7 +276,11 @@ function footerReminder(settings, snapshot) {
     if (!format) return '';
     const userCount = chatPayloads(snapshot).filter(message => message.is_user).length;
     if (userCount > 1) return '';
-    return expandPromptMacros(`<end_of_output_footer>\nALWAYS end every output (even after tool chains) with:\n${format}\n</end_of_output_footer>`, snapshot);
+    return expandPromptMacros(`<end_of_output_footer>
+[CRITICAL — MANDATORY END-OF-OUTPUT FOOTER (REQUIRED ON THIS OPENING/FIRST MESSAGE)]
+Do NOT stop after the narrative or <choices>. Your response is INCOMPLETE unless the absolute final two lines of your output match this exact format (placed AFTER </choices> if <choices> is present):
+${format}
+</end_of_output_footer>`, snapshot);
 }
 
 function managedMain(snapshot, settings) {
@@ -476,7 +480,14 @@ export function composeNarratorMessages(promptSnapshot, options = {}) {
     const messages = [];
     const system = contributions.filter(item => SYSTEM_CONTRIBUTION_KINDS.includes(item.kind));
     const postHistory = contributions.filter(item => POST_HISTORY_CONTRIBUTION_KINDS.includes(item.kind));
-    const userCore = contributions.filter(item => USER_CORE_CONTRIBUTION_KINDS.includes(item.kind));
+    const hasInstruction = Boolean(text(snapshot.instruction));
+    const userCore = contributions
+        .filter(item => USER_CORE_CONTRIBUTION_KINDS.includes(item.kind)
+            && !(hasInstruction && item.kind === 'footer-reminder'))
+        .sort((a, b) => USER_CORE_CONTRIBUTION_KINDS.indexOf(a.kind) - USER_CORE_CONTRIBUTION_KINDS.indexOf(b.kind));
+    const instructionFooter = hasInstruction
+        ? contributions.find(item => item.kind === 'footer-reminder')
+        : null;
     const legacy = contributions.filter(item => LEGACY_PROMPT_IDS.has(item.kind));
     const legacyMessage = ({ role, content, name }) => ({ role, content, ...(name ? { name } : {}) });
     const appendLegacy = position => messages.push(...legacy.filter(item => item.depth == null && item.position === position).map(legacyMessage));
@@ -521,6 +532,11 @@ export function composeNarratorMessages(promptSnapshot, options = {}) {
         content: 'Continue the last assistant message exactly from where it ends. Output only the new continuation; do not repeat the existing text.' });
     if (snapshot.mode === 'reply' && history.at(-1)?.role !== 'user' && (snapshot.targetMessageId || !snapshot.instruction)) messages.push({ role: 'user',
         content: 'Write the next assistant reply, continuing the narrative from the committed conversation.' });
-    if (snapshot.instruction) messages.push({ role: 'user', content: snapshot.instruction });
+    if (snapshot.instruction) {
+        const instructionText = instructionFooter?.content
+            ? `${snapshot.instruction}\n\n${instructionFooter.content}`
+            : snapshot.instruction;
+        messages.push({ role: 'user', content: instructionText });
+    }
     return messages;
 }

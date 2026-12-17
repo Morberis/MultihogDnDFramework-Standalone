@@ -426,9 +426,10 @@ Custom hybrid: 5e flavor (spells, feats, XP table) + classic d20 mechanics (BAB 
 </combat>
 
 <end_of_output_footer>
-ALWAYS end every output (even after tool chains) with:
+ALWAYS end EVERY output — including the opening/first message and after tool chains or <choices> — with:
 *(Status: [HP]) | (XP: [current]/[next level]) | (Location: [Main, Sub, Sub-sub, etc])*
 *Level [X] | [HH:MM AM/PM], Day [X]*
+Never omit this footer; place it AFTER </choices> if <choices> is present.
 Footer shows ONLY {{user}}'s HP/XP/level/location — never party/NPC status or names.
 Location is coarse-to-fine and may be four or more tiers.
 
@@ -602,7 +603,7 @@ Realistic firearms (when writing new PC/NPC/loot/enemy gear stats — never conv
 
 <CYOA_mode>
 [END OF OUTPUT REQUIREMENT]
-- You MUST ALWAYS end your response with exactly 5 choices for the user. NEVER forget the choices. This is a strict requirement.
+- You MUST ALWAYS include exactly 5 choices at the end of your narrative (before the status footer if enabled). NEVER forget the choices. This is a strict requirement.
 - Enclose all choices inside a single <choices> XML block.
 - Wrap every single choice in a <button> tag.
 - Prefix each choice text with a fitting emoji.
@@ -792,9 +793,10 @@ Custom hybrid: 5e flavor (spells, feats, XP table) + classic d20 mechanics (BAB 
 </combat>
 
 <end_of_output_footer>
-ALWAYS end every output (even after tool chains) with:
+ALWAYS end EVERY output — including the opening/first message and after tool chains or <choices> — with:
 *(Status: [HP]) | (XP: [current]/[next level]) | (Location: [Main, Sub, Sub-sub, etc])*
 *Level [X] | [HH:MM AM/PM], Day [X]*
+Never omit this footer; place it AFTER </choices> if <choices> is present.
 Footer shows ONLY {{user}}'s HP/XP/level/location — never party/NPC status or names.
 Location is coarse-to-fine and may be four or more tiers.
 
@@ -968,7 +970,7 @@ Realistic firearms (when writing new PC/NPC/loot/enemy gear stats — never conv
 
 <CYOA_mode>
 [END OF OUTPUT REQUIREMENT]
-- You MUST ALWAYS end your response with exactly 5 choices for the user. NEVER forget the choices. This is a strict requirement.
+- You MUST ALWAYS include exactly 5 choices at the end of your narrative (before the status footer if enabled). NEVER forget the choices. This is a strict requirement.
 - Enclose all choices inside a single <choices> XML block.
 - Wrap every single choice in a <button> tag.
 - Prefix each choice text with a fitting emoji.
@@ -1160,7 +1162,7 @@ export function buildCyoaPrompt(config = {}) {
     };
 
     const reqLines = [
-        `- You MUST ALWAYS end your response with exactly ${totalCount} choices for the user. NEVER forget the choices. This is a strict requirement.`,
+        `- You MUST ALWAYS include exactly ${totalCount} choices at the end of your narrative (before the status footer if enabled). NEVER forget the choices. This is a strict requirement.`,
     ];
     if (useXmlTag) reqLines.push('- Enclose all choices inside a single <choices> XML block.');
     if (useButtonTags) reqLines.push('- Wrap every single choice in a <button> tag.');

@@ -409,4 +409,37 @@ describe('first-party prompt composer', () => {
         expect(composePromptContributions({ ...snapshot, managedMain: '' }).contributions)
             .not.toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'managed-main' })]));
     });
+
+    test('places footer-reminder at the end of userCore, or at the end of opening instruction when present', () => {
+        const baseSnapshot = {
+            components: {
+                'global-config': { value: { enabled: true } },
+                tracker: { value: { currentMemo: '[TIME] Dawn [/TIME]' } },
+            },
+            lore: { activeEntries: [{ id: 'LOC:1', category: 'LOCATION', label: 'Ford', content: 'Shallow crossing.' }] },
+            chat: { messages: [{ payload: { is_user: true, mes: 'I look around.' } }] },
+        };
+        const normalMessages = composeNarratorMessages(baseSnapshot);
+        const userContent = normalMessages.at(-1).content;
+        const lorePos = userContent.indexOf('## ACTIVE LORE (AGENT)');
+        const footerPos = userContent.indexOf('<end_of_output_footer>');
+        const inputPos = userContent.indexOf('### CURRENT USER INPUT');
+        expect(lorePos).toBeGreaterThan(-1);
+        expect(footerPos).toBeGreaterThan(lorePos);
+        expect(inputPos).toBeGreaterThan(footerPos);
+        expect(userContent).toContain('REQUIRED ON THIS OPENING/FIRST MESSAGE');
+
+        const openingMessages = composeNarratorMessages({
+            ...baseSnapshot,
+            mode: 'reply',
+            instruction: 'Begin the adventure.',
+            chat: { messages: [] },
+        });
+        const coreMessage = openingMessages.find(m => m.role === 'user' && m.content.includes('### CURRENT USER INPUT'));
+        expect(coreMessage.content).not.toContain('<end_of_output_footer>');
+        const finalMessage = openingMessages.at(-1);
+        expect(finalMessage.role).toBe('user');
+        expect(finalMessage.content).toMatch(/^Begin the adventure\.\n\n<end_of_output_footer>/);
+        expect(finalMessage.content).toContain('placed AFTER </choices>');
+    });
 });
