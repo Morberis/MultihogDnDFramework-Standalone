@@ -552,6 +552,32 @@ function formatTraceSection(label, value) {
     return `${label}\n${value.slice(0, MAX_TRACE_SECTION)}${value.length > MAX_TRACE_SECTION ? '\n[terminal output truncated]' : ''}`;
 }
 
+function formatColoredTraceSection(label, value, paint) {
+    const section = formatTraceSection(label, value);
+    return section ? paint(terminalText(section)) : '';
+}
+
+export function formatProviderResponseTrace({
+    purpose = 'generation',
+    requestId,
+    jobId = '-',
+    finishReason = 'incomplete',
+    reasoning = '',
+    toolCalls = '',
+    content = '',
+} = {}) {
+    const header = color.magenta(terminalText(
+        `[Multihog Generation] ${purpose || 'generation'} provider response (request ${requestId}, job ${jobId || '-'}, finish ${finishReason || 'incomplete'})`,
+    ));
+    const sections = [
+        formatColoredTraceSection('Assistant reasoning', reasoning, color.gray),
+        formatColoredTraceSection('Tool calls', toolCalls, color.yellow),
+        formatColoredTraceSection('Assistant text', content, color.magentaBright),
+    ].filter(Boolean);
+    const body = sections.length ? sections.join('\n\n') : color.gray('(no assistant text or tool calls)');
+    return `${header}\n${body}`;
+}
+
 export function logNarratorToolResult({ runId, jobId, call, result, error, failed = false, secrets = {}, logProviderTraffic = LOG_PROVIDER_REQUESTS }) {
     if (!logProviderTraffic) return;
     const callArgs = typeof call?.arguments === 'string' ? call.arguments : JSON.stringify(call?.arguments ?? {});
@@ -584,13 +610,15 @@ async function* traceProviderResponse(events, request, requestId) {
         }
     } finally {
         if (finishReason || reasoning || content || toolCalls) {
-            const output = [
-                formatTraceSection('Assistant reasoning', reasoning),
-                formatTraceSection('Tool calls', toolCalls),
-                formatTraceSection('Assistant text', content),
-            ].filter(Boolean).join('\n\n');
-            const result = `[Multihog Generation] ${request.purpose || 'generation'} provider response (request ${requestId}, job ${request.jobId || '-'}, finish ${finishReason || 'incomplete'})`;
-            console.info(color.magenta(terminalText(`${result}\n${output || '(no assistant text or tool calls)'}`)));
+            console.info(formatProviderResponseTrace({
+                purpose: request.purpose,
+                requestId,
+                jobId: request.jobId,
+                finishReason,
+                reasoning,
+                toolCalls,
+                content,
+            }));
         }
     }
 }

@@ -1,7 +1,8 @@
 import { expect, jest, test } from '@jest/globals';
 import { stripVTControlCharacters } from 'node:util';
 import { applyCompletionPreset, buildGenerationProfileDraft } from '../public/scripts/generation-client.js';
-import { buildProviderRequest, createProviderDispatcher, formatProviderRequestTrace, providerRequestTrace, PROVIDER_CHAT_URLS, resolveGenerationSecrets } from '../src/multihog/provider-dispatch.js';
+import { buildProviderRequest, createProviderDispatcher, formatProviderRequestTrace, formatProviderResponseTrace, providerRequestTrace, PROVIDER_CHAT_URLS, resolveGenerationSecrets } from '../src/multihog/provider-dispatch.js';
+import { color } from '../src/util.js';
 
 const requestInput = () => ({ profile: { provider: 'openai', config: { model: 'test' } },
     secrets: { apiKey: 'test-key' }, messages: [{ role: 'user', content: 'Hello.' }] });
@@ -225,6 +226,45 @@ test.each([false, true])('terminal prints reasoning before model output and incl
         expect(responseLog).not.toContain('test-key');
     } finally {
         info.mockRestore();
+    }
+});
+
+test('terminal response trace differentiates colors for reasoning, tool calls, and assistant text', () => {
+    const previousLevel = color.level;
+    color.level = 1;
+    try {
+        const output = formatProviderResponseTrace({
+            purpose: 'narrator',
+            requestId: 'req-1',
+            jobId: 'job-1',
+            finishReason: 'tool_calls',
+            reasoning: 'Line 1\r\nLine 2.\u001b[2J',
+            toolCalls: 'roll (tool-1)\n{"sides":20}',
+            content: 'Reply 1\r\nReply 2.\u001b[2J',
+        });
+        expect(output).toContain(color.magenta('[Multihog Generation] narrator provider response (request req-1, job job-1, finish tool_calls)'));
+        expect(output).toContain(color.gray('Assistant reasoning\nLine 1\nLine 2.\\u001b[2J'));
+        expect(output).toContain(color.yellow('Tool calls\nroll (tool-1)\n{"sides":20}'));
+        expect(output).toContain(color.magentaBright('Assistant text\nReply 1\nReply 2.\\u001b[2J'));
+        expect(output).not.toContain('\u001b[2J');
+        expect(stripVTControlCharacters(output)).toBe([
+            '[Multihog Generation] narrator provider response (request req-1, job job-1, finish tool_calls)',
+            'Assistant reasoning\nLine 1\nLine 2.\\u001b[2J',
+            '',
+            'Tool calls\nroll (tool-1)\n{"sides":20}',
+            '',
+            'Assistant text\nReply 1\nReply 2.\\u001b[2J',
+        ].join('\n'));
+
+        const emptyOutput = formatProviderResponseTrace({
+            purpose: 'narrator',
+            requestId: 'req-2',
+            finishReason: 'stop',
+        });
+        expect(emptyOutput).toContain(color.magenta('[Multihog Generation] narrator provider response (request req-2, job -, finish stop)'));
+        expect(emptyOutput).toContain(color.gray('(no assistant text or tool calls)'));
+    } finally {
+        color.level = previousLevel;
     }
 });
 
