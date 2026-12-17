@@ -82,11 +82,13 @@ export function composeStateTrackerMessages(repository, chats, run) {
         systemPrompt += '\n\nA qualifying relationship award counts as a change. If only relationships changed, output the [RELATIONS] block by itself.';
     }
     const direct = text(settings.stateTrackerDirectPrompt);
+    const economyAnchor = text(settings.economyAnchor);
     const history = turnLines(chats, run).join('\n\n') || '(no committed turn text)';
     const userPrompt = [
         `## TRACKER STATE 0 (Current)\n${currentMemo || '(empty)'}`,
         `## NARRATIVE HISTORY (This turn)\n${history}`,
         direct ? `## DIRECT PROMPT\n${direct}` : '',
+        economyAnchor ? `## ECONOMY ANCHOR (AUTHORITATIVE PRICING)\n${economyAnchor}\nPRICING RULE: Override generic D&D or module example prices (ignore sample values like "~350 GP"). Derive every item worth, starting cash amount, and gear price directly from the Benchmarks above: ordinary gear stays near the working-gear benchmark, +1/fine/enchanted gear scales modestly above it (not 20–50×), and pocket money matches a realistic fraction of the character's daily/weekly wage.` : '',
         settings.userPromptSuffix || '## OUTPUT ONLY CHANGED SECTIONS:',
     ].filter(Boolean).join('\n\n');
     return {
@@ -122,11 +124,14 @@ function composeManualTrackerMessages(repository, run, job) {
     const history = (plan.priorMemos || []).map((memo, i, rows) =>
         `## TRACKER STATE ${i - rows.length}\n${memoForTrackerContext(String(memo || ''), plan.memoPolicy)
             .replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')}`).join('\n\n');
+    const includeEconomyAnchor = Boolean(plan.economyAnchor)
+        && !String(plan.options.instruction || '').includes('--- ECONOMY ANCHOR');
     const user = [plan.lore ? `## WORLD LORE (Active campaign scope)\n${plan.lore}` : '',
         history,
         `## ${showPriorMemo ? 'PRIOR MEMO' : 'TRACKER STATE 0 (Current)'}\n${promptMemo || '(empty)'}`,
         `## NARRATIVE HISTORY${audit ? ` (Chunk ${index + 1} of ${plan.chunks.length})` : ''}\n${plan.chunks[index]}`,
         plan.options.instruction ? `## USER INSTRUCTION\n${plan.options.instruction}` : '',
+        includeEconomyAnchor ? `## ECONOMY ANCHOR (AUTHORITATIVE PRICING)\n${plan.economyAnchor}\nPRICING RULE: Override generic D&D or module example prices (ignore sample values like "~350 GP"). Derive every item worth, starting cash amount, and gear price directly from the Benchmarks above: ordinary gear stays near the working-gear benchmark, +1/fine/enchanted gear scales modestly above it (not 20–50×), and pocket money matches a realistic fraction of the character's daily/weekly wage.` : '',
         audit ? '## TASK\nRebuild and verify the complete State Memo against this narrative chunk. Preserve facts from the prior memo unless this chunk changes them.\n\n## OUTPUT THE COMPLETE VERIFIED STATE MEMO:'
             : plan.suffix || '## OUTPUT ONLY CHANGED OR NEW SECTIONS:',
     ].filter(Boolean).join('\n\n');

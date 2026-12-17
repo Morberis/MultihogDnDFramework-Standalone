@@ -3,6 +3,15 @@ import { AGENT_TERMINAL_TABS, resolveActiveTerminalTab } from './agent-terminal.
 import { readPanelUiState } from '../../../../../multihog/panel-ui-state.js';
 import { renderExternalDriftMenu } from '../../../../../multihog/world-drift-controls.js';
 import { renderEvolutionCurveballMenu } from '../../../../../multihog/evolution-curveball-controls.js';
+import { ECONOMY_ANCHOR_PLACEHOLDER, formatEconomyAnchorPreview } from '../../../../../multihog/economy-anchor-editor.js';
+
+function escapeAttrText(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
 
 export function buildPanelMarkup({ settings, agentPanelCollapsedClass, ui = readPanelUiState() }) {
     return `
@@ -88,6 +97,13 @@ export function buildPanelMarkup({ settings, agentPanelCollapsedClass, ui = read
                 <textarea class="rpg-tracker-memo-area" id="rpg-tracker-memo">${settings.currentMemo}</textarea>
                 <div class="rpg-tracker-render-view" id="rpg-tracker-render" style="display:none;"></div>
                 <div class="rt-tutorial-view" id="rt-tutorial-view" style="display:none;" aria-label="CHAT"></div>
+                <details class="rt-economy-anchor-bar" id="rt-economy-anchor-bar">
+                    <summary class="rt-economy-anchor-summary">
+                        <span class="rt-economy-anchor-title"><i class="fa-solid fa-coins rt-economy-anchor-icon" aria-hidden="true"></i>Economy Anchor</span>
+                        <span class="rt-economy-anchor-preview" id="rt-economy-anchor-preview">${escapeAttrText(formatEconomyAnchorPreview(settings.economyAnchor || ''))}</span>
+                    </summary>
+                    <textarea class="rt-economy-anchor-input" id="rt-economy-anchor-input" rows="6" maxlength="2000" placeholder="${escapeAttrText(ECONOMY_ANCHOR_PLACEHOLDER)}">${escapeAttrText(settings.economyAnchor || '')}</textarea>
+                </details>
                 <div class="rt-bottom-xp-bar" id="rt-bottom-xp-bar" style="display:none;" aria-label="Experience progress"></div>
                 </div>
                 <div class="rt-panel-mode-pane" id="rt-panel-agent-pane" style="display:none;">

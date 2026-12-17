@@ -6,6 +6,7 @@ import { MODULE_BOOK_CATEGORY } from '../../public/scripts/extensions/multihog/s
 import {
     ADVENTURE_ENTITY_BATCH_LIMIT,
     ADVENTURE_ENTITY_CATEGORIES,
+    DEFAULT_ADVENTURE_ECONOMY_SYSTEM_PROMPT,
     DEFAULT_ADVENTURE_ENTITY_SYSTEM_PROMPT,
     DEFAULT_ADVENTURE_INTEGRATION_SYSTEM_PROMPT,
     DEFAULT_ADVENTURE_SCENARIO_SYSTEM_PROMPT,
@@ -1037,7 +1038,7 @@ export function applyAdventureIntegrationCommit(repository, lore, input) {
 
 export function validateAdventureScenarioIntent(intent) {
     const code = 'INVALID_ADVENTURE_SCENARIO_INTENT';
-    const allowed = ['kind', 'genre', 'premise', 'startingCircumstances', 'extraInstructions'];
+    const allowed = ['kind', 'genre', 'premise', 'startingCircumstances', 'extraInstructions', 'economyAnchor'];
     if (!intent || typeof intent !== 'object' || Array.isArray(intent) || intent.kind !== 'adventure-scenario'
         || Object.keys(intent).some(key => !allowed.includes(key))) {
         fail('An explicit adventure scenario generation intent is required.', code);
@@ -1046,6 +1047,7 @@ export function validateAdventureScenarioIntent(intent) {
     validateOptionalText(intent.premise, 8000, 'Premise', code);
     validateOptionalText(intent.startingCircumstances, 8000, 'Starting circumstances', code);
     validateOptionalText(intent.extraInstructions, 8000, 'Extra instructions', code);
+    validateOptionalText(intent.economyAnchor, 2000, 'Economy anchor', code);
 }
 
 export function buildAdventureScenarioPayload(intent, values, _main, { database, chatId, components, inputRevisions }) {
@@ -1086,10 +1088,15 @@ No Markdown fences, no commentary, no player character assumptions.`;
         }).join('\n')
         : '(none — generate from genre, premise, starting circumstances, and instructions alone, and return referenceIds: [])';
 
-    const user = [
+    const economyAnchor = String(intent.economyAnchor ?? components?.['campaign-config']?.value?.economyAnchor ?? '').trim();
+    const userSections = [
         `## CAMPAIGN FOUNDATION\nGenre: ${GENRES[intent.genre]}\nPremise: ${premise || '(none specified)'}${circumstances ? `\nStarting Circumstances: ${circumstances}` : ''}${extra ? `\nAdditional Instructions: ${extra}` : ''}`,
-        `## AVAILABLE CAMPAIGN LORE CATALOG\n${catalogSection}`,
-    ].join('\n\n');
+    ];
+    if (economyAnchor) {
+        userSections.push(`## ECONOMY ANCHOR\n${economyAnchor}\nKeep any bounties, debts, bribes, fees, or monetary stakes consistent with this economy anchor.`);
+    }
+    userSections.push(`## AVAILABLE CAMPAIGN LORE CATALOG\n${catalogSection}`);
+    const user = userSections.join('\n\n');
 
     const jsonSchema = {
         type: 'object',
@@ -1175,4 +1182,84 @@ export function parseGeneratedAdventureScenario(rawContent, policy) {
         referenceIds: validIds,
         references,
     };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Stage 5 — Economy Anchor Generation                                        */
+/* -------------------------------------------------------------------------- */
+
+export function validateAdventureEconomyIntent(intent) {
+    const code = 'INVALID_ADVENTURE_ECONOMY_INTENT';
+    const allowed = ['kind', 'genre', 'premise', 'extraInstructions'];
+    if (!intent || typeof intent !== 'object' || Array.isArray(intent) || intent.kind !== 'adventure-economy'
+        || Object.keys(intent).some(key => !allowed.includes(key))) {
+        fail('An explicit adventure economy generation intent is required.', code);
+    }
+    validateGenre(intent.genre, code);
+    validateOptionalText(intent.premise, 8000, 'Premise', code);
+    validateOptionalText(intent.extraInstructions, 8000, 'Extra instructions', code);
+}
+
+export function buildAdventureEconomyPayload(intent, _values, _main, { database, chatId, components, inputRevisions }) {
+    validateAdventureEconomyIntent(intent);
+    const scopeId = String(components['campaign-config'].value.lorebookScopeId || chatId);
+    const scope = database.prepare('SELECT revision FROM scope_state WHERE scope_id = ?').get(scopeId);
+    const catalog = readVisibleScopedCatalog(database, scopeId);
+    const locFacEntries = catalog.filter(entry => entry.category === 'LOC' || entry.category === 'FAC');
+    inputRevisions.adventureScope = {
+        id: scopeId,
+        revision: Number(scope?.revision || 0),
+        catalogChecksum: hash(locFacEntries.map(e => [e.id, e.revision])),
+    };
+
+    const system = DEFAULT_ADVENTURE_ECONOMY_SYSTEM_PROMPT;
+    const premise = (intent.premise || '').trim();
+    const extra = (intent.extraInstructions || '').trim();
+
+    const manifestSection = locFacEntries.length
+        ? locFacEntries.slice(0, 24).map(entry => {
+            const label = entry.category === 'LOC' ? entry.path : entry.label;
+            const summary = entry.body.replace(/\s+/g, ' ').trim().slice(0, 160);
+            return `- (${entry.category}) ${label}${summary ? `: ${summary}` : ''}`;
+        }).join('\n')
+        : '(none — derive from genre and premise alone)';
+
+    const user = [
+        `## SETTING CONTEXT\nGenre: ${GENRES[intent.genre]}\nPremise: ${premise || '(none specified)'}${extra ? `\nWorld Notes: ${extra.slice(0, 1200)}` : ''}`,
+        `## WORLD LOCATIONS & FACTIONS\n${manifestSection}`,
+    ].join('\n\n');
+
+    const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
+    const promptAccounting = measurePromptText(`${system}\n${user}`);
+
+    return {
+        messages,
+        tools: [],
+        policy: {
+            macroExpansion: 'literal',
+            outputCleanup: 'none',
+            providerStreaming: true,
+            resultContract: 'adventure-economy-v1',
+            maxAttempts: 1,
+            temperature: 0.3,
+            promptTokens: promptAccounting.textTokens,
+        },
+    };
+}
+
+export function parseGeneratedAdventureEconomy(rawContent) {
+    const errorCode = 'INVALID_ADVENTURE_ECONOMY_OUTPUT';
+    let text = String(rawContent || '').trim();
+    const fence = text.match(/^```(?:\w+)?\s*([\s\S]*?)\s*```$/);
+    if (fence?.[1]) text = fence[1].trim();
+    const lines = text
+        .replace(/\r\n?/g, '\n')
+        .split('\n')
+        .map(line => line.trim().replace(/^[-*•]\s+/, '').replace(/^\*\*(Currency|Benchmarks|Trade Rule):\*\*/i, '$1:'))
+        .filter(Boolean);
+    const normalized = lines.join('\n').trim();
+    if (!normalized || normalized.length > 1600 || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(normalized)) {
+        fail('Economy anchor generation returned empty or invalid text.', errorCode, 422);
+    }
+    return normalized;
 }

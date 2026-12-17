@@ -470,4 +470,78 @@ describe('Create Adventure server-side generation and atomic SQLite commits', ()
         });
         expect(nextTurnMessages.some(m => m.content.includes('ONE-TIME WIZARD OPENING SCENARIO'))).toBe(false);
     });
+
+    test('economy anchor utility uses compact LOC/FAC manifest, low temperature, and injects into scenario when persisted', async () => {
+        const scope = lore.getScopeState(chat.chatId);
+        state.commitAdventureEntities({
+            chatId: chat.chatId,
+            scopeId: chat.chatId,
+            expectedScopeRevision: scope.revision,
+            expectedBookRevisions: {},
+            mutationId: crypto.randomUUID(),
+            entities: [
+                { category: 'LOC', label: 'Saltwharf', keys: ['Saltwharf'], fields: { Overview: 'Fog-bound fishing quay.' } },
+                { category: 'FAC', label: 'Harbor Guild', keys: ['Harbor Guild'], fields: { Overview: 'Controls dock tariffs.' } },
+                { category: 'NPC', label: 'Bram Holt', keys: ['Bram'], fields: { Personality: 'Gruff dockhand.' } },
+            ],
+        }, lore);
+
+        let capturedInput = null;
+        const econOutput = '```text\n- **Currency:** 1 Silver Crown ≈ $50 USD (10 Bits = 1 Crown)\n- **Benchmarks:** Meal 1 Bit | Labor 2 Crowns/day | Cutlass 12 Crowns | Skiff 350 Crowns\n- **Trade Rule:** Scale prices proportionally; merchants buy used goods at 30–50%; illegal or scarce goods cost 2–3×.\n```';
+        const econRun = await runUtility('adventure-wizard-economy', 'Adventure Economy Anchor', {
+            kind: 'adventure-economy',
+            genre: 'fantasy',
+            premise: 'Coastal smuggling port.',
+        }, textProvider(econOutput, input => { capturedInput = input; }));
+
+        expect(econRun.status).toBe('succeeded');
+        expect(capturedInput.profile.config.temperature).toBe(0.3);
+        expect(capturedInput.messages[1].content).toContain('(LOC) Saltwharf');
+        expect(capturedInput.messages[1].content).toContain('(FAC) Harbor Guild');
+        expect(capturedInput.messages[1].content).not.toContain('Bram Holt');
+        expect(econRun.output.economyAnchor).toBe(
+            'Currency: 1 Silver Crown ≈ $50 USD (10 Bits = 1 Crown)\n'
+            + 'Benchmarks: Meal 1 Bit | Labor 2 Crowns/day | Cutlass 12 Crowns | Skiff 350 Crowns\n'
+            + 'Trade Rule: Scale prices proportionally; merchants buy used goods at 30–50%; illegal or scarce goods cost 2–3×.',
+        );
+
+        // Scenario omits ECONOMY ANCHOR when unset in campaign-config
+        let scenarioUserWithout = '';
+        await runUtility('adventure-wizard-scenario', 'Adventure Initial Scenario', {
+            kind: 'adventure-scenario',
+            genre: 'fantasy',
+            premise: 'Coastal smuggling port.',
+        }, textProvider(JSON.stringify({
+            title: 'Tide Gate',
+            scenario: 'Lanterns sway over Saltwharf.',
+            startingLocationId: null,
+            referenceIds: [],
+        }), input => { scenarioUserWithout = input.messages[1].content; }));
+        expect(scenarioUserWithout).not.toContain('## ECONOMY ANCHOR');
+
+        // Persist economyAnchor in campaign-config and verify scenario includes it
+        const cfgRev = state.getComponent('campaign', chat.chatId, 'campaign-config').revision;
+        state.commitComponent({
+            scope: 'campaign',
+            scopeId: chat.chatId,
+            component: 'campaign-config',
+            expectedRevision: cfgRev,
+            mutationId: crypto.randomUUID(),
+            operations: [{ type: 'set', path: 'economyAnchor', value: econRun.output.economyAnchor }],
+        });
+
+        let scenarioUserWith = '';
+        await runUtility('adventure-wizard-scenario', 'Adventure Initial Scenario', {
+            kind: 'adventure-scenario',
+            genre: 'fantasy',
+            premise: 'Coastal smuggling port.',
+        }, textProvider(JSON.stringify({
+            title: 'Tide Gate',
+            scenario: 'Lanterns sway over Saltwharf.',
+            startingLocationId: null,
+            referenceIds: [],
+        }), input => { scenarioUserWith = input.messages[1].content; }));
+        expect(scenarioUserWith).toContain('## ECONOMY ANCHOR');
+        expect(scenarioUserWith).toContain('1 Silver Crown ≈ $50 USD');
+    });
 });

@@ -75,6 +75,8 @@ export function createAdventureWizardCoordinator(deps) {
         commitEntities,
         generateIntegration,
         commitIntegration,
+        generateEconomyAnchor,
+        saveEconomyAnchor = () => Promise.resolve(),
         generateScenario,
         createCharacter,
         createPlayerCard,
@@ -105,6 +107,8 @@ export function createAdventureWizardCoordinator(deps) {
         entitiesDone: false,
         integrationDone: false,
         integratedEntityCount: 0,
+        economyDone: false,
+        economyAnchor: '',
         scenario: null,
         scenarioFingerprint: '',
         scenarioStale: false,
@@ -136,6 +140,8 @@ export function createAdventureWizardCoordinator(deps) {
             requestedCounts: { ...state.requestedCounts },
             entitiesDone: state.entitiesDone,
             integrationDone: state.integrationDone,
+            economyDone: state.economyDone,
+            economyAnchor: state.economyAnchor,
             scenario: state.scenario ? structuredClone(state.scenario) : null,
             scenarioStale: state.scenarioStale,
             character: state.character ? { ...state.character } : null,
@@ -348,7 +354,7 @@ export function createAdventureWizardCoordinator(deps) {
             worldBooks: (config.importInput.worldBooks || []).map(b => [b.name, b.entries?.length || 0]),
             chunkTokens: config.importInput.chunkTokens,
         });
-        setOperation('Stage 2/7 — Importing world material…');
+        setOperation('Stage 2/8 — Importing world material…');
         const outcome = await runWorldImport(config.importInput, {
             connectionSettings: config.connections?.import || null,
             targetChatId: state.chatId,
@@ -401,7 +407,7 @@ export function createAdventureWizardCoordinator(deps) {
 
                 while (remainingInBatch > 0) {
                     assertSafe(signal);
-                    setOperation(`Stage 3/7 — Generating ${CATEGORY_LABELS[category]} (${state.generatedCounts[category]}/${target}, batch ${Math.min(batchIndex + 1, totalBatches)}/${totalBatches})…`);
+                    setOperation(`Stage 3/8 — Generating ${CATEGORY_LABELS[category]} (${state.generatedCounts[category]}/${target}, batch ${Math.min(batchIndex + 1, totalBatches)}/${totalBatches})…`);
                     let batchResult;
                     try {
                         batchResult = await generateEntityBatch({
@@ -418,7 +424,7 @@ export function createAdventureWizardCoordinator(deps) {
                     } catch (error) {
                         if (isNonRetriableError(error) || autoRetriesUsed >= 1) throw error;
                         autoRetriesUsed += 1;
-                        setOperation(`Stage 3/7 — Retrying ${CATEGORY_LABELS[category]} batch (1/1)…`);
+                        setOperation(`Stage 3/8 — Retrying ${CATEGORY_LABELS[category]} batch (1/1)…`);
                         continue;
                     }
                     assertSafe(signal);
@@ -444,7 +450,7 @@ export function createAdventureWizardCoordinator(deps) {
                             );
                         }
                         autoRetriesUsed += 1;
-                        setOperation(`Stage 3/7 — Retrying ${remainingInBatch} missing ${CATEGORY_LABELS[category]} (1/1)…`);
+                        setOperation(`Stage 3/8 — Retrying ${remainingInBatch} missing ${CATEGORY_LABELS[category]} (1/1)…`);
                     }
                 }
                 batchIndex += 1;
@@ -462,8 +468,8 @@ export function createAdventureWizardCoordinator(deps) {
         if (state.integrationDone && state.integratedEntityCount === state.generatedEntities.length) return;
         const generatedEntryIds = state.generatedEntities.map(e => e.id);
 
-        await withSingleAutoRetry('Stage 4/7 — World integration', async () => {
-            setOperation('Stage 4/7 — Connecting world entities…');
+        await withSingleAutoRetry('Stage 4/8 — World integration', async () => {
+            setOperation('Stage 4/8 — Connecting world entities…');
             const integration = await generateIntegration({
                 genre: config.genre,
                 premise: config.premise || '',
@@ -484,17 +490,47 @@ export function createAdventureWizardCoordinator(deps) {
         notify();
     }
 
-    async function runStage5Scenario(config, signal, { force = false } = {}) {
+    async function runStage5Economy(config, signal) {
+        if (state.economyDone) return;
+        if (typeof generateEconomyAnchor !== 'function') {
+            state.economyDone = true;
+            return;
+        }
+
+        const anchor = await withSingleAutoRetry('Stage 5/8 — Economy anchor', async () => {
+            setOperation('Stage 5/8 — Calibrating world economy…');
+            return generateEconomyAnchor({
+                genre: config.genre,
+                premise: config.premise || '',
+                extraInstructions: config.worldInstructions || '',
+                connectionSettings: config.connections?.world || null,
+                signal,
+            });
+        }, signal);
+
+        assertSafe(signal);
+        const normalized = String(anchor || '').trim();
+        if (normalized) {
+            await saveEconomyAnchor({ chatId: state.chatId, economyAnchor: normalized });
+            assertSafe(signal);
+        }
+        state.economyAnchor = normalized;
+        state.economyDone = true;
+        notify();
+    }
+
+    async function runStage6Scenario(config, signal, { force = false } = {}) {
         const key = scenarioKeyFor(config);
         if (!force && state.scenario && !state.scenarioStale && state.scenarioFingerprint === key) return;
 
-        const scenario = await withSingleAutoRetry('Stage 5/7 — Scenario generation', async () => {
-            setOperation('Stage 5/7 — Generating initial scenario…');
+        const scenario = await withSingleAutoRetry('Stage 6/8 — Scenario generation', async () => {
+            setOperation('Stage 6/8 — Generating initial scenario…');
             return generateScenario({
                 genre: config.genre,
                 premise: config.premise || '',
                 startingCircumstances: config.startingCircumstances || '',
                 extraInstructions: config.adventureInstructions || '',
+                economyAnchor: state.economyAnchor || '',
                 connectionSettings: config.connections?.scenario || null,
                 signal,
             });
@@ -508,22 +544,23 @@ export function createAdventureWizardCoordinator(deps) {
         notify();
     }
 
-    async function runStage6Character(config, signal) {
+    async function runStage7Character(config, signal) {
         if (state.character) return;
         const connectToWorld = config.connectToWorld !== false;
         let openingLoreEntries = [];
         if (connectToWorld && state.scenario?.referenceIds?.length) {
-            setOperation('Stage 6/7 — Loading opening lore for character creation…');
+            setOperation('Stage 7/8 — Loading opening lore for character creation…');
             openingLoreEntries = await readLoreEntries(state.scenario.referenceIds);
             assertSafe(signal);
         }
 
-        setOperation('Stage 6/7 — Creating player character…');
+        setOperation('Stage 7/8 — Creating player character…');
         const created = await createCharacter({
             session: state.session,
             genre: config.genre,
             character: config.character || {},
             connectToWorld,
+            economyAnchor: state.economyAnchor || '',
             scenario: connectToWorld ? state.scenario : null,
             openingLoreEntries: connectToWorld ? openingLoreEntries : [],
             connectionSettings: config.connections?.character || null,
@@ -531,7 +568,7 @@ export function createAdventureWizardCoordinator(deps) {
         });
         assertSafe(signal);
 
-        setOperation('Stage 6/7 — Writing Lorebook Agent Player Card…');
+        setOperation('Stage 7/8 — Writing Lorebook Agent Player Card…');
         const bio = await createPlayerCard({
             charName: created.charName,
             wordCount: created.wordCount,
@@ -560,10 +597,10 @@ export function createAdventureWizardCoordinator(deps) {
         notify();
     }
 
-    async function runStage7Opening(config, signal) {
+    async function runStage8Opening(config, signal) {
         if (state.openingDone) return;
-        // Stage 7 is NEVER automatically retried so an opening message is never replayed.
-        setOperation('Stage 7/7 — Narrating opening scene…');
+        // Stage 8 is NEVER automatically retried so an opening message is never replayed.
+        setOperation('Stage 8/8 — Narrating opening scene…');
         const openingLoreEntries = state.scenario?.referenceIds?.length
             ? await readLoreEntries(state.scenario.referenceIds)
             : [];
@@ -574,6 +611,7 @@ export function createAdventureWizardCoordinator(deps) {
             scenario: state.scenario,
             character: state.character,
             connectToWorld: config.connectToWorld !== false,
+            economyAnchor: state.economyAnchor || '',
             openingLoreEntries,
             openingInstructions: config.openingInstructions || '',
             signal,
@@ -606,7 +644,7 @@ export function createAdventureWizardCoordinator(deps) {
 
             if (regenerateScenarioOnly) {
                 currentStage = 'scenario';
-                await runStage5Scenario(config, signal, { force: true });
+                await runStage6Scenario(config, signal, { force: true });
                 state.phase = state.character ? 'checkpoint-character' : 'checkpoint-scenario';
                 state.currentOperation = 'Scenario regenerated — review before continuing.';
                 return { ok: true, paused: true, state: snapshot() };
@@ -621,6 +659,9 @@ export function createAdventureWizardCoordinator(deps) {
             currentStage = 'integration';
             await runStage4Integration(config, signal);
 
+            currentStage = 'economy';
+            await runStage5Economy(config, signal);
+
             if (config.createCharacter === false) {
                 state.phase = 'completed';
                 state.finishedAt = now();
@@ -629,7 +670,7 @@ export function createAdventureWizardCoordinator(deps) {
             }
 
             currentStage = 'scenario';
-            await runStage5Scenario(config, signal);
+            await runStage6Scenario(config, signal);
 
             if (stopAfter === 'scenario' || (config.reviewBeforeContinuing && !state.character && stopAfter !== 'character' && stopAfter !== 'opening')) {
                 state.phase = 'checkpoint-scenario';
@@ -638,7 +679,7 @@ export function createAdventureWizardCoordinator(deps) {
             }
 
             currentStage = 'character';
-            await runStage6Character(config, signal);
+            await runStage7Character(config, signal);
 
             if (stopAfter === 'character' || (config.reviewBeforeContinuing && stopAfter !== 'opening')) {
                 state.phase = 'checkpoint-character';
@@ -647,7 +688,7 @@ export function createAdventureWizardCoordinator(deps) {
             }
 
             currentStage = 'opening';
-            await runStage7Opening(config, signal);
+            await runStage8Opening(config, signal);
 
             state.phase = 'completed';
             state.finishedAt = now();

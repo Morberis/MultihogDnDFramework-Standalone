@@ -108,7 +108,8 @@ export function composeManualTrackerPlan(database, chatId, options) {
     const lore = active.map(row => `### ${row.public_id} | ${row.label}\n${row.content}`).join('\n\n');
     const chunks = [];
     const contextTokens = Math.max(4000, Math.min(1_000_000, Number(settings.fullAuditMaxTokens) || 32000));
-    const budget = Math.max(1000, contextTokens - measurePromptText(system + lore + String(settings.currentMemo || '')).textTokens - 3000);
+    const economyAnchor = String(settings.economyAnchor || '').trim();
+    const budget = Math.max(1000, contextTokens - measurePromptText(system + lore + economyAnchor + String(settings.currentMemo || '')).textTokens - 3000);
     if (options.mode === 'audit') {
         let chunk = [];
         let used = 0;
@@ -128,7 +129,7 @@ export function composeManualTrackerPlan(database, chatId, options) {
         b.raw_bytes, h.memo_checksum FROM campaign_history h LEFT JOIN history_blobs b ON b.checksum = h.memo_checksum
         WHERE h.campaign_key = ? ORDER BY h.position LIMIT ?`).all(chatId, historyCount)
         .map(row => memoHistoryText(readHistoryBlob(row.compressed_payload, row.raw_bytes, row.memo_checksum))).reverse() : [];
-    const plan = { system, lore, chunks, options, contextTokens, priorMemos,
+    const plan = { system, lore, economyAnchor, chunks, options, contextTokens, priorMemos,
         memoPolicy: { modules: { party: settings.modules?.party !== false, 'benched party': settings.modules?.['benched party'] !== false },
             questsFrustration: !!settings.syspromptModules?.questsFrustration },
         relationshipMax: getNpcRelationshipMax(settings), scopeId,

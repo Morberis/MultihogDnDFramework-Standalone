@@ -10,6 +10,7 @@ import { readPanelUi, readPanelUiState, setPanelUi, togglePanelUi } from '../../
 
 import { showLorebookAgentDocumentation } from '../../../../../multihog/help-dialogs.js';
 import { renderRuntimeStatus, readRuntimeStatus } from '../../../../../multihog/runtime-status.js';
+import { bindEconomyAnchorEditor } from '../../../../../multihog/economy-anchor-editor.js';
 import { bindRuntimePower } from '../../../../../multihog/runtime-power.js';
 import { getPanelContentMode, setPanelContentMode, resetPanelContentMode } from '../../../../../multihog/panel-content-mode.js';
 import { mountCampaignRecordsView } from './campaign-records-controller.js';
@@ -2482,6 +2483,16 @@ export function createPanel(dependencies) {
         report: error => {
             console.error('[Multihog] Raw memo save failed:', error);
             toastr.error(error.message, 'Memo save failed');
+        },
+    });
+
+    const economyInput = /** @type {HTMLTextAreaElement|null} */ (panel.querySelector('#rt-economy-anchor-input'));
+    const economyPreview = panel.querySelector('#rt-economy-anchor-preview');
+    bindEconomyAnchorEditor(economyInput, {
+        previewEl: economyPreview,
+        report: error => {
+            console.error('[Multihog] Economy Anchor save failed:', error);
+            toastr.error(error.message, 'Economy Anchor save failed');
         },
     });
 

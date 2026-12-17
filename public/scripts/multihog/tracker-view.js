@@ -16,6 +16,7 @@ import { getCurrentLocationText } from '../extensions/multihog/immersion.js';
 import { createDetachedPanel } from '../extensions/multihog/src/ui/panel/detached-panel.js';
 import { checkAndTriggerAutoGenerations } from '../extensions/multihog/portraits.js';
 import { renderCommittedMemo } from './raw-memo-editor.js';
+import { syncEconomyAnchorView } from './economy-anchor-editor.js';
 import { refreshDayNightCycleFromMemo, applyPanelBackgroundToDom } from '../extensions/multihog/src/ui/panel/panel-appearance.js';
 import { sectionPages as _sectionPages } from './tracker-render-state.js';
 import { refreshAgentManifestIfVisible } from './agent-view-refresh.js';
@@ -254,6 +255,7 @@ export function syncMemoView() {
     if (counter) {
         counter.textContent = `~${Math.round(textarea.value.length / 2.62)} tokens`;
     }
+    syncEconomyAnchorView();
 
     // Update delta panel: always show the diff that created the currently-viewed state
     const deltaPanel = document.getElementById('rpg-tracker-delta-content');

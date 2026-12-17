@@ -13,6 +13,7 @@ import {
     commitAdventureEntityBatch,
     commitAdventureIntegrationBatch,
     estimateAdventureModelCalls,
+    generateAdventureEconomyAnchor,
     generateAdventureEntityBatch,
     generateAdventureIntegration,
     generateAdventureScenario,
@@ -28,6 +29,7 @@ import { isServerGenerationFailureHandled } from '../../multihog/generation-fail
 import { CALENDAR_FIELDS } from '../../multihog/calendar-configuration-contract.js';
 import { refreshCalendarConfiguration } from '../../multihog/calendar-configuration.js';
 import { readOnboardingDraft, patchOnboardingDraft } from '../../multihog/onboarding-draft-state.js';
+import { syncEconomyAnchorView } from '../../multihog/economy-anchor-editor.js';
 import { readStateComponent, commitCampaignValues, flushStateSaves } from './src/state/sqlite-state-store.js';
 import { pickGenreCharacterName } from './src/state/character-names.js';
 import {
@@ -120,8 +122,20 @@ function buildLiveCoordinator(rootEl, onStateChange) {
         commitEntities: opts => commitAdventureEntityBatch(opts),
         generateIntegration: opts => generateAdventureIntegration(opts),
         commitIntegration: opts => commitAdventureIntegrationBatch(opts),
+        generateEconomyAnchor: opts => generateAdventureEconomyAnchor(opts),
+        saveEconomyAnchor: async ({ chatId, economyAnchor }) => {
+            if (!chatId) return;
+            const cfg = readStateComponent('campaign-config', { chatId, fields: ['economyAnchor'] });
+            await commitCampaignValues(
+                { economyAnchor },
+                { component: 'campaign-config', chatId: cfg.scopeId || chatId, expectedRevision: cfg.revision },
+            );
+            await refreshManagedMain();
+            refreshPromptConfigurationViews(document);
+            syncEconomyAnchorView();
+        },
         generateScenario: opts => generateAdventureScenario(opts),
-        createCharacter: async ({ session, genre, character, connectToWorld, scenario, openingLoreEntries, connectionSettings }) => {
+        createCharacter: async ({ session, genre, character, connectToWorld, economyAnchor, scenario, openingLoreEntries, connectionSettings }) => {
             const prefs = readCreatorPreferences([
                 'onboardingLevel', 'onboardingGearTier', 'onboardingPersonaWords', 'onboardingPersonaWordsCustom',
             ]);
@@ -154,6 +168,7 @@ function buildLiveCoordinator(rootEl, onStateChange) {
                 nameVal: character.nameVal || '',
                 instantActionInstructions,
                 worldContext,
+                economyAnchor,
                 connectionSettings,
             });
             const memo = readCharacterCreationMemo(session.chatId);
@@ -172,13 +187,14 @@ function buildLiveCoordinator(rootEl, onStateChange) {
             );
         },
         commitPlayerCard: (charName, bio, wordCount) => addPlayerCardToLorebookAgent(charName, bio, wordCount),
-        startOpening: async ({ targetChatId, scenario, character, connectToWorld, openingLoreEntries, openingInstructions, signal }) => {
+        startOpening: async ({ targetChatId, scenario, character, connectToWorld, economyAnchor, openingLoreEntries, openingInstructions, signal }) => {
             const instruction = buildWizardOpeningInstruction({
                 scenario,
                 characterName: character?.charName || '',
                 characterMemo: character?.memo || '',
                 playerBio: character?.bio || '',
                 connectToWorld: connectToWorld === true,
+                economyAnchor,
                 openingLoreEntries,
                 openingInstructions,
             });
@@ -420,7 +436,7 @@ export function bindAdventureWizardEvents(rootEl) {
             narrator: readLiveNarratorConnectionInfo(),
             enabledStages: {
                 import: Boolean(importInput),
-                world: totalEntities > 0,
+                world: true,
                 scenario: includeCharacter,
                 character: includeCharacter,
                 opening: includeCharacter,
@@ -497,7 +513,7 @@ export function bindAdventureWizardEvents(rootEl) {
             narrator: readLiveNarratorConnectionInfo(),
             enabledStages: {
                 import: Boolean(importInput),
-                world: (counts.LOC + counts.FAC + counts.NPC) > 0,
+                world: true,
                 scenario: includeCharacter,
                 character: includeCharacter,
                 opening: includeCharacter,

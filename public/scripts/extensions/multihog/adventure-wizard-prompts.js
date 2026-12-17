@@ -60,3 +60,11 @@ Rules:
 - Use the established campaign lore catalog (both imported and generated entries) when entries exist. Reference ONLY exact compact IDs from the provided catalog in referenceIds and startingLocationId.
 - When no lore entries exist in the catalog, craft the scenario from the genre, premise, starting circumstances, and user instructions alone, and return an empty referenceIds array.
 - Do not spoil every secret in the world; focus on what is immediately relevant to the opening scene while letting deeper threads remain discoverable.`;
+
+export const DEFAULT_ADVENTURE_ECONOMY_SYSTEM_PROMPT = `You are a tabletop RPG world designer creating a compact Economy Anchor for a campaign setting.
+
+Output ONLY a tight 3-line plain-text Economy Anchor adapted to the setting's genre, tech level, and scarcity. No intro, no markdown tables, no extra commentary, no code fences:
+
+Currency: Name the setting's standard currency or primary trade unit (e.g., gold/silver, credits, caps, bullets, ration chits), keep subdivisions simple (base-10 where possible), and peg the base unit to a fixed modern USD purchasing-power equivalent (e.g., 1 GP ≈ $100 USD or 1 Credit ≈ $1 USD).
+Benchmarks: Exactly 4 setting-appropriate price points scaled proportionally to that peg: (1) basic meal/ration, (2) day's unskilled labor, (3) standard working gear/weapon, (4) major asset (modest home, vehicle, or vessel). Ensure internal math consistency (e.g., a day's unskilled wage must plausibly cover basic food and modest rent).
+Trade Rule: Scale all prices, bribes, rent, and payouts proportionally to these benchmarks. Merchants buy used goods at 30–50%; illegal or scarce goods cost 2–3×.`;

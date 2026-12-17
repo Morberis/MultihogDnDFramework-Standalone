@@ -441,25 +441,27 @@ describe('Create Adventure routing, call estimates, and world-context isolation'
 
     it('computes accurate pre-launch model call estimates for default, zero-count, large-count, and import runs', () => {
         const def = estimateAdventureModelCalls({ counts: { LOC: 4, FAC: 2, NPC: 6 } });
-        expect(def.total).toBe(8);
+        expect(def.total).toBe(9);
+        expect(def.breakdown.economy).toBe(1);
         expect(def.uncertain).toBe(false);
 
         const zero = estimateAdventureModelCalls({ counts: { LOC: 0, FAC: 0, NPC: 0 } });
-        expect(zero.total).toBe(4);
+        expect(zero.total).toBe(5);
         expect(zero.breakdown.entities).toBe(0);
         expect(zero.breakdown.integration).toBe(0);
+        expect(zero.breakdown.economy).toBe(1);
 
         const large = estimateAdventureModelCalls({ counts: { LOC: 12, FAC: 2, NPC: 14 } });
         expect(large.breakdown.locBatches).toBe(2);
         expect(large.breakdown.npcBatches).toBe(3);
-        expect(large.total).toBe(2 + 1 + 3 + 1 + 1 + 2 + 1);
+        expect(large.total).toBe(2 + 1 + 3 + 1 + 1 + 1 + 2 + 1);
 
         const withImport = estimateAdventureModelCalls({
             importInput: { source: 'A sprawling frontier world.' },
             counts: { LOC: 0, FAC: 0, NPC: 0 },
         });
         expect(withImport.breakdown.import).toBe(1);
-        expect(withImport.total).toBe(5);
+        expect(withImport.total).toBe(6);
         expect(withImport.uncertain).toBe(true);
     });
 
@@ -564,10 +566,135 @@ describe('Create Adventure routing, call estimates, and world-context isolation'
             counts: { LOC: 4, FAC: 2, NPC: 6 },
             includeCharacter: false,
         });
-        expect(worldOnlyEst.total).toBe(4);
+        expect(worldOnlyEst.total).toBe(5);
+        expect(worldOnlyEst.breakdown.economy).toBe(1);
         expect(worldOnlyEst.breakdown.scenario).toBe(0);
         expect(worldOnlyEst.breakdown.character).toBe(0);
         expect(worldOnlyEst.breakdown.opening).toBe(0);
+    });
+
+    it('runs Economy Anchor after Stage 4 and commits before createCharacter === false early exit', async () => {
+        const anchor = 'Currency: 1 Silver Mark ≈ $10 USD (10 Bits = 1 Mark)\nBenchmarks: Meal 1 Mark | Labor 8 Marks/day | Sword 40 Marks | Cottage 2,500 Marks\nTrade Rule: Scale prices proportionally; used goods sell at 30–50%; scarce/illegal 2–3×.';
+        const saveEconomyAnchor = vi.fn(async ({ economyAnchor }) => {
+            h.calls.push(`economy:save:${economyAnchor.slice(0, 8)}`);
+        });
+        const h = makeHarness({
+            generateEconomyAnchor: vi.fn(async () => {
+                h.calls.push('economy:gen');
+                return anchor;
+            }),
+            saveEconomyAnchor,
+        });
+        const result = await h.coordinator.runFull({
+            genre: 'fantasy',
+            premise: 'Borderland duchy',
+            counts: { LOC: 1, FAC: 1, NPC: 0 },
+            createCharacter: false,
+        });
+
+        expect(result.ok).toBe(true);
+        expect(result.worldOnly).toBe(true);
+        expect(h.calls).toEqual([
+            'time:seed',
+            'entities:LOC:1',
+            'entities:FAC:1',
+            'integration:2',
+            'economy:gen',
+            'economy:save:Currency',
+        ]);
+        expect(saveEconomyAnchor).toHaveBeenCalledWith({ chatId: 'chat-1', economyAnchor: anchor });
+        expect(result.state.economyDone).toBe(true);
+        expect(result.state.economyAnchor).toBe(anchor);
+    });
+
+    it('runs Economy Anchor even when Stage 3/4 are skipped (Stage 2 World Import only) and passes it unconditionally when connectToWorld is false', async () => {
+        const anchor = 'Currency: 1 Credit ≈ $1 USD\nBenchmarks: Ration 8 Cr | Labor 90 Cr/day | Sidearm 450 Cr | Shuttle 90,000 Cr\nTrade Rule: Scale prices proportionally; used goods sell at 30–50%; scarce/illegal 2–3×.';
+        const h = makeHarness({
+            generateEconomyAnchor: vi.fn(async () => {
+                h.calls.push('economy:gen');
+                return anchor;
+            }),
+            saveEconomyAnchor: vi.fn(async () => {
+                h.calls.push('economy:save');
+            }),
+        });
+        const result = await h.coordinator.runFull({
+            genre: 'scifi',
+            premise: 'Belt mining syndicate',
+            importInput: { source: 'Imported station lore.' },
+            counts: { LOC: 0, FAC: 0, NPC: 0 },
+            connectToWorld: false,
+        });
+
+        expect(result.completed).toBe(true);
+        expect(h.calls).toEqual(['time:seed', 'import', 'economy:gen', 'economy:save', 'scenario', 'character:sheet', 'character:card', 'opening']);
+        expect(h.deps.generateEntityBatch).not.toHaveBeenCalled();
+        expect(h.deps.generateIntegration).not.toHaveBeenCalled();
+        expect(h.deps.generateScenario.mock.calls[0][0].economyAnchor).toBe(anchor);
+        expect(h.deps.createCharacter.mock.calls[0][0].connectToWorld).toBe(false);
+        expect(h.deps.createCharacter.mock.calls[0][0].economyAnchor).toBe(anchor);
+        expect(h.deps.startOpening.mock.calls[0][0].economyAnchor).toBe(anchor);
+
+        const { prompt } = buildCharacterGenerationPrompt({
+            genre: 'scifi',
+            classRaw: 'Pilot',
+            level: 1,
+            gearTier: 'auto',
+            worldContext: '',
+            economyAnchor: anchor,
+        });
+        expect(prompt).toContain('--- ECONOMY ANCHOR (AUTHORITATIVE PRICING) ---');
+        expect(prompt).toContain('1 Credit ≈ $1 USD');
+        expect(prompt.indexOf('--- ECONOMY ANCHOR (AUTHORITATIVE PRICING) ---')).toBeGreaterThan(prompt.indexOf('--- REQUIREMENTS ---'));
+        expect(prompt).not.toContain('WORLD & SCENARIO CONTEXT');
+
+        const withAnchorOpening = buildWizardOpeningInstruction({
+            scenario: { title: 'Ceres Dock', scenario: 'A freighter misses docking.' },
+            characterName: 'Vex',
+            economyAnchor: anchor,
+        });
+        expect(withAnchorOpening).toContain('ECONOMY ANCHOR (AUTHORITATIVE PRICING):');
+        expect(withAnchorOpening).toContain('1 Credit ≈ $1 USD');
+
+        const withoutAnchorOpening = buildWizardOpeningInstruction({
+            scenario: { title: 'Ceres Dock', scenario: 'A freighter misses docking.' },
+            characterName: 'Vex',
+        });
+        expect(withoutAnchorOpening).not.toContain('ECONOMY ANCHOR');
+    });
+
+    it('retries Economy Anchor once on transient failure and stops after second failure', async () => {
+        const anchor = 'Currency: 1 Coin ≈ $20 USD\nBenchmarks: Meal 1 Coin | Labor 6 Coins/day | Blade 15 Coins | House 1,000 Coins\nTrade Rule: Scale prices proportionally; used goods sell at 30–50%; scarce/illegal 2–3×.';
+        let attempts = 0;
+        const hRecover = makeHarness({
+            generateEconomyAnchor: vi.fn(async () => {
+                attempts += 1;
+                if (attempts === 1) throw new Error('Transient provider timeout');
+                return anchor;
+            }),
+        });
+        const recovered = await hRecover.coordinator.runFull({
+            genre: 'fantasy',
+            counts: { LOC: 0, FAC: 0, NPC: 0 },
+            createCharacter: false,
+        });
+        expect(recovered.completed).toBe(true);
+        expect(attempts).toBe(2);
+        expect(recovered.state.economyAnchor).toBe(anchor);
+
+        const hFail = makeHarness({
+            generateEconomyAnchor: vi.fn(async () => {
+                throw new Error('Persistent upstream failure');
+            }),
+        });
+        const failed = await hFail.coordinator.runFull({
+            genre: 'fantasy',
+            counts: { LOC: 0, FAC: 0, NPC: 0 },
+            createCharacter: false,
+        });
+        expect(failed.ok).toBe(false);
+        expect(failed.failedStage.stage).toBe('economy');
+        expect(hFail.deps.generateEconomyAnchor).toHaveBeenCalledTimes(2);
     });
 
     it('builds and injects the initial [TIME] seed block cleanly across empty, seed-only, and active memos', () => {

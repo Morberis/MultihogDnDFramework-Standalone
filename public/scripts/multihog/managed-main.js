@@ -46,6 +46,10 @@ export function buildManagedMainPrompt(rawText, values = {}) {
         return isBaseSectionEnabled(tag, settings) ? transformBaseSectionContent(tag, base.get(tag) || '', settings) : '';
     }).filter(Boolean);
     let content = pieces.join('\n\n');
+    const economyAnchor = String(settings.economyAnchor || '').trim();
+    if (economyAnchor) {
+        content = `${content}\n\n<economy_anchor>\n${economyAnchor}\nOverride generic RPG/D&D prices with these benchmarks for all item worths, bribes, wages, and payouts.\n</economy_anchor>`;
+    }
     if (content.includes('{{modulesText}}')) content = content.replace('{{modulesText}}', buildModulesInstructionText(settings));
     if (!settings.rngEnabled) {
         content = content.replace(/.*RollTheDice(?:D100)?.*\n?/gi, '')

@@ -9,9 +9,11 @@ import { buildPortraitPayload, validatePortraitIntent } from './portrait-generat
 import { buildGameSystemPayload, validateGameSystemIntent } from './game-system-generation.js';
 import { buildCompanionPayload, validateCompanionIntent } from './companion-context.js';
 import {
+    buildAdventureEconomyPayload,
     buildAdventureEntitiesPayload,
     buildAdventureIntegrationPayload,
     buildAdventureScenarioPayload,
+    validateAdventureEconomyIntent,
     validateAdventureEntitiesIntent,
     validateAdventureIntegrationIntent,
     validateAdventureScenarioIntent,
@@ -41,6 +43,7 @@ const definitions = {
     'character-creator-pc-import-full': { purpose: 'Character Biography', scopes: ['campaign'], kind: 'pc-import-full', error: 'INVALID_BIOGRAPHY_INTENT', tracker: true, validate: validateBiographyIntent, build: buildBiographyPayload },
     'adventure-wizard-entities': { purpose: 'Adventure World Entities', scopes: ['campaign'], kind: 'adventure-entities', error: 'INVALID_ADVENTURE_ENTITIES_INTENT', tracker: true, validate: validateAdventureEntitiesIntent, build: buildAdventureEntitiesPayload },
     'adventure-wizard-integration': { purpose: 'Adventure World Integration', scopes: ['campaign'], kind: 'adventure-integration', error: 'INVALID_ADVENTURE_INTEGRATION_INTENT', validate: validateAdventureIntegrationIntent, build: buildAdventureIntegrationPayload },
+    'adventure-wizard-economy': { purpose: 'Adventure Economy Anchor', scopes: ['campaign'], kind: 'adventure-economy', error: 'INVALID_ADVENTURE_ECONOMY_INTENT', validate: validateAdventureEconomyIntent, build: buildAdventureEconomyPayload },
     'adventure-wizard-scenario': { purpose: 'Adventure Initial Scenario', scopes: ['campaign'], kind: 'adventure-scenario', error: 'INVALID_ADVENTURE_SCENARIO_INTENT', validate: validateAdventureScenarioIntent, build: buildAdventureScenarioPayload },
 };
 

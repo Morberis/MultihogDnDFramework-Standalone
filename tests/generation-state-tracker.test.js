@@ -700,4 +700,40 @@ describe('server-owned State Tracker execution', () => {
         expect(retried.jobs.find(item => item.id === job.id)).toMatchObject({ status: 'succeeded',
             output: { changed: true, componentRevisions: { tracker: before.revision + 1 } } });
     });
+
+    test('includes persisted economyAnchor when direct prompting the State Tracker and omits it when unset', async () => {
+        const queuedWithout = chats.queueTrackerTask(manualRequest({ mode: 'direct', instruction: 'Add 5 silver to inventory.' }));
+        const captureWithout = {};
+        await new GenerationCoordinator(multihog, {
+            chats, lore, directories, readSecret,
+            provider: scriptedProvider([{ type: 'delta', text: 'NO_CHANGES_DETECTED' }], captureWithout),
+        }).waitForIdle();
+        expect(multihog.getGenerationRun(queuedWithout.runId).status).toBe('finalized');
+        expect(captureWithout.last.messages[1].content).not.toContain('## ECONOMY ANCHOR');
+
+        const anchor = 'Currency: 1 Gold Crown ≈ $100 USD (10 Silver = 1 Crown)\nBenchmarks: Meal 2 Silver | Labor 1 Crown/day | Sword 15 Crowns | Cottage 500 Crowns\nTrade Rule: Scale prices proportionally.';
+        const cfgRev = multihog.getComponent('campaign', chat.chatId, 'campaign-config').revision;
+        multihog.commitComponent({
+            scope: 'campaign',
+            scopeId: chat.chatId,
+            component: 'campaign-config',
+            expectedRevision: cfgRev,
+            mutationId: 'seed-direct-economy-anchor',
+            operations: [{ type: 'set', path: 'economyAnchor', value: anchor }],
+        });
+
+        const queuedWith = chats.queueTrackerTask({
+            ...manualRequest({ mode: 'direct', instruction: 'Price the salvaged spyglass.' }),
+            mutationId: 'manual-direct-with-economy',
+        });
+        const captureWith = {};
+        await new GenerationCoordinator(multihog, {
+            chats, lore, directories, readSecret,
+            provider: scriptedProvider([{ type: 'delta', text: 'NO_CHANGES_DETECTED' }], captureWith),
+        }).waitForIdle();
+        expect(multihog.getGenerationRun(queuedWith.runId).status).toBe('finalized');
+        expect(captureWith.last.messages[1].content).toContain('## ECONOMY ANCHOR');
+        expect(captureWith.last.messages[1].content).toContain('1 Gold Crown ≈ $100 USD');
+        expect(captureWith.last.messages[1].content).toContain('Price the salvaged spyglass.');
+    });
 });

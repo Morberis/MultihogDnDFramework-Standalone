@@ -78,7 +78,7 @@ const COMPONENT_KEYS = Object.freeze({
         'worldProgressionHistoryLookback', 'worldProgressionInjectionPosition',
         'worldProgressionInjectionDepth', 'worldProgressionInjectionRole',
         'worldProgressionLocationsPerReport', 'worldProgressionLocationRandomize', 'worldProgressionDrift',
-        'setup', 'lorebookScopeId',
+        'setup', 'lorebookScopeId', 'economyAnchor',
     ]),
 });
 

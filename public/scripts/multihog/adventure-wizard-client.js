@@ -201,16 +201,16 @@ export function resolveAdventureStageConnections({
 
     const stageDefs = [
         { key: 'import', label: 'Stage 2 — Import', enabled: Boolean(enabledStages.import), choice: 'agent:lorebook' },
-        { key: 'world', label: 'Stages 3–4 — World Generation', enabled: Boolean(enabledStages.world), choice: worldChoice },
+        { key: 'world', label: 'Stages 3–5 — World & Economy', enabled: enabledStages.world !== false, choice: worldChoice },
         {
             key: 'scenario',
-            label: 'Stage 5 — Scenario',
+            label: 'Stage 6 — Scenario',
             enabled: enabledStages.scenario !== false,
             choice: effectiveScenarioChoice,
             inheritedFromWorld: scenarioChoice === 'same:world',
         },
-        { key: 'character', label: 'Stage 6 — Character & Player Card', enabled: enabledStages.character !== false, choice: 'agent:character' },
-        { key: 'opening', label: 'Stage 7 — Opening Narration', enabled: enabledStages.opening !== false, choice: 'narrator' },
+        { key: 'character', label: 'Stage 7 — Character & Player Card', enabled: enabledStages.character !== false, choice: 'agent:character' },
+        { key: 'opening', label: 'Stage 8 — Opening Narration', enabled: enabledStages.opening !== false, choice: 'narrator' },
     ];
 
     const stages = {};
@@ -284,7 +284,7 @@ export function injectInitialTimeBlock(currentMemo, scheduler = {}) {
 
 /**
  * Estimate model calls before launch, excluding skipped stages and flagging uncertain import estimates.
- * Default full run (no import, 4 LOC, 2 FAC, 6 NPC) = 8 calls.
+ * Default full run (no import, 4 LOC, 2 FAC, 6 NPC) = 9 calls (includes Economy Anchor).
  */
 export function estimateAdventureModelCalls({
     importInput = null,
@@ -304,10 +304,11 @@ export function estimateAdventureModelCalls({
     const npcBatches = npc > 0 ? Math.ceil(npc / limit) : 0;
     const entities = locBatches + facBatches + npcBatches;
     const integration = (loc + fac + npc) > 0 ? 1 : 0;
+    const economy = 1;
     const scenario = includeCharacter ? 1 : 0;
     const character = includeCharacter ? 2 : 0; // Character Sheet + Player Card
     const opening = (includeCharacter && includeOpening) ? 1 : 0;
-    const total = importEst.chunks + entities + integration + scenario + character + opening;
+    const total = importEst.chunks + entities + integration + economy + scenario + character + opening;
 
     return {
         total,
@@ -319,6 +320,7 @@ export function estimateAdventureModelCalls({
             npcBatches,
             entities,
             integration,
+            economy,
             scenario,
             character,
             opening,
@@ -344,7 +346,7 @@ export function buildCharacterWorldContext({ scenario = null, openingLoreEntries
     return text.length > MAX_WORLD_CONTEXT_CHARS ? `${text.slice(0, MAX_WORLD_CONTEXT_CHARS - 1)}…` : text;
 }
 
-/** Build bounded one-time narrator instruction for Stage 7 Opening Narration. */
+/** Build bounded one-time narrator instruction for Stage 8 Opening Narration. */
 export function buildWizardOpeningInstruction({
     scenario = null,
     characterName = '',
@@ -353,6 +355,7 @@ export function buildWizardOpeningInstruction({
     openingLoreEntries = [],
     openingInstructions = '',
     connectToWorld = false,
+    economyAnchor = '',
 } = {}) {
     const narratorDirections = [
         `- Assume this is the player's first encounter with the world, even if their character grew up here. Ground them in one place with a few concrete details and make it clear why the immediate situation matters.`,
@@ -404,6 +407,11 @@ export function buildWizardOpeningInstruction({
     const extra = String(openingInstructions || '').trim();
     if (extra) {
         sections.push(`USER OPENING INSTRUCTIONS:\n${extra.slice(0, 3000)}`);
+    }
+
+    const cleanEconomyAnchor = String(economyAnchor || '').trim();
+    if (cleanEconomyAnchor) {
+        sections.push(`ECONOMY ANCHOR (AUTHORITATIVE PRICING):\n${cleanEconomyAnchor.slice(0, 1600)}\nOverride generic RPG/D&D prices with these benchmarks for all item worths, bribes, wages, and payouts.`);
     }
 
     let result = sections.join('\n\n');
@@ -622,14 +630,41 @@ export async function commitAdventureIntegrationBatch({
     return data;
 }
 
+export async function generateAdventureEconomyAnchor({
+    genre,
+    premise = '',
+    extraInstructions = '',
+    connectionSettings,
+    signal,
+} = {}) {
+    const run = await runAdventureUtilityIntent({
+        callerId: 'adventure-wizard-economy',
+        purpose: 'Adventure Economy Anchor',
+        tracker: false,
+        connectionSettings,
+        signal,
+        intent: {
+            kind: 'adventure-economy',
+            genre,
+            ...(premise ? { premise } : {}),
+            ...(extraInstructions ? { extraInstructions } : {}),
+        },
+    });
+    const anchor = String(run.output?.economyAnchor ?? run.output?.content ?? '').trim();
+    if (!anchor) throw Object.assign(new Error('Server returned no validated economy anchor.'), { code: 'INVALID_ADVENTURE_ECONOMY_OUTPUT' });
+    return anchor;
+}
+
 export async function generateAdventureScenario({
     genre,
     premise = '',
     startingCircumstances = '',
     extraInstructions = '',
+    economyAnchor = '',
     connectionSettings,
     signal,
 } = {}) {
+    const cleanEconomy = String(economyAnchor || '').trim();
     const run = await runAdventureUtilityIntent({
         callerId: 'adventure-wizard-scenario',
         purpose: 'Adventure Initial Scenario',
@@ -642,6 +677,7 @@ export async function generateAdventureScenario({
             ...(premise ? { premise } : {}),
             ...(startingCircumstances ? { startingCircumstances } : {}),
             ...(extraInstructions ? { extraInstructions } : {}),
+            ...(cleanEconomy ? { economyAnchor: cleanEconomy } : {}),
         },
     });
     if (!run.output?.scenario) throw Object.assign(new Error('Server returned no validated initial scenario.'), { code: 'INVALID_ADVENTURE_SCENARIO_OUTPUT' });

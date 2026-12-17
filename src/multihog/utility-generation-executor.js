@@ -12,6 +12,7 @@ import { parseGeneratedGameSystem } from './game-system-generation.js';
 import { COMPANION_CONTRACT } from './companion-run.js';
 import { executeCompanionStep } from './companion-executor.js';
 import {
+    parseGeneratedAdventureEconomy,
     parseGeneratedAdventureEntities,
     parseGeneratedAdventureIntegration,
     parseGeneratedAdventureScenario,
@@ -54,10 +55,13 @@ export async function executeUtilityGeneration({
     const secrets = resolveGenerationSecrets(directories, run.profile.secretRefs, { readSecret });
     const policy = asObject(run.policy);
     const responseFormat = responseFormatFor(policy);
+    const effectiveProfile = Number.isFinite(policy.temperature)
+        ? { ...run.profile, config: { ...(run.profile?.config || {}), temperature: Number(policy.temperature) } }
+        : run.profile;
     const request = {
         purpose: run.purpose,
         runId: run.id,
-        profile: run.profile,
+        profile: effectiveProfile,
         secrets,
         messages: run.messages,
         tools: run.tools,
@@ -133,6 +137,10 @@ export async function executeUtilityGeneration({
         if (policy.resultContract === 'adventure-integration-v1') {
             output.integration = parseGeneratedAdventureIntegration(output.content, policy);
             output.content = JSON.stringify(output.integration);
+        }
+        if (policy.resultContract === 'adventure-economy-v1') {
+            output.economyAnchor = parseGeneratedAdventureEconomy(output.content);
+            output.content = output.economyAnchor;
         }
         if (policy.resultContract === 'adventure-scenario-v1') {
             output.scenario = parseGeneratedAdventureScenario(output.content, policy);

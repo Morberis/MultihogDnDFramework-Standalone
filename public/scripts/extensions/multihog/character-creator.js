@@ -135,6 +135,17 @@ export function buildCharacterGenerationPrompt(opts) {
     const worldContextSection = boundedWorldContext
         ? `\n\n--- WORLD & SCENARIO CONTEXT (BACKGROUND CONNECTION) ---\n${boundedWorldContext}\nEncourage plausible connections to this setting — such as a local occupation, membership in an existing faction, personal relationships with established NPCs, a reason for visiting the starting location, or a personal interest in ongoing events.\nPRIORITY RULE: World context provides background only. It must NEVER override the starting level, explicit player preferences, or Initial Setup instructions.`
         : '';
+    let resolvedEconomyAnchor = typeof opts.economyAnchor === 'string' ? opts.economyAnchor.trim() : '';
+    if (!resolvedEconomyAnchor) {
+        try {
+            resolvedEconomyAnchor = String(readStateComponent('campaign-config', { fields: ['economyAnchor'] })?.value?.economyAnchor || '').trim();
+        } catch {
+            resolvedEconomyAnchor = '';
+        }
+    }
+    const economyAnchorSection = resolvedEconomyAnchor
+        ? `\n\n--- ECONOMY ANCHOR (AUTHORITATIVE PRICING) ---\n${resolvedEconomyAnchor.slice(0, 1600)}\nPRICING RULE: Override generic D&D or module example prices (ignore sample values like "~350 GP"). Derive every item worth, starting cash amount, and gear price directly from the Benchmarks above: ordinary gear stays near the working-gear benchmark, +1/fine/enchanted gear scales modestly above it (not 20–50×), and starting pocket money matches a realistic fraction of the character's daily/weekly wage rather than a windfall.`
+        : '';
     // Only Initial Setup instructions may override the starting level; world/scenario text never can.
     const extractedLevel = extractInstantActionLevel(instantActionInstructions);
     // An explicit Initial Setup level wins over the onboarding dropdown, including "no levels".
@@ -255,7 +266,7 @@ ${noLevel
         ? `• Treat Level ${level} as a fallback. If the Initial Setup specifies or clearly implies a different level, follow the Initial Setup instead. All stats, gear, and saves${hasXp ? ', and XP' : ''} must be consistent with the chosen level.${magicGearHint}`
         : `• All stats, gear, and saves${hasXp ? ', and XP' : ''} must be consistent with Level ${level}.${magicGearHint}`}
 ${combatSkillHint}
-${CHARACTER_FORMAT_HINT}${xpHint}${TIME_FORMAT_HINT}${settingHint}`;
+${CHARACTER_FORMAT_HINT}${xpHint}${TIME_FORMAT_HINT}${settingHint}${economyAnchorSection}`;
 
     return { prompt, extraHints, cardSnippet };
 }
@@ -285,6 +296,7 @@ export async function generateQuickStartCharacter(opts) {
         classRaw: className,
         instantActionInstructions: opts.instantActionInstructions,
         worldContext: opts.worldContext,
+        economyAnchor: opts.economyAnchor,
     });
 
     await runCharacterSetupInstruction(prompt, {
