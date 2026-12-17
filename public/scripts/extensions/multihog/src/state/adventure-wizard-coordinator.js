@@ -659,10 +659,10 @@ export function createAdventureWizardCoordinator(deps) {
                 }
                 const archetype = character.className === '__random__' ? '' : character.className;
                 const setup = normalizeInstantActionInstructions(character.instructions);
-                const characterTheme = [
+                const characterTheme = config.guideWorldWithCharacter === true ? [
                     archetype ? `Archetype: ${archetype}` : '',
                     setup ? `Initial setup: ${setup}` : '',
-                ].filter(Boolean).join('\n');
+                ].filter(Boolean).join('\n') : undefined;
                 config = { ...config, character, characterTheme };
             }
 

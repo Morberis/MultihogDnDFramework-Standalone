@@ -238,6 +238,7 @@ export function bindAdventureWizardEvents(rootEl) {
     // Character controls
     const createCharCb = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-create-character'));
     const charFieldsEl = /** @type {HTMLElement|null} */ (section.querySelector('#rt-aw-char-fields'));
+    const guideWorldCb = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-guide-world'));
     const connectWorldCb = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-connect-world'));
     const charNameInput = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-char-name'));
     const rollNameBtn = /** @type {HTMLButtonElement|null} */ (section.querySelector('#rt-aw-roll-name'));
@@ -344,6 +345,7 @@ export function bindAdventureWizardEvents(rootEl) {
             worldInstructions: worldInstructionsInput?.value || '',
             economyAnchor: economyAnchorCb ? Boolean(economyAnchorCb.checked) : true,
             createCharacter: createCharCb ? Boolean(createCharCb.checked) : true,
+            guideWorldWithCharacter: Boolean(guideWorldCb?.checked),
             connectToWorld: connectWorldCb ? Boolean(connectWorldCb.checked) : true,
             charName: charNameInput?.value || '',
             charClass: charClassSelect?.value || '__random__',
@@ -530,6 +532,7 @@ export function bindAdventureWizardEvents(rootEl) {
             counts,
             economyAnchor: includeEconomy,
             createCharacter: includeCharacter,
+            guideWorldWithCharacter: Boolean(guideWorldCb?.checked),
             connectToWorld: connectWorldCb ? Boolean(connectWorldCb.checked) : true,
             character: {
                 nameVal: charNameInput?.value?.trim() || '',
@@ -810,7 +813,7 @@ export function bindAdventureWizardEvents(rootEl) {
         saveWizardDraft();
     });
 
-    for (const field of [premiseInput, worldInstructionsInput, startingCircumstancesInput, openingInstructionsInput, charInstructionsInput, connectWorldCb]) {
+    for (const field of [premiseInput, worldInstructionsInput, startingCircumstancesInput, openingInstructionsInput, charInstructionsInput, connectWorldCb, guideWorldCb]) {
         field?.addEventListener('input', () => { coordinator.noteUpstreamChange(readWizardConfig()); saveWizardDraft(); });
         field?.addEventListener('change', () => { coordinator.noteUpstreamChange(readWizardConfig()); saveWizardDraft(); });
     }
@@ -887,6 +890,7 @@ export function bindAdventureWizardEvents(rootEl) {
         if (worldInstructionsInput && typeof savedDraft.worldInstructions === 'string') worldInstructionsInput.value = savedDraft.worldInstructions;
         if (economyAnchorCb && typeof savedDraft.economyAnchor === 'boolean') economyAnchorCb.checked = savedDraft.economyAnchor;
         if (createCharCb && typeof savedDraft.createCharacter === 'boolean') createCharCb.checked = savedDraft.createCharacter;
+        if (guideWorldCb) guideWorldCb.checked = savedDraft.guideWorldWithCharacter === true;
         if (connectWorldCb && typeof savedDraft.connectToWorld === 'boolean') connectWorldCb.checked = savedDraft.connectToWorld;
         if (charNameInput && typeof savedDraft.charName === 'string') charNameInput.value = savedDraft.charName;
         if (charClassSelect && typeof savedDraft.charClass === 'string' && [...charClassSelect.options].some(o => o.value === savedDraft.charClass)) {

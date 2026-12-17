@@ -169,6 +169,7 @@ describe('Create Adventure coordinator — pipeline paths, retries, checkpoints,
             genre: 'fantasy',
             counts: { LOC: 1 },
             reviewBeforeContinuing: true,
+            guideWorldWithCharacter: true,
             character: { className: '__random__', instructions: 'Former royal courier.' },
         };
         expect((await h.coordinator.runFull(config)).paused).toBe(true);
@@ -184,12 +185,15 @@ describe('Create Adventure coordinator — pipeline paths, retries, checkpoints,
         expect(h.deps.rollArchetype).toHaveBeenCalledTimes(1);
     });
 
-    it('omits character themes when creating only the world', async () => {
+    it.each([
+        ['by default', {}],
+        ['when creating only the world', { createCharacter: false, guideWorldWithCharacter: true }],
+    ])('omits character themes %s', async (_label, options) => {
         const h = makeHarness();
         expect((await h.coordinator.runFull({
             genre: 'fantasy',
             counts: { LOC: 1 },
-            createCharacter: false,
+            ...options,
             character: { className: 'Scout', instructions: 'Former royal courier.' },
         })).ok).toBe(true);
         expect(h.deps.generateEntityBatch.mock.calls[0][0].characterTheme).toBeUndefined();

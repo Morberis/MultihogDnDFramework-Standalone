@@ -2139,9 +2139,15 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                                 <span>Random starting level (1–10)</span>
                             </label>
 
+                            <label class="rt-aw-check-row" for="rt-aw-guide-world">
+                                <input type="checkbox" id="rt-aw-guide-world" />
+                                <span>Use character info to guide world creation</span>
+                                <small class="rt-aw-muted">Uses the archetype and Character Initial Setup to guide the world’s themes.</small>
+                            </label>
+
                             <label class="rt-aw-label" for="rt-aw-char-instructions">
                                 <span>Character Initial Setup (optional)</span>
-                                <small>Your archetype and setup guide the world’s themes. Explicit preferences (including level, species, or gear) take precedence during character creation.</small>
+                                <small>Explicit preferences (including level, species, or gear) take precedence during character creation.</small>
                             </label>
                             <textarea id="rt-aw-char-instructions" class="text_pole rt-aw-textarea" rows="2" maxlength="1000" placeholder="e.g. Level 3 scarred former scout with a silver compass"></textarea>
                             </div>
