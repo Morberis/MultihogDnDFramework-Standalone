@@ -205,9 +205,17 @@ function resolveCategoryBook(category, settings, catalog, scopeBooks, database) 
 /* Stage 3 — Entity Generation                                                */
 /* -------------------------------------------------------------------------- */
 
+function buildCharacterThemeSection(value) {
+    const theme = (value || '').trim();
+    if (!theme) return '';
+    return `## PLAYER CHARACTER THEMES
+${theme}
+Use the character's thematic details to inform suitable parts of the new world. Where they conflict, explicit initial setup takes precedence over the archetype. Preserve the campaign premise and established lore. Keep the setting varied and leave the player character's identity, history, and choices to character creation.`;
+}
+
 export function validateAdventureEntitiesIntent(intent) {
     const code = 'INVALID_ADVENTURE_ENTITIES_INTENT';
-    const allowed = ['kind', 'category', 'count', 'genre', 'premise', 'extraInstructions', 'batchIndex', 'batchCount'];
+    const allowed = ['kind', 'category', 'count', 'genre', 'premise', 'extraInstructions', 'characterTheme', 'batchIndex', 'batchCount'];
     if (!intent || typeof intent !== 'object' || Array.isArray(intent) || intent.kind !== 'adventure-entities'
         || Object.keys(intent).some(key => !allowed.includes(key))) {
         fail('An explicit bounded adventure entity generation intent is required.', code);
@@ -221,6 +229,7 @@ export function validateAdventureEntitiesIntent(intent) {
     validateGenre(intent.genre, code);
     validateOptionalText(intent.premise, 8000, 'Premise', code);
     validateOptionalText(intent.extraInstructions, 8000, 'Extra instructions', code);
+    validateOptionalText(intent.characterTheme, 1200, 'Character theme', code);
     if (intent.batchIndex !== undefined && (!Number.isSafeInteger(intent.batchIndex) || intent.batchIndex < 0 || intent.batchIndex > 20)) {
         fail('Invalid entity batch index.', code);
     }
@@ -295,6 +304,7 @@ Return exactly ${intent.count} ${intent.count === 1 ? 'entity' : 'entities'} in 
         ? `Batch ${(intent.batchIndex ?? 0) + 1} of ${intent.batchCount}` : 'Single batch';
     const user = [
         `## CAMPAIGN FOUNDATION\nGenre: ${GENRES[intent.genre]}\nPremise: ${premise || '(none specified — build a coherent, grounded setting fitting the genre)'}${extra ? `\nUser Instructions: ${extra}` : ''}`,
+        buildCharacterThemeSection(intent.characterTheme),
         `## REQUEST\nGenerate ${intent.count} new ${category} ${intent.count === 1 ? 'entry' : 'entries'} (${batchHeader}).`,
         `## ESTABLISHED WORLD INVENTORY (existing imported and previously generated entries — preserve canon and never duplicate)\n${compactInventoryLines(catalog)}`,
         existingNames.length ? `## EXISTING NAMES (DO NOT DUPLICATE)\n${existingNames.join(', ')}` : '',
@@ -681,7 +691,7 @@ export function applyAdventureEntitiesCommit(repository, lore, input) {
 
 export function validateAdventureIntegrationIntent(intent) {
     const code = 'INVALID_ADVENTURE_INTEGRATION_INTENT';
-    const allowed = ['kind', 'genre', 'premise', 'extraInstructions', 'generatedEntryIds'];
+    const allowed = ['kind', 'genre', 'premise', 'extraInstructions', 'characterTheme', 'generatedEntryIds'];
     if (!intent || typeof intent !== 'object' || Array.isArray(intent) || intent.kind !== 'adventure-integration'
         || Object.keys(intent).some(key => !allowed.includes(key))) {
         fail('An explicit adventure world integration intent is required.', code);
@@ -689,6 +699,7 @@ export function validateAdventureIntegrationIntent(intent) {
     validateGenre(intent.genre, code);
     validateOptionalText(intent.premise, 8000, 'Premise', code);
     validateOptionalText(intent.extraInstructions, 8000, 'Extra instructions', code);
+    validateOptionalText(intent.characterTheme, 1200, 'Character theme', code);
     if (!Array.isArray(intent.generatedEntryIds) || !intent.generatedEntryIds.length || intent.generatedEntryIds.length > 60
         || intent.generatedEntryIds.some(id => typeof id !== 'string' || !COMPACT_ID_RE.test(id))
         || new Set(intent.generatedEntryIds).size !== intent.generatedEntryIds.length) {
@@ -752,11 +763,12 @@ You may omit "keys" if unchanged, and omit "fields" if only updating "content". 
     const extra = (intent.extraInstructions || '').trim();
     const user = [
         `## CAMPAIGN FOUNDATION\nGenre: ${GENRES[intent.genre]}\nPremise: ${premise || '(none specified)'}${extra ? `\nUser Instructions: ${extra}` : ''}`,
+        buildCharacterThemeSection(intent.characterTheme),
         importedEntries.length
             ? `## PROTECTED IMPORTED ENTRIES (READ-ONLY SOURCE CANON — NEVER MODIFY OR INCLUDE IN updates)\n${importedEntries.map(formatFull).join('\n\n')}`
             : '## PROTECTED IMPORTED ENTRIES\nNone.',
         `## EDITABLE GENERATED ENTRIES (YOU MAY UPDATE THESE IDs ONLY)\n${generatedEntries.map(formatFull).join('\n\n')}`,
-    ].join('\n\n');
+    ].filter(Boolean).join('\n\n');
 
     const jsonSchema = {
         type: 'object',
@@ -1190,7 +1202,7 @@ export function parseGeneratedAdventureScenario(rawContent, policy) {
 
 export function validateAdventureEconomyIntent(intent) {
     const code = 'INVALID_ADVENTURE_ECONOMY_INTENT';
-    const allowed = ['kind', 'genre', 'premise', 'extraInstructions'];
+    const allowed = ['kind', 'genre', 'premise', 'extraInstructions', 'characterTheme'];
     if (!intent || typeof intent !== 'object' || Array.isArray(intent) || intent.kind !== 'adventure-economy'
         || Object.keys(intent).some(key => !allowed.includes(key))) {
         fail('An explicit adventure economy generation intent is required.', code);
@@ -1200,6 +1212,7 @@ export function validateAdventureEconomyIntent(intent) {
     }
     validateOptionalText(intent.premise, 8000, 'Premise', code);
     validateOptionalText(intent.extraInstructions, 8000, 'Extra instructions', code);
+    validateOptionalText(intent.characterTheme, 1200, 'Character theme', code);
 }
 
 export function buildAdventureEconomyPayload(intent, _values, _main, { database, chatId, components, inputRevisions }) {
@@ -1229,8 +1242,9 @@ export function buildAdventureEconomyPayload(intent, _values, _main, { database,
     const genreLabel = GENRES[intent.genre] || 'Unspecified (derive from premise, background, and world lore)';
     const user = [
         `## SETTING CONTEXT\nGenre: ${genreLabel}\nPremise: ${premise || '(none specified)'}${extra ? `\nWorld Notes: ${extra.slice(0, 1200)}` : ''}`,
+        buildCharacterThemeSection(intent.characterTheme),
         `## WORLD LOCATIONS & FACTIONS\n${manifestSection}`,
-    ].join('\n\n');
+    ].filter(Boolean).join('\n\n');
 
     const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
     const promptAccounting = measurePromptText(`${system}\n${user}`);

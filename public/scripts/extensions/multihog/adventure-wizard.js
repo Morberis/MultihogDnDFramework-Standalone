@@ -135,13 +135,11 @@ function buildLiveCoordinator(rootEl, onStateChange) {
             syncEconomyAnchorView();
         },
         generateScenario: opts => generateAdventureScenario(opts),
+        rollArchetype: genre => pickRandomArchetype(getArchetypesForGenre(genre)),
         createCharacter: async ({ session, genre, character, connectToWorld, economyAnchor, scenario, openingLoreEntries, connectionSettings }) => {
             const prefs = readCreatorPreferences([
                 'onboardingLevel', 'onboardingGearTier', 'onboardingPersonaWords', 'onboardingPersonaWordsCustom',
             ]);
-            const className = character.className && character.className !== '__random__'
-                ? character.className
-                : pickRandomArchetype(getArchetypesForGenre(genre));
             const levelSel = character.level ?? prefs.onboardingLevel ?? '1';
             const noLevel = levelSel === 'none';
             const level = noLevel
@@ -162,7 +160,7 @@ function buildLiveCoordinator(rootEl, onStateChange) {
             const { charName } = await generateQuickStartCharacter({
                 session,
                 genre,
-                className,
+                className: character.className,
                 level,
                 gearTier,
                 nameVal: character.nameVal || '',

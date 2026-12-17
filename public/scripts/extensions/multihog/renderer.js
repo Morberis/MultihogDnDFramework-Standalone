@@ -2140,7 +2140,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
 
                             <label class="rt-aw-label" for="rt-aw-char-instructions">
                                 <span>Character Initial Setup (optional)</span>
-                                <small>Explicit preferences here (including level, species, or gear) always take precedence over world context.</small>
+                                <small>Your archetype and setup guide the world’s themes. Explicit preferences (including level, species, or gear) take precedence during character creation.</small>
                             </label>
                             <textarea id="rt-aw-char-instructions" class="text_pole rt-aw-textarea" rows="2" maxlength="1000" placeholder="e.g. Level 3 scarred former scout with a silver compass"></textarea>
                             </div>

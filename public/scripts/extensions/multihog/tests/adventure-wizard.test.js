@@ -159,6 +159,41 @@ function makeHarness(overrides = {}) {
 }
 
 describe('Create Adventure coordinator — pipeline paths, retries, checkpoints, and safety', () => {
+    it('uses the same random archetype for worldbuilding and character creation after review', async () => {
+        const h = makeHarness({
+            rollArchetype: vi.fn(() => 'Scout'),
+            generateEconomyAnchor: vi.fn(async () => ''),
+        });
+        const config = {
+            genre: 'fantasy',
+            counts: { LOC: 1 },
+            reviewBeforeContinuing: true,
+            character: { className: '__random__', instructions: 'Former royal courier.' },
+        };
+        expect((await h.coordinator.runFull(config)).paused).toBe(true);
+        for (const generate of [h.deps.generateEntityBatch, h.deps.generateIntegration, h.deps.generateEconomyAnchor]) {
+            expect(generate).toHaveBeenCalledWith(expect.objectContaining({
+                characterTheme: 'Archetype: Scout\nInitial setup: Former royal courier.',
+            }));
+        }
+        expect((await h.coordinator.continueFromCheckpoint(config)).paused).toBe(true);
+        expect(h.deps.createCharacter).toHaveBeenCalledWith(expect.objectContaining({
+            character: { className: 'Scout', instructions: 'Former royal courier.' },
+        }));
+        expect(h.deps.rollArchetype).toHaveBeenCalledTimes(1);
+    });
+
+    it('omits character themes when creating only the world', async () => {
+        const h = makeHarness();
+        expect((await h.coordinator.runFull({
+            genre: 'fantasy',
+            counts: { LOC: 1 },
+            createCharacter: false,
+            character: { className: 'Scout', instructions: 'Former royal courier.' },
+        })).ok).toBe(true);
+        expect(h.deps.generateEntityBatch.mock.calls[0][0].characterTheme).toBeUndefined();
+    });
+
     it('runs default one-click generated world path (4 LOC, 2 FAC, 6 NPC) in strict order and discards temporary scenario', async () => {
         const h = makeHarness({
             generateEconomyAnchor: vi.fn(),

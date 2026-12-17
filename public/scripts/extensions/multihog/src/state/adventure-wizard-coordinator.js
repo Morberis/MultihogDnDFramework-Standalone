@@ -1,4 +1,5 @@
 import { ADVENTURE_ENTITY_BATCH_LIMIT, ADVENTURE_ENTITY_CATEGORIES } from '../../adventure-wizard-prompts.js';
+import { normalizeInstantActionInstructions } from './instant-action-instructions.js';
 import { generateUuid } from '../../../../multihog/uuid.js';
 
 const CATEGORY_LABELS = Object.freeze({
@@ -78,6 +79,7 @@ export function createAdventureWizardCoordinator(deps) {
         generateEconomyAnchor,
         saveEconomyAnchor = () => Promise.resolve(),
         generateScenario,
+        rollArchetype,
         createCharacter,
         createPlayerCard,
         commitPlayerCard,
@@ -119,6 +121,8 @@ export function createAdventureWizardCoordinator(deps) {
         failedStage: null,
         lastError: null,
     };
+
+    const rolledArchetypes = new Map();
 
     /** @type {AbortController|null} */
     let abortController = null;
@@ -416,6 +420,7 @@ export function createAdventureWizardCoordinator(deps) {
                             genre: config.genre,
                             premise: config.premise || '',
                             extraInstructions: config.worldInstructions || '',
+                            characterTheme: config.characterTheme,
                             batchIndex,
                             batchCount: totalBatches,
                             connectionSettings: config.connections?.world || null,
@@ -474,6 +479,7 @@ export function createAdventureWizardCoordinator(deps) {
                 genre: config.genre,
                 premise: config.premise || '',
                 extraInstructions: config.worldInstructions || '',
+                characterTheme: config.characterTheme,
                 generatedEntryIds,
                 connectionSettings: config.connections?.world || null,
                 signal,
@@ -503,6 +509,7 @@ export function createAdventureWizardCoordinator(deps) {
                 genre: config.genre,
                 premise: config.premise || '',
                 extraInstructions: config.worldInstructions || '',
+                characterTheme: config.characterTheme,
                 connectionSettings: config.connections?.world || null,
                 signal,
             });
@@ -641,6 +648,23 @@ export function createAdventureWizardCoordinator(deps) {
         let currentStage = 'setup';
         try {
             await ensureTargetSession(config, signal);
+
+            if (config.createCharacter !== false) {
+                const character = { ...config.character };
+                if ((!character.className || character.className === '__random__') && rollArchetype) {
+                    if (!rolledArchetypes.has(config.genre)) {
+                        rolledArchetypes.set(config.genre, rollArchetype(config.genre));
+                    }
+                    character.className = rolledArchetypes.get(config.genre);
+                }
+                const archetype = character.className === '__random__' ? '' : character.className;
+                const setup = normalizeInstantActionInstructions(character.instructions);
+                const characterTheme = [
+                    archetype ? `Archetype: ${archetype}` : '',
+                    setup ? `Initial setup: ${setup}` : '',
+                ].filter(Boolean).join('\n');
+                config = { ...config, character, characterTheme };
+            }
 
             if (regenerateScenarioOnly) {
                 currentStage = 'scenario';

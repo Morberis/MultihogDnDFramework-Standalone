@@ -501,6 +501,7 @@ export async function generateAdventureEntityBatch({
     genre,
     premise = '',
     extraInstructions = '',
+    characterTheme = '',
     batchIndex = 0,
     batchCount = 1,
     connectionSettings,
@@ -519,6 +520,7 @@ export async function generateAdventureEntityBatch({
             genre,
             ...(premise ? { premise } : {}),
             ...(extraInstructions ? { extraInstructions } : {}),
+            ...(characterTheme ? { characterTheme } : {}),
             batchIndex,
             batchCount,
         },
@@ -569,6 +571,7 @@ export async function generateAdventureIntegration({
     genre,
     premise = '',
     extraInstructions = '',
+    characterTheme = '',
     generatedEntryIds = [],
     connectionSettings,
     signal,
@@ -584,6 +587,7 @@ export async function generateAdventureIntegration({
             genre,
             ...(premise ? { premise } : {}),
             ...(extraInstructions ? { extraInstructions } : {}),
+            ...(characterTheme ? { characterTheme } : {}),
             generatedEntryIds,
         },
     });
@@ -635,6 +639,7 @@ export async function generateAdventureEconomyAnchor({
     genre,
     premise = '',
     extraInstructions = '',
+    characterTheme = '',
     connectionSettings,
     signal,
 } = {}) {
@@ -649,6 +654,7 @@ export async function generateAdventureEconomyAnchor({
             genre,
             ...(premise ? { premise } : {}),
             ...(extraInstructions ? { extraInstructions } : {}),
+            ...(characterTheme ? { characterTheme } : {}),
         },
     });
     const anchor = String(run.output?.economyAnchor ?? run.output?.content ?? '').trim();

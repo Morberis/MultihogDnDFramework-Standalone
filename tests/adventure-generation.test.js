@@ -102,6 +102,7 @@ describe('Create Adventure server-side generation and atomic SQLite commits', ()
             count: 2,
             genre: 'fantasy',
             premise: 'A frontier kingdom in a succession crisis.',
+            characterTheme: 'Archetype: Scout\nInitial setup: Former royal courier.',
         }, textProvider(JSON.stringify({
             entities: [
                 { category: 'LOC', label: 'Blackwater', keys: ['Blackwater', 'mining town'], fields: { Overview: 'A timber-and-slate mining town.' } },
@@ -113,6 +114,7 @@ describe('Create Adventure server-side generation and atomic SQLite commits', ()
         expect(locRun.output.batch.entities).toHaveLength(2);
         expect(locRun.output.batch.missingCount).toBe(0);
         expect(seenPrompts[0].messages[0].content).toContain(DEFAULT_ADVENTURE_ENTITY_SYSTEM_PROMPT.slice(0, 60));
+        expect(seenPrompts[0].messages[1].content).toContain('## PLAYER CHARACTER THEMES\nArchetype: Scout\nInitial setup: Former royal courier.');
 
         const scopeBefore = lore.getScopeState(chat.chatId);
         const commitId = crypto.randomUUID();
