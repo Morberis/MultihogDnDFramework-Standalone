@@ -784,12 +784,18 @@ describe('browser generation subscriber', () => {
     test('normalizes SillyTavern reasoning values for server-owned agent profiles', () => {
         expect(normalizeServerReasoningEffort('auto')).toBe('');
         expect(normalizeServerReasoningEffort('min')).toBe('minimal');
+        expect(normalizeServerReasoningEffort('max')).toBe('max');
+        expect(normalizeServerReasoningEffort('max', 'xhigh')).toBe('xhigh');
         expect(normalizeServerReasoningEffort('xhigh')).toBe('xhigh');
         expect(normalizeServerReasoningEffort('unexpected')).toBe('');
         const config = applyCompletionPreset({ model: 'small/model', reasoning: { effort: 'high' } }, {
             reasoning_effort: 'auto', show_thoughts: true,
         });
         expect(config).not.toHaveProperty('reasoning');
+        const xhighConfig = applyCompletionPreset({ model: 'Qwen4-35B-A3B' }, {
+            reasoning_effort: 'max', max_reasoning_effort: 'xhigh',
+        });
+        expect(xhighConfig.reasoning).toEqual({ effort: 'xhigh', exclude: false });
     });
 
     test('a utility preset never replaces the native provider, endpoint or model', async () => {

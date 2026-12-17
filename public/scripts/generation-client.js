@@ -210,7 +210,7 @@ export function buildGenerationProfileDraft(connection = {}) {
         const value = settings[sourceKey];
         if (value != null && Number.isFinite(Number(value))) config[target] = Number(value);
     }
-    const effort = normalizeServerReasoningEffort(settings.reasoning_effort);
+    const effort = normalizeServerReasoningEffort(settings.reasoning_effort, settings.max_reasoning_effort);
     if (effort) config.reasoning = { effort, exclude: false };
     else config.includeReasoning = true;
     const toolReasoningMode = normalizeServerToolReasoningMode(settings.tool_reasoning_mode);
@@ -514,7 +514,7 @@ const SERVER_TOOL_REASONING_MODES = new Set(['disabled', 'since_last_user', 'act
 const COMPLETION_SAMPLER_KEYS = Object.freeze([
     'temp_openai', 'openai_max_tokens', 'pres_pen_openai', 'freq_pen_openai', 'top_p_openai',
     'top_k_openai', 'min_p_openai', 'top_a_openai', 'repetition_penalty_openai',
-    'reasoning_effort', 'tool_reasoning_mode', 'openrouter_providers', 'openrouter_allow_fallbacks',
+    'reasoning_effort', 'max_reasoning_effort', 'tool_reasoning_mode', 'openrouter_providers', 'openrouter_allow_fallbacks',
 ]);
 const PRESET_SAMPLER_NAMES = Object.freeze({
     temp_openai: 'temperature',
@@ -540,10 +540,13 @@ export function captureCompletionSampler(preset) {
 }
 
 /** Translate SillyTavern's reasoning selector into the provider-normalized server contract. */
-export function normalizeServerReasoningEffort(value) {
+export function normalizeServerReasoningEffort(value, maxAlias = 'max') {
     const effort = String(value || '').trim().toLowerCase();
     if (!effort || effort === 'auto') return '';
     if (effort === 'min') return 'minimal';
+    if (effort === 'max') {
+        return String(maxAlias || '').trim().toLowerCase() === 'xhigh' ? 'xhigh' : 'max';
+    }
     return SERVER_REASONING_EFFORTS.has(effort) ? effort : '';
 }
 
@@ -568,7 +571,7 @@ export function applyCompletionPreset(baseConfig = {}, preset = {}) {
         if (value !== undefined) config[target] = value;
     }
     if (Object.hasOwn(preset, 'reasoning_effort')) {
-        const effort = normalizeServerReasoningEffort(preset.reasoning_effort);
+        const effort = normalizeServerReasoningEffort(preset.reasoning_effort, preset.max_reasoning_effort);
         if (effort) config.reasoning = { effort, exclude: false };
         else delete config.reasoning;
     }

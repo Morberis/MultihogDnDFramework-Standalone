@@ -1647,6 +1647,20 @@
                                                 Allocates a portion of the response length for thinking (Flash 2.5/Pro 2.5) (min: 0/128 tokens, low: 10%, medium: 25%, high: 50%, max: 24576/32768 tokens). Auto lets the model decide.
                                             </span>
                                         </div>
+                                        <div id="openai_max_reasoning_effort_block" class="flex-container flexFlowColumn" style="display: none; width: calc(100% - 1em); box-sizing: border-box; margin-left: 1em; padding-left: 0.75em; border-left: 2px solid var(--SmartThemeBorderColor);" data-max-sources="openai,custom,xai,aimlapi,openrouter,pollinations,perplexity,cometapi,electronhub,azure_openai,chutes,fireworks">
+                                            <div class="flex-container oneline-dropdown">
+                                                <label for="openai_max_reasoning_effort" data-i18n="Send Maximum as">
+                                                    Send Maximum as
+                                                </label>
+                                                <select id="openai_max_reasoning_effort">
+                                                    <option value="max">max</option>
+                                                    <option value="xhigh">xhigh</option>
+                                                </select>
+                                            </div>
+                                            <div class="toggle-description justifyLeft" data-i18n="Models and servers name their top reasoning tier differently: some accept max, others xhigh, and some only one of the two. Use the value your model or server documents. An unsupported value may be ignored or rejected.">
+                                                Models and servers name their top reasoning tier differently: some accept max, others xhigh, and some only one of the two. Use the value your model or server documents. An unsupported value may be ignored or rejected.
+                                            </div>
+                                        </div>
                                     </div>
                                     <div class="openai-setting-item flex-container flexFlowColumn wide100p" data-source="openrouter,custom">
                                         <div class="flex-container oneline-dropdown">

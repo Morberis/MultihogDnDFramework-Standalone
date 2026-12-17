@@ -298,6 +298,7 @@ export const settingsToUpdate = {
     vertexai_region: ['#vertexai_region', 'vertexai_region', false, true],
     vertexai_express_project_id: ['#vertexai_express_project_id', 'vertexai_express_project_id', false, true],
     reasoning_effort: ['#openai_reasoning_effort', 'reasoning_effort', false, false],
+    max_reasoning_effort: ['#openai_max_reasoning_effort', 'max_reasoning_effort', false, false],
     verbosity: ['#openai_verbosity', 'verbosity', false, false],
     enable_web_search: ['#openai_enable_web_search', 'enable_web_search', true, false],
     bypass_status_check: ['#openai_bypass_status_check', 'bypass_status_check', true, true],
@@ -385,6 +386,7 @@ const default_settings = {
     custom_prompt_post_processing: custom_prompt_post_processing_types.NONE,
     show_thoughts: true,
     reasoning_effort: reasoning_effort_types.auto,
+    max_reasoning_effort: 'max',
     verbosity: verbosity_levels.auto,
     enable_web_search: false,
     bind_preset_to_connection: true,
@@ -2238,6 +2240,8 @@ function getReasoningEffort(settings = null, model = null) {
                     return undefined;
                 case reasoning_effort_types.min:
                     return reasoning_effort_types.low;
+                case reasoning_effort_types.max:
+                    return settings.max_reasoning_effort === 'xhigh' ? 'xhigh' : reasoning_effort_types.max;
                 default:
                     return settings.reasoning_effort;
             }
@@ -2277,6 +2281,9 @@ function getReasoningEffort(settings = null, model = null) {
 
                 return reasoning_effort_types.low;
             case reasoning_effort_types.max:
+                if (settings.max_reasoning_effort === 'xhigh') {
+                    return 'xhigh';
+                }
                 if ([chat_completion_sources.OPENAI, chat_completion_sources.AZURE_OPENAI].includes(settings.chat_completion_source)
                     && /^gpt-5\.6/.test(model)) {
                     if (settings.chat_completion_source === chat_completion_sources.OPENAI
@@ -3655,6 +3662,14 @@ function migrateChatCompletionSettings(settings) {
  * @param {any} data Settings data from backend
  * @param {ChatCompletionSettings} settings Saved settings from backend
  */
+/** Show the "Send Maximum as" sub-setting only while Reasoning Effort is Maximum. */
+function updateMaxReasoningEffortVisibility() {
+    const sources = $('#openai_max_reasoning_effort_block').data('max-sources').split(',');
+    const visible = oai_settings.reasoning_effort === reasoning_effort_types.max
+        && sources.includes(oai_settings.chat_completion_source);
+    $('#openai_max_reasoning_effort_block').css('display', visible ? 'flex' : 'none');
+}
+
 function loadOpenAISettings(data, settings) {
     openai_setting_names = data.openai_setting_names;
     openai_settings = data.openai_settings;
@@ -3706,6 +3721,8 @@ function loadOpenAISettings(data, settings) {
             }
         }
     }
+
+    updateMaxReasoningEffortVisibility();
 
     $(`#settings_preset_openai option[value="${openai_setting_names[oai_settings.preset_settings_openai]}"]`).prop('selected', true);
     $('#bind_preset_to_connection').prop('checked', oai_settings.bind_preset_to_connection);
@@ -4740,6 +4757,8 @@ function toggleChatCompletionForms() {
         const matchesSource = validSources.includes(oai_settings.chat_completion_source);
         $(this).toggle(mode !== 'except' ? matchesSource : !matchesSource);
     });
+
+    updateMaxReasoningEffortVisibility();
 }
 
 async function testApiConnection() {
@@ -5274,6 +5293,12 @@ export function initOpenAI() {
 
     $('#openai_reasoning_effort').on('input', function () {
         oai_settings.reasoning_effort = String($(this).val());
+        updateMaxReasoningEffortVisibility();
+        saveSettingsDebounced();
+    });
+
+    $('#openai_max_reasoning_effort').on('input', function () {
+        oai_settings.max_reasoning_effort = String($(this).val()) === 'xhigh' ? 'xhigh' : 'max';
         saveSettingsDebounced();
     });
 
