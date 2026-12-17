@@ -1,3 +1,4 @@
+import { CAMPAIGN_DATE_PATTERN, normalizeCalendarDates } from '../../public/scripts/multihog/calendar-date.js';
 import { generationSettings } from './generation-settings.js';
 import { MULTIHOG_COMPONENTS } from '../../public/scripts/multihog/schema-registry.js';
 import { getJobGenerationRun } from './derived-rebuild.js';
@@ -181,12 +182,12 @@ function formatFailure(errors) {
     }, null, 2);
 }
 
-function currentTimeFrom(settings, recentStory) {
-    const timeRegex = /(\d{1,2}:\d{2}\s*(?:AM|PM)?,\s*(?:Day\s*\d+|\d{1,2}\/\d{1,2}\/\d+))/i;
+export function currentTimeFrom(settings, recentStory) {
+    const timeRegex = new RegExp(String.raw`(\d{1,2}:\d{2}\s*(?:AM|PM)?,\s*${CAMPAIGN_DATE_PATTERN})`, 'i');
     const narrativeTimeMatch = String(recentStory || '').match(timeRegex);
     const memoTimeMatch = settings.currentMemo?.match(/\[TIME\]([\s\S]*?)\[\/TIME\]/i);
     const cleanMemoTime = memoTimeMatch ? extractCurrentTimeStr(memoTimeMatch[1]) : '';
-    return narrativeTimeMatch ? narrativeTimeMatch[1] : cleanMemoTime;
+    return narrativeTimeMatch ? normalizeCalendarDates(narrativeTimeMatch[1]) : cleanMemoTime;
 }
 
 function recentStoryContext(messages, settings, extra = {}) {
@@ -358,7 +359,7 @@ async function runOccupancyPass({
             purpose: MAP_UPDATER_JOB_KIND, runId: run.id, jobId: job.id,
             profile, secrets, signal, messages: [
                 { role: 'system', content: systemPrompt },
-                { role: 'user', content: prompt },
+                { role: 'user', content: settings.useDdMmYyFormat ? normalizeCalendarDates(prompt) : prompt },
             ],
         });
         const parsed = parseMapArchitectResponse(lastOutput);

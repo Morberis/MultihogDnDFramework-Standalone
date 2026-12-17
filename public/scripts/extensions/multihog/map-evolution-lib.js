@@ -1,3 +1,4 @@
+import { normalizeCalendarDates } from '../../multihog/calendar-date.js';
 /**
  * Pure Map Evolution helpers: scheduled site selection, digest, player bubble, interval due.
  * Kept out of map-evolution.js so filters stay testable without the LLM pass / router.
@@ -492,8 +493,8 @@ export function describeEvolutionBacklog(backlogBySite, siteRoot, currentElapsed
  * aggregate most-recent timestamp across all maps.
  */
 export function describeEvolutionTimeWindow(lastEvolvedLabel, currentTimeLabel) {
-    const lastLabel = String(lastEvolvedLabel || '').trim();
-    const currentLabel = String(currentTimeLabel || '').trim();
+    const lastLabel = normalizeCalendarDates(String(lastEvolvedLabel || '').trim());
+    const currentLabel = normalizeCalendarDates(String(currentTimeLabel || '').trim());
     const lastMinutes = parseFiredMinutes(lastLabel);
     const currentMinutes = parseFiredMinutes(currentLabel);
 

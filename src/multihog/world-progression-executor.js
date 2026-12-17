@@ -1,3 +1,4 @@
+import { normalizeCalendarDates } from '../../public/scripts/multihog/calendar-date.js';
 import { generationSettings } from './generation-settings.js';
 import { MULTIHOG_COMPONENTS } from '../../public/scripts/multihog/schema-registry.js';
 import { getJobGenerationRun } from './derived-rebuild.js';
@@ -172,7 +173,7 @@ export async function executeWorldProgressionJob({ repository, chats, lore, job,
     const locations = selected.map(row => row.name);
     const worldRows = catalog.filter(isWorldReportEntry)
         .sort((a, b) => Number(a.id.split(':')[1]) - Number(b.id.split(':')[1]));
-    const periodLabel = manual?.periodLabel || formatInWorldTime(nowMinutes, settings);
+    const periodLabel = normalizeCalendarDates(manual?.periodLabel) || formatInWorldTime(nowMinutes, settings);
     const driftPolicy = readWorldDriftSettings(settings.worldProgressionDrift);
     if (!drift && driftPolicy.enabled) {
         const regionalElapsed = Number.isFinite(lastMinutes) && lastMinutes >= 0
@@ -211,7 +212,7 @@ export async function executeWorldProgressionJob({ repository, chats, lore, job,
     const system = composeWorldProgressionSystemPrompt(settings, periodLabel, manual?.instruction || '', drift?.rolls);
     const user = `## DESIGNATED LOCATIONS\n${locations.map(name => `- ${name}`).join('\n') || '(none; write Wider Currents only)'}\n\n## LOCATION DOSSIERS\nNamed entities and any non-designated sub-locations in the dossiers are read-only context. Use report headings only for the designated list and Wider Currents.\n${selected.map(row => `# ${row.name}\n${row.text}`).join('\n\n') || '(none)'}\n\n## WIDER-WORLD CONTEXT\nUse only for regional or global pressures; do not advance named individuals.\n${context.globalContext}\n\n## HISTORICAL WORLD REPORTS\n${historical || 'None.'}\n\n## RECENT NARRATIVE\n${recentNarrative(messages, settings.worldProgressionLookback) || 'None.'}\n\nWrite the report for ${periodLabel}.`;
     const report = await requestWorldText({ provider, job, run, profile: generationProfile, secrets,
-        messages: [{ role: 'system', content: system }, { role: 'user', content: user }] });
+        messages: [{ role: 'system', content: system }, { role: 'user', content: settings.useDdMmYyFormat ? normalizeCalendarDates(user) : user }] });
     const { prose, fallbacks } = drift ? extractWorldDriftFallbacks(report, drift.rolls) : { prose: report.trim() };
     const keep = Math.max(1, Number(settings.worldProgressionKeepActive) || 1);
     const prior = historyRows.map(row => row.id);

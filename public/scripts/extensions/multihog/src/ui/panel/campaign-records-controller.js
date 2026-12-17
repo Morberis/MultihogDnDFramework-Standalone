@@ -1,3 +1,4 @@
+import { CALENDAR_DATE_PATTERN, normalizeCalendarDate, parseCalendarDate } from '../../../../../multihog/calendar-date.js';
 import { Popup } from '../../../../../popup.js';
 import { showNpcDetail } from '../../../../../multihog/npc-detail-dialog.js';
 import { manifestDrafts } from '../../../../../multihog/manifest-edit-drafts.js';
@@ -980,21 +981,15 @@ export function mountCampaignRecordsView({ agentPanel, openMapsGuide, openNpcCre
                                     const isEventsBook = bookNameLower.includes('events') || bookNameLower.includes('event');
 
                                     if (isEventsBook) {
-                                        // Check for DD/MM/YY
-                                        const dateRegex = /\[([^\]]*\b(\d{1,2})\/(\d{1,2})\/(\d+)\b[^\]]*)\](.*)/i;
-                                        const dateMatch = item.label.match(dateRegex);
-                                        if (dateMatch) {
-                                            const dd = dateMatch[2].padStart(2, '0');
-                                            const mm = dateMatch[3].padStart(2, '0');
-                                            let yy = dateMatch[4];
-                                            if (yy.length === 2) yy = '20' + yy;
-                                            if (yy.length < 4) yy = yy.padStart(4, '0');
-                                            const dateStr = `${dd}/${mm}/${yy}`;
-                                            let bracketContent = dateMatch[1]
-                                                .replace(new RegExp(`(?:,\\s*)?${dateMatch[2]}\\/${dateMatch[3]}\\/${dateMatch[4]}(?:\\s*,)?`, 'i'), '')
+                                        const datedLabel = item.label.match(/\[([^\]]*)\](.*)/);
+                                        const datePattern = new RegExp(CALENDAR_DATE_PATTERN, 'i');
+                                        const dateStr = normalizeCalendarDate(datedLabel?.[1].match(datePattern)?.[0]);
+                                        if (dateStr) {
+                                            const bracketContent = datedLabel[1]
+                                                .replace(new RegExp('(?:,\\s*)?' + CALENDAR_DATE_PATTERN + '(?:\\s*,)?', 'i'), '')
                                                 .trim();
-                                            const title = dateMatch[5].trim();
-                                            const cleanLabel = bracketContent ? `[${bracketContent}] ${title}` : title;
+                                            const title = datedLabel[2].trim();
+                                            const cleanLabel = bracketContent ? '[' + bracketContent + '] ' + title : title;
                                             return [dateStr, cleanLabel];
                                         }
 
@@ -1029,26 +1024,11 @@ export function mountCampaignRecordsView({ agentPanel, openMapsGuide, openNpcCre
                                         if (aDayMatch) return -1;
                                         if (bDayMatch) return 1;
 
-                                        // Check if keys start with DD/MM/YY
-                                        const aDateMatch = a.match(/^(\d{1,2})\/(\d{1,2})\/(\d+)$/);
-                                        const bDateMatch = b.match(/^(\d{1,2})\/(\d{1,2})\/(\d+)$/);
-                                        if (aDateMatch && bDateMatch) {
-                                            const aD = parseInt(aDateMatch[1], 10);
-                                            const aM = parseInt(aDateMatch[2], 10);
-                                            let aY = parseInt(aDateMatch[3], 10);
-                                            if (aY < 100) aY += 2000;
-                                            const bD = parseInt(bDateMatch[1], 10);
-                                            const bM = parseInt(bDateMatch[2], 10);
-                                            let bY = parseInt(bDateMatch[3], 10);
-                                            if (bY < 100) bY += 2000;
-                                            const aTime = new Date(0, 0, 1);
-                                            aTime.setFullYear(aY, aM - 1, aD);
-                                            const bTime = new Date(0, 0, 1);
-                                            bTime.setFullYear(bY, bM - 1, bD);
-                                            return aTime.getTime() - bTime.getTime();
-                                        }
-                                        if (aDateMatch) return -1;
-                                        if (bDateMatch) return 1;
+                                        const aDate = parseCalendarDate(a);
+                                        const bDate = parseCalendarDate(b);
+                                        if (aDate && bDate) return aDate.getTime() - bDate.getTime();
+                                        if (aDate) return -1;
+                                        if (bDate) return 1;
 
                                         // Check if keys start with a time bracket like "[10:40 AM]"
                                         const timeRegex = /^\[(\d{1,2}):(\d{2})\s*(AM|PM)?\]/i;
@@ -1129,7 +1109,7 @@ export function mountCampaignRecordsView({ agentPanel, openMapsGuide, openNpcCre
                                     // Status dot
                                     const bookNameLower = (bookName || '').toLowerCase();
                                     const isEventsBook = bookNameLower.includes('events') || bookNameLower.includes('event');
-                                    const isDayNode = isEventsBook && (/^Day\s+\d+$/i.test(node.name) || /^\d{1,2}\/\d{1,2}\/\d+$/.test(node.name));
+                                    const isDayNode = isEventsBook && (/^Day\s+\d+$/i.test(node.name) || parseCalendarDate(node.name) !== null);
 
                                     let statusDotHtml = '';
                                     if (node.item) {

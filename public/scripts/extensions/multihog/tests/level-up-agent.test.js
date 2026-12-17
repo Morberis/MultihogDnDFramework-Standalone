@@ -86,6 +86,7 @@ vi.mock('../map-evolution.js', () => ({
     isMapEvolutionRunning: () => false,
 }));
 
+import { formatXpTablePromptBlock } from '../../../multihog/xp-progression.js';
 import { buildManagedMainPrompt } from '../../../multihog/managed-main.js';
 import {
     applyLevelUpMemoSections,
@@ -348,6 +349,7 @@ describe('managed main prompt & reference doc isolation', () => {
             campaignLevelUpReferenceDocs: [{ id: 'c1', title: 'Campaign Doc', content: 'CAMPAIGN_REF_SECRET', enabled: true }],
         });
         expect(built).toContain('<xp_system>');
+        expect(built).not.toContain(formatXpTablePromptBlock());
         expect(built).not.toContain('<level_up_protocol>');
         expect(built).not.toContain('Should never inject');
         expect(built).not.toContain('UNIQUE_REF_DOC_SECRET');
@@ -399,6 +401,18 @@ describe('managed main prompt & reference doc isolation', () => {
                 },
             },
         });
+        expect(payload.messages[0].content).toContain(formatXpTablePromptBlock());
+        expect(payload.messages[0].content).toContain('Level: 3 | XP: 950/2,700');
+        const resolution = buildLevelUpPayload({ kind: 'level-up-resolve', playerMessage: 'Choose Tough' }, {}, '', {
+            database: fakeDb,
+            chatId: 'chat-1',
+            inputRevisions: {},
+            components: { tracker: { value: { pendingLevelUp: {
+                previousLevel: 3, targetLevel: 4, currentXp: 2750, rolledXp: 50,
+            } } } },
+        });
+        expect(resolution.messages[0].content).toContain(formatXpTablePromptBlock());
+        expect(resolution.messages[0].content).toContain('Level: 4 | XP: 2,750/6,500');
         const system = payload.messages[0].content;
         const user = payload.messages[1].content;
         expect(system).toContain('HD = character level');
@@ -418,7 +432,7 @@ describe('deterministic [XP] trigger & rollover', () => {
     it('parses [XP] formats and handles multi-level XP rollover', () => {
         expect(parseXpBlock('[XP]\nLevel: 3 | XP: 1,200/2,700\n[/XP]')).toMatchObject({ level: 3, currentXp: 1200, xpThreshold: 2700 });
         expect(parseXpBlock('[XP]\nTotal: 950 / 900 XP (Level 2)\n[/XP]')).toMatchObject({ level: 2, currentXp: 950, xpThreshold: 900 });
-        expect(rolloverXp(2, 3600, 900)).toEqual({ targetLevel: 4, rolledXp: 0, nextThreshold: 6500, levelsGained: 2 });
+        expect(rolloverXp(2, 3600)).toEqual({ targetLevel: 4, rolledXp: 3600, nextThreshold: 6500, levelsGained: 2 });
     });
 
     it('fires on level increase or threshold crossing, ignores onboarding baseline, and prevents duplicate triggers', () => {
@@ -431,21 +445,21 @@ describe('deterministic [XP] trigger & rollover', () => {
         // Fires on level integer increase even when tracker already reset XP
         const byLevel = detectLevelUpTrigger({
             previousMemo: '[XP]\nLevel: 2 | XP: 850/900\n[/XP]',
-            nextMemo: '[XP]\nLevel: 3 | XP: 150/2,700\n[/XP]',
+            nextMemo: '[XP]\nLevel: 3 | XP: 1,050/2,700\n[/XP]',
         });
-        expect(byLevel).toMatchObject({ previousLevel: 2, newLevel: 3, rolledXp: 150, nextThreshold: 2700, triggerReason: 'level-increased' });
+        expect(byLevel).toMatchObject({ previousLevel: 2, newLevel: 3, rolledXp: 1050, nextThreshold: 2700, triggerReason: 'level-increased' });
 
         // Fires when currentXp >= xpThreshold even if tracker forgot to bump level
         const byXp = detectLevelUpTrigger({
             previousMemo: '[XP]\nLevel: 2 | XP: 600/900\n[/XP]',
             nextMemo: '[XP]\nLevel: 2 | XP: 1,050/900\n[/XP]',
         });
-        expect(byXp).toMatchObject({ previousLevel: 2, newLevel: 3, rolledXp: 150, nextThreshold: 2700, triggerReason: 'xp-threshold-crossed' });
+        expect(byXp).toMatchObject({ previousLevel: 2, newLevel: 3, rolledXp: 1050, nextThreshold: 2700, triggerReason: 'xp-threshold-crossed' });
 
         // Duplicate trigger for already processed level is blocked
         expect(detectLevelUpTrigger({
             previousMemo: '[XP]\nLevel: 2 | XP: 600/900\n[/XP]',
-            nextMemo: '[XP]\nLevel: 3 | XP: 150/2,700\n[/XP]',
+            nextMemo: '[XP]\nLevel: 3 | XP: 1,050/2,700\n[/XP]',
             lastProcessedLevel: 3,
         })).toBeNull();
 
@@ -504,7 +518,7 @@ describe('two-phase Level-Up Agent resolution', () => {
         expect(res.status).toBe('resolved');
         expect(mocks.trackerValue.lastProcessedLevel).toBe(3);
         expect(mocks.trackerValue.pendingLevelUp).toBeNull();
-        expect(mocks.trackerValue.currentMemo).toContain('Level: 3 | XP: 150/2,700');
+        expect(mocks.trackerValue.currentMemo).toContain('Level: 3 | XP: 1,050/2,700');
         expect(mocks.trackerValue.currentMemo).toContain('Alden (Fighter): 27/27 HP');
         expect(mocks.trackerValue.currentMemo).toContain('[TIME]');
         expect(mocks.messages).toHaveLength(1);
@@ -584,15 +598,15 @@ describe('two-phase Level-Up Agent resolution', () => {
         expect(mocks.trackerValue.pendingLevelUp).toBeNull();
         expect(mocks.trackerValue.lastProcessedLevel).toBe(4);
         expect(mocks.trackerValue.currentMemo).toContain('Great Weapon Master');
-        expect(mocks.trackerValue.currentMemo).toContain('Level: 4 | XP: 50/6,500');
+        expect(mocks.trackerValue.currentMemo).toContain('Level: 4 | XP: 2,750/6,500');
     });
 
     it('enforces rollover XP line in applyLevelUpMemoSections even if model forgot to roll over', () => {
         const merged = applyLevelUpMemoSections('[XP]\nLevel: 2 | XP: 1,000/900\n[/XP]', {
             XP: 'Level: 2 | XP: 1,000/900',
             CHARACTER: 'Alden (Fighter): 27/27 HP',
-        }, { newLevel: 3, rolledXp: 100, nextThreshold: 2700 });
-        expect(merged).toContain('Level: 3 | XP: 100/2,700');
+        }, { newLevel: 3, rolledXp: 1000 });
+        expect(merged).toContain('Level: 3 | XP: 1,000/2,700');
     });
 });
 

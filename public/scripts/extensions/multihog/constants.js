@@ -1,3 +1,5 @@
+import { MAX_XP_LEVEL, clampXpLevel, formatXpTablePromptBlock, getXpFloorForLevel, normalizeXpForLevel } from '../../multihog/xp-progression.js';
+import { normalizeCalendarDate } from '../../multihog/calendar-date.js';
 /**
  * constants.js — Multihog D&D Framework
  * All static, hardcoded data. No logic, no side effects.
@@ -255,7 +257,7 @@ Last Rest: HH:MM AM/PM, Day N
 Current Time: HH:MM AM/PM, Day N
 
 'Last Rest' is ONLY triggered on Long Rest, NOT Short Rest (when Hit Dice, etc, are spent.) If the [TIME] delta between PREVIOUS STATE MEMO and your current update is only an hour, it is a Short Rest.`,
-  xp: "Character Level and Experience Points (XP). Format as `Level: X | XP: current/max`. You MUST output this field whenever the narrative mentions gaining experience or leveling up.",
+  xp: "Character Level and cumulative Experience Points (XP). Keep total XP across level-ups. Format as `Level: X | XP: current/max`. You MUST output this field whenever the narrative mentions gaining experience or leveling up.",
   quests: `Track quests using the [QUESTS] block. Only add a quest if {{user}} clearly takes on a task, even self-imposed. A quest/task simply being listed or offered does not mean it is accepted. The engine archives completed and failed quests automatically — output only active quests in [QUESTS].
 
 Format each quest exactly as shown. NEVER deviate from this format, even if the narrative presents quests in a different one:
@@ -294,18 +296,18 @@ Last Rest: HH:MM, Day N
 Current Time: HH:MM, Day N
 
 'Last Rest' is ONLY triggered on Long Rest, NOT Short Rest (when Hit Dice, etc, are spent.) If the [TIME] delta between PREVIOUS STATE MEMO and your current update is only an hour, it is a Short Rest.`,
-  time_ddmmyy: `Current time and date grabbed from the status footer. Also track time of the last rest (only on Long Rest, e.g. 'Last Rest: 10:00 PM, 01/01/2026'). Use this to track out-of-combat buff durations by comparing to the PRIOR MEMO's time.
+  time_ddmmyy: `Current time and date grabbed from the status footer. Also track time of the last rest (only on Long Rest, e.g. 'Last Rest: 10:00 PM, 01 Jan 2026'). Use this to track out-of-combat buff durations by comparing to the PRIOR MEMO's time.
 
 Format:
-Last Rest: HH:MM AM/PM, DD/MM/YYYY
-Current Time: HH:MM AM/PM, DD/MM/YYYY
+Last Rest: HH:MM AM/PM, DD MMM YYYY
+Current Time: HH:MM AM/PM, DD MMM YYYY
 
 'Last Rest' is ONLY triggered on Long Rest, NOT Short Rest (when Hit Dice, etc, are spent.) If the [TIME] delta between PREVIOUS STATE MEMO and your current update is only an hour, it is a Short Rest.`,
-  time_ddmmyy_24h: `Current time and date grabbed from the status footer. Also track time of the last rest (only on Long Rest, e.g. 'Last Rest: 22:00, 01/01/2026'). Use this to track out-of-combat buff durations by comparing to the PRIOR MEMO's time.
+  time_ddmmyy_24h: `Current time and date grabbed from the status footer. Also track time of the last rest (only on Long Rest, e.g. 'Last Rest: 22:00, 01 Jan 2026'). Use this to track out-of-combat buff durations by comparing to the PRIOR MEMO's time.
 
 Format (24-hour clock, NO AM/PM):
-Last Rest: HH:MM, DD/MM/YYYY
-Current Time: HH:MM, DD/MM/YYYY
+Last Rest: HH:MM, DD MMM YYYY
+Current Time: HH:MM, DD MMM YYYY
 
 'Last Rest' is ONLY triggered on Long Rest, NOT Short Rest (when Hit Dice, etc, are spent.) If the [TIME] delta between PREVIOUS STATE MEMO and your current update is only an hour, it is a Short Rest.`,
 };
@@ -322,8 +324,8 @@ export function resolveTimePromptKey(settings) {
 export function resolveTimePromptDisplayTag(key) {
     switch (key) {
         case 'time_24h': return 'TIME (24h Format)';
-        case 'time_ddmmyy': return 'TIME (DD/MM/YYYY Format)';
-        case 'time_ddmmyy_24h': return 'TIME (24h + DD/MM/YYYY)';
+        case 'time_ddmmyy': return 'TIME (DD MMM YYYY Format)';
+        case 'time_ddmmyy_24h': return 'TIME (24h + DD MMM YYYY)';
         default: return 'TIME';
     }
 }
@@ -497,9 +499,9 @@ If the party is traveling through a dangerous area, you can narrate enemy encoun
 - Check every notable roll/event, defaulting to award when in doubt.
 - Skill check XP scales with DC; combat XP scales with challenge to the character.
 - Do not award XP as a consequence of a failed check.
-- Quests should give significant XP. For example, a major quest at level 6 (23,000 total XP) should give 5000-10,000 XP.
+- Quests should give significant XP. For example, a major quest at level 6 should give 5000-10,000 XP.
 
-LEVEL THRESHOLDS: 1–0 | 2–300 | 3–900 | 4–2,700 | 5–6,500 | 6–14,000 | 7–23,000 | 8–34,000 | 9–48,000 | 10–64,000, etc. Level cap is 20 per D&D.
+Use cumulative XP from the tracker for the footer. The engine handles level thresholds.
 </xp_system>
 
 <relationship_tracking>
@@ -791,9 +793,9 @@ If the party is traveling through a dangerous area, you can narrate enemy encoun
 - Check every notable roll/event, defaulting to award when in doubt.
 - Skill check XP scales with DC; combat XP scales with challenge to the character.
 - Do not award XP as a consequence of a failed check.
-- Quests should give significant XP. For example, a major quest at level 6 (23,000 total XP) should give 5000-10,000 XP.
+- Quests should give significant XP. For example, a major quest at level 6 should give 5000-10,000 XP.
 
-LEVEL THRESHOLDS: 1–0 | 2–300 | 3–900 | 4–2,700 | 5–6,500 | 6–14,000 | 7–23,000 | 8–34,000 | 9–48,000 | 10–64,000, etc. Level cap is 20 per D&D.
+Use cumulative XP from the tracker for the footer. The engine handles level thresholds.
 </xp_system>
 
 <relationship_tracking>
@@ -1120,16 +1122,6 @@ export function refreshCyoaConfigToShipped(cyoaConfig, opts = {}) {
     return cfg;
 }
 
-/** Cumulative XP required to reach each level (index 0 = Level 1). */
-export const XP_LEVEL_THRESHOLDS = [0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000];
-
-/** Cumulative 5e XP thresholds for Levels 1–20 (index 0 = Level 1). */
-export const XP_LEVEL_THRESHOLDS_20 = Object.freeze([
-    ...XP_LEVEL_THRESHOLDS,
-    85000, 100000, 120000, 140000, 165000,
-    195000, 225000, 265000, 305000, 355000,
-]);
-
 /**
  * Return the cumulative XP floor required to reach `level` (0 for Level 1),
  * or `null` when `level` is missing or invalid.
@@ -1139,7 +1131,7 @@ export const XP_LEVEL_THRESHOLDS_20 = Object.freeze([
 export function getLevelThreshold(level) {
     const lvl = Number.parseInt(String(level ?? '').trim(), 10);
     if (!Number.isInteger(lvl) || lvl < 1) return null;
-    return XP_LEVEL_THRESHOLDS_20[Math.min(lvl, XP_LEVEL_THRESHOLDS_20.length) - 1];
+    return getXpFloorForLevel(lvl);
 }
 
 /**
@@ -1164,30 +1156,17 @@ export function computeXpBarPercentage(currentXp, nextLevelXp, level) {
         const span = max - floorXp;
         return Math.min(100, Math.max(0, ((cur - floorXp) / span) * 100));
     }
-    if (Number.isInteger(lvl) && lvl >= 20 && cur >= floorXp) {
+    if (Number.isInteger(lvl) && lvl >= MAX_XP_LEVEL && cur >= floorXp) {
         return 100;
     }
     return Math.min(100, Math.max(0, (cur / max) * 100));
 }
 
-export const XP_LEVEL_THRESHOLDS_TEXT = `Level 1 — 0 XP
-Level 2 — 300 XP
-Level 3 — 900 XP
-Level 4 — 2,700 XP
-Level 5 — 6,500 XP
-Level 6 — 14,000 XP
-Level 7 — 23,000 XP
-Level 8 — 34,000 XP
-Level 9 — 48,000 XP
-Level 10 — 64,000 XP`;
-
-/** @param {number|string} level Starting level (1–20); thresholds cap at Level 10. */
+/** @param {number|string} level Starting level (1-20). */
 export function getOnboardingLevelXpValues(level) {
-    const lvl = Math.max(1, Math.min(20, parseInt(String(level), 10) || 1));
-    const tableLevel = Math.min(lvl, 10);
-    const currentXp = 0;
-    const nextXp = tableLevel >= 10 ? XP_LEVEL_THRESHOLDS[9] : XP_LEVEL_THRESHOLDS[tableLevel];
-    return { level: lvl, currentXp, nextXp };
+    const lvl = clampXpLevel(level);
+    const { xp, nextLevelXp } = normalizeXpForLevel(lvl, 0);
+    return { level: lvl, currentXp: xp, nextXp: nextLevelXp };
 }
 
 /**
@@ -1218,8 +1197,8 @@ The character MUST be Level ${lvl}.${overrideNote} Output an [XP] block using ex
 Level: ${lvl} | XP: ${fmt(currentXp)}/${fmt(nextXp)}
 [/XP]
 
-Set current XP to ${fmt(currentXp)} — the character is at the BEGINNING of Level ${lvl} (freshly leveled), NOT at max XP for that level. LEVEL THRESHOLDS:
-${XP_LEVEL_THRESHOLDS_TEXT}`;
+XP is cumulative across levels. At starting Level N, set current XP to XP_TABLE[N], or preserve higher XP if mid-level progress was explicitly specified. Set the denominator to XP_TABLE[N+1], capped at XP_TABLE[20] at max level. Apply the same rule to any explicit party-member XP.
+${formatXpTablePromptBlock()}`;
 }
 
 /**
@@ -1247,7 +1226,7 @@ export function formatTimeOfDay(totalMinutes, use24h) {
 export function buildOnboardingTimeHint(startDateVal, startTimeVal = '08:00 AM') {
     return `\n\n[TIME]
 Last Rest: N/A
-Current Time: ${startTimeVal || '08:00 AM'}, ${startDateVal}
+Current Time: ${startTimeVal || '08:00 AM'}, ${normalizeCalendarDate(startDateVal) ?? startDateVal}
 [/TIME]
 
 Last Rest must be N/A — this is a brand-new character who has not taken a Long Rest yet.`;

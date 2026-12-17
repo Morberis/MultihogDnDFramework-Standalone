@@ -1,3 +1,4 @@
+import { DEFAULT_CALENDAR_DATE, normalizeCalendarDate } from './calendar-date.js';
 import { parseInWorldTime } from '../extensions/multihog/memo-processor.js';
 import { formatTimeOfDay } from '../extensions/multihog/constants.js';
 
@@ -18,6 +19,8 @@ export function calendarFormatChange(values, key, enabled) {
         return { use24hTime: enabled, ...(minutes === null ? {} : { initialTime: formatTimeOfDay(minutes, enabled) }) };
     }
     const date = values.initialDate;
-    return { useDdMmYyFormat: enabled, ...(enabled ? (!date || date === 'Day 1' ? { initialDate: '01/01/2026' } : {})
-        : (!date || ['01/01/2026', '01/01/26'].includes(date) ? { initialDate: 'Day 1' } : {})) };
+    const canonical = normalizeCalendarDate(date);
+    const anchor = enabled ? (canonical ?? (date && date !== 'Day 1' ? date : DEFAULT_CALENDAR_DATE))
+        : (!date || canonical === DEFAULT_CALENDAR_DATE ? 'Day 1' : date);
+    return { useDdMmYyFormat: enabled, ...(anchor !== date ? { initialDate: anchor } : {}) };
 }

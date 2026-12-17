@@ -49,7 +49,7 @@ describe('explicit memo and time policies', () => {
         expect(formatInWorldTime(minutes)).toBe('Day 1, 02:30 PM');
         expect(formatInWorldTime(minutes, { use24hTime: true })).toBe('Day 1, 14:30');
         const date = parseInWorldTime('04/10/2026, 14:30');
-        expect(formatInWorldTime(date, { use24hTime: true, useDdMmYyFormat: true })).toBe('04/10/2026, 14:30');
+        expect(formatInWorldTime(date, { use24hTime: true, useDdMmYyFormat: true })).toBe('04 Oct 2026, 14:30');
         expect(formatInWorldTime(-1, { use24hTime: true })).toBe('Never');
     });
     it('keeps the pure merge and time paths independent and retires dormant native lore fallbacks', () => {
@@ -63,6 +63,6 @@ describe('explicit memo and time policies', () => {
             expect(source).not.toContain(retired);
         }
         const time = readFileSync(new URL('../../../multihog/time-format.js', import.meta.url), 'utf8');
-        expect(time).not.toContain('getSettings'); expect(time).not.toContain('import ');
+        expect(time).not.toContain('getSettings'); expect(time.match(/from '[^']+';/g)).toEqual(["from './calendar-date.js';"]);
     });
 });

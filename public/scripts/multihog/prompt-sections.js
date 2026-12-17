@@ -1,3 +1,4 @@
+import { normalizeCalendarDates } from './calendar-date.js';
 /**
  * Pure section parsing, ordering and transforms shared by the server composer
  * and the Control Room. No host settings, DOM, or extension runtime imports.
@@ -124,7 +125,12 @@ export function transformBaseSectionContent(tag, innerContent, settings) {
             footerContent = footerContent.replace(/\[HH:MM AM\/PM\]/g, '[HH:MM] (24-hour clock, NO AM/PM)');
         }
         if (settings.useDdMmYyFormat) {
-            footerContent = footerContent.replace(/Day\s+\[X\]/g, '[DD/MM/YYYY]');
+            footerContent = normalizeCalendarDates(footerContent.replace(/Day\s+\[X\]|DD\/MM\/YYYY/gi, match => /^day/i.test(match) ? '[DD MMM YYYY]' : 'DD MMM YYYY'));
+        }
+        if (settings.useDdMmYyFormat) {
+            const example = settings.use24hTime ? '23:27, 01 Jan 2026' : '11:27 AM, 01 Jan 2026';
+            footerContent = footerContent.replace('\n</end_of_output_footer>',
+                '\nWrite calendar dates with a three-letter English month. Example timestamp: ' + example + '.\n</end_of_output_footer>');
         }
         return footerContent;
     }

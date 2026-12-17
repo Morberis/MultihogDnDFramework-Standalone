@@ -13,10 +13,10 @@ test('server time and manual World plans use only the targeted campaign schedule
         insert.run('a', 'scheduler', JSON.stringify({ use24hTime: true, useDdMmYyFormat: true }));
         insert.run('b', 'scheduler', JSON.stringify({ use24hTime: false, useDdMmYyFormat: true }));
         const minutes = parseInWorldTime('04/10/2026, 14:30');
-        expect(formatCampaignTime(db, 'a', minutes)).toBe('04/10/2026, 14:30');
-        expect(formatCampaignTime(db, 'b', minutes)).toBe('04/10/2026, 02:30 PM');
-        expect(composeManualWorldPlan(db, 'a', { mode: 'report' }).periodLabel).toBe('04/10/2026, 14:30');
-        expect(composeManualWorldPlan(db, 'b', { mode: 'report' }).periodLabel).toBe('04/10/2026, 02:30 PM');
+        expect(formatCampaignTime(db, 'a', minutes)).toBe('04 Oct 2026, 14:30');
+        expect(formatCampaignTime(db, 'b', minutes)).toBe('04 Oct 2026, 02:30 PM');
+        expect(composeManualWorldPlan(db, 'a', { mode: 'report' }).periodLabel).toBe('04 Oct 2026, 14:30');
+        expect(composeManualWorldPlan(db, 'b', { mode: 'report' }).periodLabel).toBe('04 Oct 2026, 02:30 PM');
         expect(formatCampaignTime(db, 'missing', 870)).toBe('Day 1, 02:30 PM');
     } finally { db.close(); }
 });

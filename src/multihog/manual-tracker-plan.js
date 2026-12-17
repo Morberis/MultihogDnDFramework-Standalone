@@ -1,3 +1,4 @@
+import { normalizeCalendarDates } from '../../public/scripts/multihog/calendar-date.js';
 import { FULL_REVIEW_STATE_SYSTEM_PROMPT, FULL_REVIEW_USER_PROMPT_SUFFIX }
     from '../../public/scripts/extensions/multihog/src/state/defaults.js';
 import { buildModulesInstructionText, cleanToolCallMessage } from '../../public/scripts/extensions/multihog/memo-processor.js';
@@ -76,11 +77,12 @@ export function composeManualTrackerPlan(database, chatId, options) {
         .replace(/Only output sections that actually changed/gi, 'Perform a full audit of the narrative history and output the COMPLETE state for all enabled modules')
         .replace(/Omit unchanged sections entirely/gi, 'Do NOT omit any section; output a complete, verified state memo');
     if (settings.useDdMmYyFormat) system = system
-        .replace(/\[Day\s+X,\s+HH:MM\]/g, '[DD/MM/YYYY, HH:MM]')
-        .replace(/Day\s+3,\s+14:00/g, '03/01/2026, 14:00')
-        .replace(/Day\s+1,\s+11:52/g, '01/01/2026, 11:52')
-        .replace(/Day\s+([12346])/g, (_, day) => `${String(day).padStart(2, '0')}/01/2026`)
-        .replace(/Day\s+[NX]/g, 'DD/MM/YYYY');
+        .replace(/\[Day\s+X,\s+HH:MM\]/g, '[DD MMM YYYY, HH:MM]')
+        .replace(/Day\s+3,\s+14:00/g, '03 Jan 2026, 14:00')
+        .replace(/Day\s+1,\s+11:52/g, '01 Jan 2026, 11:52')
+        .replace(/Day\s+([12346])\b/g, (_, day) => `${String(day).padStart(2, '0')} Jan 2026`)
+        .replace(/Day\s+[NX]|DD\/MM\/YYYY/gi, 'DD MMM YYYY');
+    if (settings.useDdMmYyFormat) system = normalizeCalendarDates(system);
     const all = database.prepare('SELECT message_id, payload_json FROM chat_messages WHERE chat_id = ? ORDER BY ordinal')
         .all(chatId).map(row => ({ ...JSON.parse(row.payload_json), message_id: row.message_id }));
     let selected = all;
@@ -95,7 +97,8 @@ export function composeManualTrackerPlan(database, chatId, options) {
         }
     }
     const lines = selected.map(message => {
-        const body = cleanToolCallMessage(message.mes || message.content || '');
+        const raw = cleanToolCallMessage(message.mes || message.content || '');
+        const body = settings.useDdMmYyFormat ? normalizeCalendarDates(raw) : raw;
         return body === null ? null : `${message.is_user ? 'Player' : message.name || 'Narrator'}: ${body}`;
     }).filter(line => line !== null);
     const scopeId = String(settings.lorebookScopeId || chatId);
@@ -105,7 +108,8 @@ export function composeManualTrackerPlan(database, chatId, options) {
     const active = settings.ctxWorldInfo && activeIds.length ? database.prepare(`SELECT e.public_id, e.label, e.content
         FROM entries e JOIN scope_books s ON s.lorebook_id = e.lorebook_id WHERE s.scope_id = ?
         AND e.public_id IN (${activeIds.map(() => '?').join(',')}) ORDER BY e.id`).all(scopeId, ...activeIds) : [];
-    const lore = active.map(row => `### ${row.public_id} | ${row.label}\n${row.content}`).join('\n\n');
+    const rawLore = active.map(row => `### ${row.public_id} | ${row.label}\n${row.content}`).join('\n\n');
+    const lore = settings.useDdMmYyFormat ? normalizeCalendarDates(rawLore) : rawLore;
     const chunks = [];
     const contextTokens = Math.max(4000, Math.min(1_000_000, Number(settings.fullAuditMaxTokens) || 32000));
     const economyAnchor = String(settings.economyAnchor || '').trim();

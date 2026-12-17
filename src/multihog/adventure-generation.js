@@ -1,3 +1,4 @@
+import { CAMPAIGN_DATE_PATTERN, DEFAULT_CALENDAR_DATE, normalizeCalendarDate } from '../../public/scripts/multihog/calendar-date.js';
 import crypto from 'node:crypto';
 import { MultihogStateError } from './errors.js';
 import { measurePromptText } from './prompt-accounting.js';
@@ -24,7 +25,7 @@ const GENRES = Object.freeze({
 const COMPACT_ID_RE = /^[A-Z][A-Z0-9_]{0,31}:[1-9]\d*$/;
 const BATCH_PARENT_RE = /^\$batch:(0|[1-9]\d*)$/;
 const FORBIDDEN_DELIMITER_NAMES = Object.freeze(['core', 'map']);
-const LEADING_TIMESTAMP_RE = /^\[(?:Day\s+\d+|\d{1,2}\/\d{1,2}\/\d{2,4})[^\]]*\]/i;
+const LEADING_TIMESTAMP_RE = new RegExp(String.raw`^\[${CAMPAIGN_DATE_PATTERN}[^\]]*\]`, 'i');
 const NPC_INTEGRATION_EDITABLE_FIELDS = Object.freeze(['Brief Background']);
 const NON_NPC_EDITABLE_FIELDS = Object.freeze(['Overview']);
 
@@ -41,7 +42,7 @@ function resolveInitialChronicleTimestamp(database, chatId) {
     const isCalendar = Boolean(scheduler.useDdMmYyFormat);
     const is24h = Boolean(scheduler.use24hTime);
     const date = isCalendar
-        ? (scheduler.initialDate && scheduler.initialDate !== 'Day 1' ? String(scheduler.initialDate).trim() : '01/01/2026')
+        ? (normalizeCalendarDate(scheduler.initialDate) ?? DEFAULT_CALENDAR_DATE)
         : 'Day 1';
     const time = String(scheduler.initialTime || (is24h ? '08:00' : '08:00 AM')).trim();
     return `[${date}, ${time}]`;

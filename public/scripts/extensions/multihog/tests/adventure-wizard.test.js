@@ -49,6 +49,7 @@ import {
     resolveAdventureStageConnections,
 } from '../../../multihog/adventure-wizard-client.js';
 import { buildCharacterGenerationPrompt } from '../character-creator.js';
+import { formatXpTablePromptBlock } from '../../../multihog/xp-progression.js';
 
 function makeHarness(overrides = {}) {
     let chatId = 'chat-1';
@@ -506,6 +507,14 @@ describe('Create Adventure routing, call estimates, and world-context isolation'
         expect(withImport.uncertain).toBe(true);
     });
 
+    it('sets cumulative starting XP in the shared Character Creator and Quick Start prompt', () => {
+        const { prompt } = buildCharacterGenerationPrompt({ genre: 'fantasy', classRaw: 'Ranger', level: 4 });
+        expect(prompt).toContain(formatXpTablePromptBlock());
+        expect(prompt).toContain('XP is cumulative across levels');
+        expect(prompt).toContain('set current XP to XP_TABLE[N]');
+        expect(prompt).toContain('Level: 4 | XP: 2,700/6,500');
+    });
+
     it('keeps world context strictly separate so world text cannot override character levels or explicit Initial Setup', () => {
         const { prompt } = buildCharacterGenerationPrompt({
             genre: 'fantasy',
@@ -781,7 +790,7 @@ describe('Create Adventure routing, call estimates, and world-context isolation'
     it('builds and injects the initial [TIME] seed block cleanly across empty, seed-only, and active memos', () => {
         expect(buildInitialTimeBlock({})).toBe('[TIME]\nLast Rest: N/A\nCurrent Time: 08:00 AM, Day 1\n[/TIME]');
         expect(buildInitialTimeBlock({ useDdMmYyFormat: true, use24hTime: true, initialDate: '15/03/1492', initialTime: '19:30' }))
-            .toBe('[TIME]\nLast Rest: N/A\nCurrent Time: 19:30, 15/03/1492\n[/TIME]');
+            .toBe('[TIME]\nLast Rest: N/A\nCurrent Time: 19:30, 15 Mar 1492\n[/TIME]');
 
         // Empty memo receives [TIME]
         const seeded = injectInitialTimeBlock('', { use24hTime: true, initialTime: '06:00' });
@@ -789,7 +798,7 @@ describe('Create Adventure routing, call estimates, and world-context isolation'
 
         // [TIME]-only onboarding seed refreshes when scheduler changes
         const refreshed = injectInitialTimeBlock(seeded, { useDdMmYyFormat: true, initialDate: '01/05/2030', initialTime: '09:15 AM' });
-        expect(refreshed).toBe('[TIME]\nLast Rest: N/A\nCurrent Time: 09:15 AM, 01/05/2030\n[/TIME]');
+        expect(refreshed).toBe('[TIME]\nLast Rest: N/A\nCurrent Time: 09:15 AM, 01 May 2030\n[/TIME]');
 
         // Non-empty memo without [TIME] gets [TIME] prepended
         const prepended = injectInitialTimeBlock('[CHARACTER]\nName: Aria\n[/CHARACTER]', {});

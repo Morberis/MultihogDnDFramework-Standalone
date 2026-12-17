@@ -63,10 +63,10 @@ it('re-binding a view does not duplicate listeners or writers', async () => {
     const f = fixture(), a = f.root(); f.service.bind(a.root);
     f.service.bind({ querySelectorAll: a.root.querySelectorAll });
     a.day.checked = true; a.day.dispatchEvent(new Event('change')); await f.flush();
-    expect(f.write).toHaveBeenCalledOnce(); expect(f.write.mock.calls[0][0]).toEqual({ useDdMmYyFormat: true, initialDate: '01/01/2026' });
+    expect(f.write).toHaveBeenCalledOnce(); expect(f.write.mock.calls[0][0]).toEqual({ useDdMmYyFormat: true, initialDate: '01 Jan 2026' });
 });
 it('calendar format changes preserve customized anchors and reject foreign fields', () => {
-    expect(calendarFormatChange({ initialDate: '12/04/2045' }, 'useDdMmYyFormat', true)).toEqual({ useDdMmYyFormat: true });
+    expect(calendarFormatChange({ initialDate: '12/04/2045' }, 'useDdMmYyFormat', true)).toEqual({ useDdMmYyFormat: true, initialDate: '12 Apr 2045' });
     expect(calendarFormatChange({ initialTime: 'Sunrise' }, 'use24hTime', true)).toEqual({ use24hTime: true });
     expect(validCalendarValue('routerModules', {})).toBe(false); expect(validCalendarValue('use24hTime', 'yes')).toBe(false);
 });
@@ -75,4 +75,42 @@ it('core calendar controls no longer use settings, prompt-rewrite helpers or run
     for (const retired of ['setUse24hTime', 'setUseDdMmYyFormat', 'setInitialDateValue', 'setInitialTimeValue', 'adjustAllStoredTemplatesForTimeFormat', 'rebuildAllModuleInstructions']) expect(index).not.toContain(retired);
     const controller = readFileSync(new URL('../../../multihog/calendar-configuration.js', import.meta.url), 'utf8');
     expect(controller).not.toContain('getSettings'); expect(controller).not.toContain('runtime-bridge');
+});
+
+it('loads a legacy calendar anchor in named-month format and commits valid blur and Enter edits', async () => {
+    const f = fixture();
+    Object.assign(f.value, { useDdMmYyFormat: true, initialDate: '04/07/2026' });
+    const a = f.root();
+    expect(a.day.checked).toBe(true);
+    expect(a.date.value).toBe('04 Jul 2026');
+    expect(f.write).not.toHaveBeenCalled();
+
+    a.date.value = '31 Feb 2026';
+    a.date.dispatchEvent(new Event('blur'));
+    expect(a.date.value).toBe('04 Jul 2026');
+    expect(f.report).toHaveBeenCalledOnce();
+    expect(f.write).not.toHaveBeenCalled();
+
+    a.date.value = '7 jULy 2026';
+    a.date.dispatchEvent(new Event('blur'));
+    expect(a.date.value).toBe('07 Jul 2026');
+    await f.flush();
+    expect(f.value.initialDate).toBe('07 Jul 2026');
+
+    a.date.blur = () => a.date.dispatchEvent(new Event('blur'));
+    a.date.value = '2026-07-08';
+    a.date.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Enter' }));
+    expect(a.date.value).toBe('08 Jul 2026');
+    await f.flush();
+    expect(f.value.initialDate).toBe('08 Jul 2026');
+});
+
+it('drops an uncommitted date edit if its input blurs after navigation', async () => {
+    const f = fixture(), a = f.root();
+    a.date.dispatchEvent(new Event('focus'));
+    a.date.value = '08 Jul 2026';
+    f.navigate();
+    a.date.dispatchEvent(new Event('blur'));
+    await f.flush();
+    expect(f.write).not.toHaveBeenCalled();
 });

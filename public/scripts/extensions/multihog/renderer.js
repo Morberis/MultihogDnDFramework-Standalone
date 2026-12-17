@@ -1,3 +1,4 @@
+import { DEFAULT_CALENDAR_DATE, normalizeCalendarDate, normalizeCalendarDates } from '../../multihog/calendar-date.js';
 import { readRendererConfiguration, readOnboardingConfiguration, readRendererVisual, readRendererBenchEtas, getBarBackground, getBarShowAsPercentage, getBarAnimateChanges } from '../../multihog/renderer-state.js';
 import { formatInWorldTime } from '../../multihog/time-format.js';
 import { lookupCustomPortraitSrc } from './portrait-storage.js';
@@ -1635,7 +1636,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
 
                 return lines.map((line, idx) => {
                     if (line.toLowerCase().startsWith('last rest:')) {
-                        const restVal = line.substring(line.indexOf(':') + 1).trim();
+                        const restVal = normalizeCalendarDates(line.substring(line.indexOf(':') + 1).trim());
                         let append = "";
                         if (parsedCurrent && !isRestTimeUnset(restVal)) {
                             const restMins = parseInWorldTime(restVal);
@@ -1653,8 +1654,8 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                     const { emoji: lineEmoji, color } = getTimeOfDayInfo(line);
                     const linePrefix = lineEmoji ? `<span class="rt-tod-emoji" style="margin-right:4px;">${lineEmoji}</span>` : '';
                     const content = (color !== 'inherit') 
-                        ? `<span style="color: ${color};">${escapeHtmlWithColor(line)}</span>`
-                        : escapeHtmlWithColor(line);
+                        ? `<span style="color: ${color};">${escapeHtmlWithColor(normalizeCalendarDates(line))}</span>`
+                        : escapeHtmlWithColor(normalizeCalendarDates(line));
                     return `<div class="rt-card-line">${linePrefix}${content}</div>`;
                 });
             }
@@ -1982,7 +1983,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
             const onboardingLevelNum = onboardingLevelIsNone
                 ? null
                 : (parseInt(String(obSettings.onboardingLevel || 1), 10) || 1);
-            const startDateInputVal = obSettings.initialDate && obSettings.initialDate !== 'Day 1' ? obSettings.initialDate : '01/01/2026';
+            const startDateInputVal = (normalizeCalendarDate(obSettings.initialDate) ?? DEFAULT_CALENDAR_DATE);
             const startTimeInputVal = obSettings.initialTime || '08:00 AM';
 
             return `<div class="rt-empty" style="text-align: left; align-items: flex-start; padding: 12px; gap: 10px; overflow-y: auto;">
@@ -2027,9 +2028,9 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                             <div class="rt-aw-time-controls">
                                 <div class="rt-seg-toggle" id="rt-aw-date-seg" role="group" title="Choose the calendar format used for [TIME] tracking.">
                                     <button type="button" data-value="day" class="${!useDdMmYy ? 'active' : ''}">Day 1</button>
-                                    <button type="button" data-value="date" class="${useDdMmYy ? 'active' : ''}">DD/MM/YYYY</button>
+                                    <button type="button" data-value="date" class="${useDdMmYy ? 'active' : ''}">DD MMM YYYY</button>
                                 </div>
-                                <input type="text" id="rt-aw-start-date" class="text_pole rt-aw-time-input" value="${escapeHtml(startDateInputVal)}" placeholder="01/01/2026" style="width: 92px; text-align: center; display: ${useDdMmYy ? 'inline-block' : 'none'};" />
+                                <input type="text" id="rt-aw-start-date" class="text_pole rt-aw-time-input" value="${escapeHtml(startDateInputVal)}" placeholder="01 Jan 2026" style="width: 108px; text-align: center; display: ${useDdMmYy ? 'inline-block' : 'none'};" />
                                 <div class="rt-seg-toggle" id="rt-aw-clock-seg" role="group" title="Choose the clock format used for [TIME] tracking.">
                                     <button type="button" data-value="12" class="${!use24h ? 'active' : ''}">12h</button>
                                     <button type="button" data-value="24" class="${use24h ? 'active' : ''}">24h</button>
@@ -2345,9 +2346,9 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                             <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                                 <div class="rt-seg-toggle" id="rt-onboarding-date-seg" role="group" title="Choose the calendar format used for [TIME] tracking.">
                                     <button type="button" data-value="day" class="${!useDdMmYy ? 'active' : ''}">Day 1</button>
-                                    <button type="button" data-value="date" class="${useDdMmYy ? 'active' : ''}">DD/MM/YYYY</button>
+                                    <button type="button" data-value="date" class="${useDdMmYy ? 'active' : ''}">DD MMM YYYY</button>
                                 </div>
-                                <input type="text" id="rt-onboarding-start-date" class="text_pole" value="${startDateInputVal}" placeholder="01/01/2026" style="width: 80px; text-align: center; height: 22px; font-size: 11px; border-radius: 4px; background: var(--black70a); display: ${useDdMmYy ? 'inline-block' : 'none'};" />
+                                <input type="text" id="rt-onboarding-start-date" class="text_pole" value="${startDateInputVal}" placeholder="01 Jan 2026" style="width: 108px; text-align: center; height: 22px; font-size: 11px; border-radius: 4px; background: var(--black70a); display: ${useDdMmYy ? 'inline-block' : 'none'};" />
                                 <div class="rt-seg-toggle" id="rt-onboarding-clock-seg" role="group" title="Choose the clock format used for [TIME] tracking.">
                                     <button type="button" data-value="12" class="${!use24h ? 'active' : ''}">12h</button>
                                     <button type="button" data-value="24" class="${use24h ? 'active' : ''}">24h</button>
@@ -2495,13 +2496,13 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                     </div>
                     <div class="rt-cr-row rt-cr-time-row">
                         <div class="rt-cr-field" style="width:100%;">
-                            <label class="rt-cr-label">Time &amp; Date <span class="rt-cr-help-icon" title="Calendar and clock format for [TIME] tracking in generated memos. Day 1 = narrative day count; DD/MM/YYYY = real calendar dates. The last field sets the initial time of day for the very first [TIME] block.">?</span></label>
+                            <label class="rt-cr-label">Time &amp; Date <span class="rt-cr-help-icon" title="Calendar and clock format for [TIME] tracking in generated memos. Day 1 = narrative day count; DD MMM YYYY = real calendar dates. The last field sets the initial time of day for the very first [TIME] block.">?</span></label>
                             <div class="rt-cr-time-controls">
                                 <div class="rt-seg-toggle" id="rt-cr-date-seg" role="group" title="Choose the calendar format used for [TIME] tracking.">
                                     <button type="button" data-value="day" class="${!useDdMmYy ? 'active' : ''}">Day 1</button>
-                                    <button type="button" data-value="date" class="${useDdMmYy ? 'active' : ''}">DD/MM/YYYY</button>
+                                    <button type="button" data-value="date" class="${useDdMmYy ? 'active' : ''}">DD MMM YYYY</button>
                                 </div>
-                                <input type="text" id="rt-cr-start-date" class="text_pole rt-cr-input" value="${startDateInputVal}" placeholder="01/01/2026" style="width: 92px; text-align: center; display: ${useDdMmYy ? 'inline-block' : 'none'};" />
+                                <input type="text" id="rt-cr-start-date" class="text_pole rt-cr-input" value="${startDateInputVal}" placeholder="01 Jan 2026" style="width: 108px; text-align: center; display: ${useDdMmYy ? 'inline-block' : 'none'};" />
                                 <div class="rt-seg-toggle" id="rt-cr-clock-seg" role="group" title="Choose the clock format used for [TIME] tracking.">
                                     <button type="button" data-value="12" class="${!use24h ? 'active' : ''}">12h</button>
                                     <button type="button" data-value="24" class="${use24h ? 'active' : ''}">24h</button>
@@ -3372,7 +3373,7 @@ export function renderQuestLog(quests, currentTime, collapsed, detached, filterT
             acceptedRow = `
                 <div class="rt-quest-deadline">
                     <div class="rt-quest-deadline-header">
-                        <span class="rt-entity-sub-label">Accepted:</span> ${escapeHtml(quest.accepted_time)} <i style="opacity: 0.7; font-size: 0.9em;">(${formatTimeDiff(diff, false)})</i>
+                        <span class="rt-entity-sub-label">Accepted:</span> ${escapeHtml(normalizeCalendarDates(quest.accepted_time))} <i style="opacity: 0.7; font-size: 0.9em;">(${formatTimeDiff(diff, false)})</i>
                     </div>
                 </div>`;
         }
@@ -3380,7 +3381,7 @@ export function renderQuestLog(quests, currentTime, collapsed, detached, filterT
         const deadlineRow = (hasDeadline && showDeadlines) ? `
             <div class="rt-quest-deadline" style="${acceptedRow ? 'border-top: none; margin-top: 0;' : ''}">
                 <div class="rt-quest-deadline-header">
-                    <span class="rt-entity-sub-label">Deadline:</span> ${escapeHtml(quest.deadline_time)}${timeLeftHtml}
+                    <span class="rt-entity-sub-label">Deadline:</span> ${escapeHtml(normalizeCalendarDates(quest.deadline_time))}${timeLeftHtml}
                     ${showFrustration ? `<span class="rt-quest-mood-label" style="color:${barColor};">${label}</span>` : ''}
                 </div>
                 ${moodBarHtml}

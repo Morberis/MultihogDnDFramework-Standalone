@@ -411,7 +411,7 @@ Abilities = non-spell class features only. Spells = cantrips + leveled slots `Le
 
 #### `[TIME]`
 
-Clock + last long rest. Format variants exist (12h/24h, Day N vs DD/MM/YYYY). Used for:
+Clock + last long rest. Format variants exist (12h/24h, Day N vs DD MMM YYYY). Used for:
 
 - Out-of-combat buff decay (delta vs prior memo)
 - Distinguishing short rest (~1h) vs long rest
@@ -649,7 +649,7 @@ World Progression (WP) is the fourth major simulation pillar: a macroscopic back
 Every X **in-world** hours (default 24), WP injects a World Report into context (stored in `{prefix}_World`, injection every turn while active). Example flavor:
 
 > World  
-> [01/06/3029, 08:00 AM] - First Prince Hanse Davion reviews urgent planetary status updates…
+> [01 Jun 3029, 08:00 AM] - First Prince Hanse Davion reviews urgent planetary status updates…
 
 ### Deterministic trigger
 

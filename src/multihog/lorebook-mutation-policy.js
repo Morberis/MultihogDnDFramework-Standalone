@@ -1,3 +1,4 @@
+import { CAMPAIGN_DATE_PATTERN } from '../../public/scripts/multihog/calendar-date.js';
 import { MultihogStateError } from './errors.js';
 
 const invalid = message => { throw new MultihogStateError(message, 'LOREBOOK_AGENT_INVALID_ACTION', 502); };
@@ -5,7 +6,7 @@ const protectedTag = /\[\/?(?:CORE|MAP)\]/i;
 
 /** Automatic summary writes must replace a topic as a whole, without a session log. */
 export function violatesLoreSummaryPolicy(action, item) {
-    const prefix = /^\s*\[\s*(?:Day\s+\d+|\d{1,2}:\d{2}|\d{1,4}[/-]\d{1,2}[/-]\d{1,4})/im;
+    const prefix = new RegExp(String.raw`^\s*\[\s*(?:${CAMPAIGN_DATE_PATTERN}|\d{1,2}:\d{2}|\d{1,4}[/-]\d{1,2}[/-]\d{1,4})`, 'im');
     return action === 'update' || prefix.test(item.content || '') || prefix.test(item.label || '');
 }
 

@@ -3450,6 +3450,7 @@
 /* Segmented toggle (choose-one, left/right) ĂÂ˘Ă˘âÂŹĂ˘âŹÂ used for Time & Date format controls */
 .rt-seg-toggle {
     display: inline-flex;
+    flex: 0 0 auto;
     border: 1px solid rgba(255, 255, 255, 0.15);
     border-radius: 4px;
     overflow: hidden;
@@ -5740,7 +5741,7 @@ body:has(> #rpg-tracker-agent.rt-detached-panel) #top-settings-holder:has(#right
 }
 
 .rt-cr-time-row #rt-cr-start-date {
-    width: 92px !important;
+    width: 108px !important;
     flex: 0 0 auto;
 }
 

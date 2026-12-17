@@ -5,9 +5,10 @@ import {
     ASI_FEAT_LEVELS,
     LEVEL_UP_SECTION_TAGS,
     extractFocusedTrackerContext,
-    formatXpBlockLine,
+    formatCumulativeXpLine,
     isAsiFeatLevel,
 } from '../../public/scripts/multihog/level-up-contract.js';
+import { formatXpTablePromptBlock, normalizeXpForLevel } from '../../public/scripts/multihog/xp-progression.js';
 
 const checksum = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const fail = (message, code = 'INVALID_LEVEL_UP_INTENT', status = 400) => {
@@ -162,18 +163,17 @@ function formatReferenceDocsBlock(docs) {
 }
 
 function buildPhase1Messages({ intent, focusedContext, playstyleSummary, referenceDocsBlock }) {
-    const targetXpLine = formatXpBlockLine({
-        level: intent.newLevel,
-        currentXp: intent.rolledXp,
-        xpThreshold: intent.nextThreshold,
-    });
+    const targetXpLine = formatCumulativeXpLine(intent.newLevel, intent.currentXp);
     const standardChoice = isAsiFeatLevel(intent.newLevel);
     const systemPrompt = `You are the dedicated Multihog Level-Up Agent. You handle character and party progression in isolation from the Narrator.
 Return ONLY valid JSON matching the requested schema (no markdown fences around the JSON, no extra keys).
 
 <progression_rules>
 Target Transition: Level ${intent.previousLevel} -> Level ${intent.newLevel}
-Target [XP] Line After Rollover: ${targetXpLine}
+XP is cumulative. Keep the earned total intact across single- and multi-level advances. Use the next level's cumulative threshold as the denominator, capped at the Level 20 threshold.
+${formatXpTablePromptBlock()}
+
+Target [XP] Line After Level-Up: ${targetXpLine}
 Standard ASI/Feat Milestone Levels: ${ASI_FEAT_LEVELS.join(', ')} (is Level ${intent.newLevel} a standard ASI/Feat level: ${standardChoice ? 'YES' : 'NO'}).
 
 Compute rule-accurate progression for Level ${intent.newLevel} (or multi-level progression from ${intent.previousLevel} to ${intent.newLevel} if multiple levels were gained):
@@ -214,7 +214,7 @@ ${referenceDocsBlock ? `\n${referenceDocsBlock}` : ''}`;
 
     const userPrompt = `## TRANSITION
 Level ${intent.previousLevel} -> Level ${intent.newLevel}
-Observed [XP]: ${intent.currentXp}/${intent.xpThreshold} -> Post-rollover [XP]: ${targetXpLine}
+Observed [XP]: ${intent.currentXp}/${intent.xpThreshold} -> Updated [XP]: ${targetXpLine}
 
 ## CURRENT CHARACTER & PARTY STATE
 ${focusedContext}
@@ -231,16 +231,15 @@ Return the JSON object now.`;
 }
 
 function buildPhase2Messages({ intent, pending, focusedContext, playstyleSummary, referenceDocsBlock }) {
-    const targetXpLine = formatXpBlockLine({
-        level: pending.targetLevel,
-        currentXp: pending.rolledXp ?? 0,
-        xpThreshold: pending.nextThreshold ?? 2700,
-    });
+    const targetXpLine = formatCumulativeXpLine(pending.targetLevel, pending.currentXp ?? pending.rolledXp);
     const systemPrompt = `You are the dedicated Multihog Level-Up Agent resolving a pending level-up choice (Level ${pending.previousLevel} -> Level ${pending.targetLevel}).
 Return ONLY valid JSON matching the requested schema (no markdown fences around the JSON, no extra keys).
 
 <resolution_rules>
-Target [XP] Line After Rollover: ${targetXpLine}
+XP is cumulative. Keep the earned total intact across single- and multi-level advances. Use the next level's cumulative threshold as the denominator, capped at the Level 20 threshold.
+${formatXpTablePromptBlock()}
+
+Target [XP] Line After Level-Up: ${targetXpLine}
 1. Inspect the player's message carefully:
    - If the player is asking a clarifying question about their options, feats, ability scores, or rules instead of committing a final build choice:
      - Set \`resolved: false\`.
@@ -300,6 +299,7 @@ export function buildLevelUpPayload(intent, _values, _main, { database, scope = 
     inputRevisions.levelUpDocs = checksum(docs.map(doc => ({ id: doc.id, scope: doc.scope, title: doc.title, updatedAt: doc.updatedAt })));
 
     if (intent.kind === 'level-up') {
+        const { xp, nextLevelXp } = normalizeXpForLevel(intent.newLevel, intent.currentXp);
         const messages = buildPhase1Messages({ intent, focusedContext, playstyleSummary, referenceDocsBlock });
         return {
             messages,
@@ -314,8 +314,8 @@ export function buildLevelUpPayload(intent, _values, _main, { database, scope = 
                 resultContract: 'level-up-v1',
                 targetLevel: intent.newLevel,
                 previousLevel: intent.previousLevel,
-                rolledXp: intent.rolledXp,
-                nextThreshold: intent.nextThreshold,
+                rolledXp: xp,
+                nextThreshold: nextLevelXp,
                 jsonSchema: LEVEL_UP_PHASE1_SCHEMA,
             },
         };
@@ -325,6 +325,7 @@ export function buildLevelUpPayload(intent, _values, _main, { database, scope = 
     if (!pending || typeof pending !== 'object') {
         throw new MultihogStateError('No pending level-up exists for this campaign.', 'PENDING_LEVEL_UP_REQUIRED', 409);
     }
+    const { xp, nextLevelXp } = normalizeXpForLevel(pending.targetLevel, pending.currentXp ?? pending.rolledXp);
     const messages = buildPhase2Messages({ intent, pending, focusedContext, playstyleSummary, referenceDocsBlock });
     return {
         messages,
@@ -339,8 +340,8 @@ export function buildLevelUpPayload(intent, _values, _main, { database, scope = 
             resultContract: 'level-up-resolve-v1',
             targetLevel: Number(pending.targetLevel),
             previousLevel: Number(pending.previousLevel),
-            rolledXp: Number(pending.rolledXp ?? 0),
-            nextThreshold: Number(pending.nextThreshold ?? 2700),
+            rolledXp: xp,
+            nextThreshold: nextLevelXp,
             jsonSchema: LEVEL_UP_PHASE2_SCHEMA,
         },
     };

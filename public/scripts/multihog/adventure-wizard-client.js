@@ -1,3 +1,4 @@
+import { DEFAULT_CALENDAR_DATE, normalizeCalendarDate } from './calendar-date.js';
 import { generateUuid } from './uuid.js';
 import { multihogFetch } from './api-fetch.js';
 import { getChatIdentity } from '../chat-state-client.js';
@@ -255,7 +256,7 @@ export function buildInitialTimeBlock(scheduler = {}) {
     const isCalendar = Boolean(scheduler?.useDdMmYyFormat);
     const is24h = Boolean(scheduler?.use24hTime);
     const startDateVal = isCalendar
-        ? (scheduler?.initialDate && scheduler.initialDate !== 'Day 1' ? String(scheduler.initialDate).trim() : '01/01/2026')
+        ? (normalizeCalendarDate(scheduler?.initialDate) ?? DEFAULT_CALENDAR_DATE)
         : 'Day 1';
     const startTimeVal = String(scheduler?.initialTime || (is24h ? '08:00' : '08:00 AM')).trim();
     return `[TIME]\nLast Rest: N/A\nCurrent Time: ${startTimeVal}, ${startDateVal}\n[/TIME]`;

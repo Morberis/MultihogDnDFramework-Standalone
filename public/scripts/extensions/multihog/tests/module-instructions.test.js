@@ -36,7 +36,7 @@ describe('module instruction builders', () => {
         expect(buildNpcInstruction(225, 135, false, settings)).toContain('PrivateCustomSection');
         expect(buildLocInstruction(settings)).toContain('PrivateCustomSection');
         expect(buildFacInstruction(settings)).toContain('PrivateCustomSection');
-        expect(buildLocInstruction(settings)).toContain('DD/MM/YYYY');
+        expect(buildLocInstruction(settings)).toContain('DD MMM YYYY');
     });
     it('does not use a late-bound settings reader or dynamic factory instruction getters', () => {
         const source = readFileSync(new URL('../src/state/module-instructions.js', import.meta.url), 'utf8');
@@ -241,8 +241,8 @@ describe('shipped prompt fingerprint', () => {
 
         const legacyCalendarSnapshot = structuredClone(buildBundledPromptsSnapshot());
         legacyCalendarSnapshot.lorebook.modules.npc.instruction = legacyCalendarSnapshot.lorebook.modules.npc.instruction
-            .replace('Day 1', '01/01/2026')
-            .replaceAll('Day N', 'DD/MM/YYYY');
+            .replace('Day 1', '01 Jan 2026')
+            .replaceAll('Day N', 'DD MMM YYYY');
         expect(computeBundledPromptsFingerprintForSnapshot(legacyCalendarSnapshot)).toBe(fingerprint);
 
         const legacyClockSnapshot = structuredClone(buildBundledPromptsSnapshot());

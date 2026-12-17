@@ -1,3 +1,4 @@
+import { CALENDAR_DATE_PATTERN, CAMPAIGN_DATE_PATTERN, CALENDAR_EPOCH, MILLISECONDS_PER_DAY, parseCalendarDate, normalizeCalendarDates } from '../../multihog/calendar-date.js';
 /**
  * memo-processor.js — Multihog D&D Framework
  * Pure text/logic utilities for memo management and state model context assembly.
@@ -196,12 +197,12 @@ export function extractCurrentTimeStr(timeBlockContent) {
     const lines = timeBlockContent.split('\n').map(l => l.trim()).filter(Boolean);
     const timeLine = lines.find(line => !line.toLowerCase().startsWith('last rest:'));
     if (!timeLine) return '';
-    return timeLine.replace(/^(?:current\s+)?time:\s*/i, '').trim();
+    return normalizeCalendarDates(timeLine.replace(/^(?:current\s+)?time:\s*/i, '').trim());
 }
 
 /** Replace the current-time line inside a [TIME] block, preserving Last Rest. */
 export function replaceMemoCurrentTime(memo, timeLabel) {
-    const label = String(timeLabel || '').trim();
+    const label = normalizeCalendarDates(String(timeLabel || '').trim());
     const source = String(memo || '');
     if (!label) return source;
     if (!/\[TIME\]/i.test(source)) {
@@ -239,7 +240,7 @@ export function isRestTimeUnset(str) {
 
 /**
  * Converts in-world time strings to a comparable numeric value (minutes since Day 1/epoch date, 00:00).
- * Expected formats: "08:00 AM, Day 1", "08:00 AM, 01/01/2026", "Day 4", "10:00 PM"
+ * Expected formats: "08:00 AM, Day 1", "08:00 AM, 01 Jan 2026", "Day 4", "10:00 PM"
  * @param {string} str 
  * @returns {number|null} Minutes since epoch, or null when the string has no parseable date/time.
  */
@@ -249,25 +250,15 @@ export function parseInWorldTime(str) {
         str = extractCurrentTimeStr(str);
     }
     if (isRestTimeUnset(str)) return null;
-    const ddmmyyMatch = str.match(/\b(\d{1,2})\/(\d{1,2})\/(\d+)\b/);
+    const calendarMatch = str.match(new RegExp(CALENDAR_DATE_PATTERN, 'i'));
+    const calendarDate = calendarMatch ? parseCalendarDate(calendarMatch[0]) : null;
+    if (calendarMatch && !calendarDate) return null;
     const dayMatch = str.match(/(?:Day|D)\s*(\d+)/i);
     const timeMatch = str.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
     
     let d = 1;
-    if (ddmmyyMatch) {
-        const dd = parseInt(ddmmyyMatch[1], 10);
-        const mm = parseInt(ddmmyyMatch[2], 10);
-        let yy = parseInt(ddmmyyMatch[3], 10);
-        if (yy < 100) yy += 2000;
-
-        // Fixed ancient epoch: 0001-01-01 — independent of any user config.
-        // All reasonable calendar years (500–9999 AD) map to large positive numbers.
-        const dateObj = new Date(0, 0, 1);
-        dateObj.setFullYear(yy, mm - 1, dd);
-        const epochObj = new Date(0, 0, 1);
-        epochObj.setFullYear(1, 0, 1);
-        const diffDays = Math.round((dateObj - epochObj) / (1000 * 60 * 60 * 24));
-        d = diffDays + 1;
+    if (calendarDate) {
+        d = (calendarDate.getTime() - CALENDAR_EPOCH) / MILLISECONDS_PER_DAY + 1;
     } else if (dayMatch) {
         d = parseInt(dayMatch[1], 10);
     }
@@ -283,7 +274,7 @@ export function parseInWorldTime(str) {
         }
     }
     
-    if (!ddmmyyMatch && !dayMatch && !timeMatch) return null;
+    if (!calendarDate && !dayMatch && !timeMatch) return null;
     return (d - 1) * 1440 + h * 60 + m;
 }
 
@@ -921,7 +912,7 @@ export function benchedPartyEntries(memo) {
             || entry.lines[0]?.match(/:\s*(Benched\b.*)$/i)?.[1] || '';
         const task = status.match(/^Benched(?:\s*\((.*)\)|\s*[—–-]\s*(.*))$/i);
         const reason = (task?.[1] || task?.[2] || '')
-            .replace(/^(?:(?:\d{1,2}:\d{2}(?:\s*[AP]M)?\s*,\s*)?(?:Day\s+\d+|\d{1,2}\/\d{1,2}\/\d{2,4})(?:\s*,\s*\d{1,2}:\d{2}(?:\s*[AP]M)?)?|unknown time)(?:\s*,\s*|$)/i, '');
+            .replace(new RegExp(String.raw`^(?:(?:\d{1,2}:\d{2}(?:\s*[AP]M)?\s*,\s*)?${CAMPAIGN_DATE_PATTERN}(?:\s*,\s*\d{1,2}:\d{2}(?:\s*[AP]M)?)?|unknown time)(?:\s*,\s*|$)`, 'i'), '');
         return { ...entry, task: stripBenchEta(reason) };
     });
 }
@@ -1021,7 +1012,7 @@ export function hydratePartyRelocationStats(priorMemo, mergedMemo, { debugMode =
  */
 export function memoForTrackerContext(memo, policy = {}) {
     const activeMemo = stripResolvedCombatantsFromMemo(memo || '');
-    return compactBenchedPartyForContext(stripCompletedQuestsFromMemo(activeMemo), policy);
+    return compactBenchedPartyForContext(normalizeCalendarDates(stripCompletedQuestsFromMemo(activeMemo)), policy);
 }
 
 /**
@@ -1043,7 +1034,7 @@ export function memoForGmContext(memo, policy = {}) {
     const noMarkers = stripped
         .replace(/\(\([^)]*\)\)/g, '')
         .replace(/ {2,}/g, ' ');
-    return compactBenchedPartyForContext(noMarkers, { ...policy, gm: true });
+    return compactBenchedPartyForContext(normalizeCalendarDates(noMarkers), { ...policy, gm: true });
 }
 
 // ── Legacy quest text format ───────────────────────────────────────────────────
@@ -1157,8 +1148,8 @@ export function parseQuestsFromText(text) {
             status:                 getField('STATUS') || 'active',
             giver_name:             giverName,
             giver_location:         giverLoc,
-            accepted_time:          getField('ACCEPTED'),
-            deadline_time:          getField('DEADLINE'),
+            accepted_time:          normalizeCalendarDates(getField('ACCEPTED')),
+            deadline_time:          normalizeCalendarDates(getField('DEADLINE')),
             emergent:               emergent || undefined,
             type:                   emergent ? 'emergent' : undefined,
             // Emergent/self-imposed: no NPC expects completion → never store a coeff
@@ -1186,8 +1177,8 @@ export function serializeQuestsToText(quests, { questsFrustration = false, curre
         const emergent = isEmergentQuest(q);
         if (emergent) lines.push(`  TYPE: emergent`);
         lines.push(`  GIVER: ${q.giver_name} @ ${q.giver_location}`);
-        if (q.accepted_time)          lines.push(`  ACCEPTED: ${q.accepted_time}`);
-        if (q.deadline_time)          lines.push(`  DEADLINE: ${q.deadline_time}`);
+        if (q.accepted_time)          lines.push(`  ACCEPTED: ${normalizeCalendarDates(q.accepted_time)}`);
+        if (q.deadline_time)          lines.push(`  DEADLINE: ${normalizeCalendarDates(q.deadline_time)}`);
         // Only NPC-given quests carry a frustration coefficient
         if (!emergent && q.frustration_coefficient != null)
                                       lines.push(`  FRUSTRATION_COEFF: ${q.frustration_coefficient}`);
@@ -1327,7 +1318,8 @@ export function reconcileTrackerMemo(memoText, existingQuests = [], { checkDeadl
             return quest;
         });
     }
-    let memo = stripArchivedQuestsFromMemo(memoText);
+    let memo = stripArchivedQuestsFromMemo(memoText)
+        .replace(/\[TIME\][\s\S]*?\[\/TIME\]/gi, normalizeCalendarDates);
     const match = memo.match(/\[QUESTS\]([\s\S]*?)\[\/QUESTS\]/i);
     if (deadlineChanged || match?.[1]?.trim().startsWith('QUEST:')) memo = writeQuestsToMemo(quests, memo, { questsFrustration });
     return { memo, quests };

@@ -1,3 +1,4 @@
+import { normalizeCalendarDates } from '../../public/scripts/multihog/calendar-date.js';
 import { generationSettings } from './generation-settings.js';
 import { MULTIHOG_COMPONENTS } from '../../public/scripts/multihog/schema-registry.js';
 import { getJobGenerationRun } from './derived-rebuild.js';
@@ -19,7 +20,7 @@ import { buildRelationshipEffects } from './relationship-effects.js';
 import { getNpcRelationshipMax } from '../../public/scripts/extensions/multihog/src/state/relationship-math.js';
 import { buildStateTrackerRelationshipCommandInstruction, getRelationshipUpdateMode, RELATIONSHIP_UPDATE_MODES }
     from '../../public/scripts/extensions/multihog/src/state/relationship-prompts.js';
-import { detectLevelUpTrigger } from '../../public/scripts/multihog/level-up-contract.js';
+import { detectLevelUpTrigger, normalizeTrackerMemoXp } from '../../public/scripts/multihog/level-up-contract.js';
 
 export const STATE_TRACKER_JOB_KIND = 'state-tracker';
 export const STATE_TRACKER_LEASE_MS = 3 * 60 * 1000;
@@ -82,6 +83,7 @@ export function composeStateTrackerMessages(repository, chats, run) {
             getNpcRelationshipMax(settings), false, settings.npcRelationshipStateTrackerPrompt);
         systemPrompt += '\n\nA qualifying relationship award counts as a change. If only relationships changed, output the [RELATIONS] block by itself.';
     }
+    if (settings.useDdMmYyFormat) systemPrompt = normalizeCalendarDates(systemPrompt.replace(/DD\/MM\/YYYY/gi, 'DD MMM YYYY'));
     const direct = text(settings.stateTrackerDirectPrompt);
     const economyAnchor = text(settings.economyAnchor);
     const history = turnLines(chats, run).join('\n\n') || '(no committed turn text)';
@@ -104,7 +106,7 @@ export function composeStateTrackerMessages(repository, chats, run) {
         trackerDocument,
         messages: [
             { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
+            { role: 'user', content: settings.useDdMmYyFormat ? normalizeCalendarDates(userPrompt) : userPrompt },
         ],
     };
 }
@@ -222,7 +224,7 @@ export async function executeStateTrackerJob({
         combatDefeatedUi: composed.trackerDocument.value.combatDefeatedUi || [] });
     const reconciled = reconcileTrackerMemo(merge.memo,
         composed.quests, { ...composed.memoPolicy, checkDeadlines: true });
-    const merged = reconciled.memo;
+    const merged = normalizeTrackerMemoXp(reconciled.memo);
     const tracker = composed.trackerDocument;
     const priorMemo = String(tracker.value.currentMemo || '').trim();
     const operations = [];
@@ -239,7 +241,8 @@ export async function executeStateTrackerJob({
     const relationships = buildRelationshipEffects(tracker.value, commands,
         lore?.catalog?.({ scopeId: composed.scopeId }) || [], composed.relationshipSettings);
     operations.push(...relationships.operations);
-    const levelUpTrigger = detectLevelUpTrigger({
+    const isCharacterSetup = run.mode === 'manual' && run.promptSnapshot.manualPlan?.options?.mode === 'character-setup';
+    const levelUpTrigger = isCharacterSetup ? null : detectLevelUpTrigger({
         previousMemo: priorMemo,
         nextMemo: merged,
         lastProcessedLevel: tracker.value.lastProcessedLevel ?? null,

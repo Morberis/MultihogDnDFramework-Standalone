@@ -1,3 +1,4 @@
+import { DEFAULT_CALENDAR_DATE, normalizeCalendarDate } from './calendar-date.js';
 import { getChatIdentity } from '../chat-state-client.js';
 import { readStateComponent } from '../extensions/multihog/src/state/sqlite-state-store.js';
 import { createOwnedPreferenceEditor } from './owned-preference-editor.js';
@@ -16,6 +17,7 @@ export function createCalendarConfiguration({ read = readStateComponent, identit
         fields: { scheduler: CALENDAR_FIELDS }, valid: validCalendarValue }, options),
     report = error => globalThis.toastr?.error(error.message, 'Calendar settings were not saved') } = {}) {
     const bindings = new WeakMap(), roots = new Set(), nodeBindings = new WeakMap(), reported = new WeakSet();
+    const committedDates = new WeakMap();
     let editor;
     const fail = error => {
         if (error && typeof error === 'object') { if (reported.has(error)) return; reported.add(error); }
@@ -34,8 +36,15 @@ export function createCalendarConfiguration({ read = readStateComponent, identit
                 if (kind === 'checkbox') node.checked = Boolean(values[key]);
                 else if (kind === 'button') node.classList.toggle('active', node.dataset.value === (values[key] ? on : key === 'use24hTime' ? '12' : 'day'));
                 else {
-                    if (!editor?.isCurrent() || !editor.hasPending(key)) node.value = String(values[key] ?? (key === 'initialDate' ? 'Day 1' : '08:00 AM'));
-                    if (key === 'initialDate') node.style.display = values.useDdMmYyFormat ? 'inline-block' : 'none';
+                    if (!editor?.isCurrent() || !editor.hasPending(key)) {
+                        node.value = key === 'initialDate'
+                            ? normalizeCalendarDate(values.initialDate) ?? DEFAULT_CALENDAR_DATE
+                            : String(values.initialTime ?? '08:00 AM');
+                    }
+                    if (key === 'initialDate') {
+                        if (!editor?.isCurrent() || !editor.hasPending(key)) committedDates.set(node, node.value);
+                        node.style.display = values.useDdMmYyFormat ? 'inline-block' : 'none';
+                    }
                 }
             }
         }
@@ -54,10 +63,34 @@ export function createCalendarConfiguration({ read = readStateComponent, identit
         for (const { node, key, kind, on } of nodes) {
             const existing = nodeBindings.get(node);
             if (existing) { existing.count++; listeners.push(() => existing.release()); continue; }
-            const event = kind === 'button' ? 'click' : kind === 'text' ? 'input' : 'change';
+            const event = kind === 'button' ? 'click' : key === 'initialDate' ? 'blur' : kind === 'text' ? 'input' : 'change';
+            let dateOwner;
+            const captureDateOwner = () => {
+                if (!node.disabled) dateOwner = owner();
+            };
             const listener = () => {
                 try {
-                    if (kind === 'text') owner().stage({ [key]: node.value.trim() }, 600);
+                    if (key === 'initialDate') {
+                        const captured = dateOwner;
+                        dateOwner = undefined;
+                        if (node.disabled || (captured && !captured.isCurrent())) {
+                            refresh();
+                            return;
+                        }
+                        const date = normalizeCalendarDate(node.value);
+                        if (!date) {
+                            node.value = committedDates.get(node);
+                            fail(new Error('Enter a valid calendar date, such as 01 Jan 2026.'));
+                            return;
+                        }
+                        if (date === committedDates.get(node) && (!editor?.isCurrent() || !editor.hasPending(key))) {
+                            node.value = date;
+                            return;
+                        }
+                        node.value = date;
+                        committedDates.set(node, date);
+                        (captured ?? owner()).stage({ initialDate: date }, 600);
+                    } else if (kind === 'text') owner().stage({ [key]: node.value.trim() }, 600);
                     else {
                         const enabled = kind === 'checkbox' ? node.checked : node.dataset.value === on;
                         refresh();
@@ -65,8 +98,22 @@ export function createCalendarConfiguration({ read = readStateComponent, identit
                     }
                 } catch (error) { fail(error); }
             };
+            const enter = event => {
+                if (event.key !== 'Enter' || event.isComposing) return;
+                event.preventDefault();
+                node.blur();
+            };
+            if (key === 'initialDate') {
+                node.addEventListener('focus', captureDateOwner);
+                node.addEventListener('keydown', enter);
+            }
             const binding = { count: 1, release() {
-                if (--binding.count === 0) { node.removeEventListener(event, listener); nodeBindings.delete(node); }
+                if (--binding.count === 0) {
+                    node.removeEventListener(event, listener);
+                    node.removeEventListener('focus', captureDateOwner);
+                    node.removeEventListener('keydown', enter);
+                    nodeBindings.delete(node);
+                }
             } };
             nodeBindings.set(node, binding); node.addEventListener(event, listener); listeners.push(() => binding.release());
         }

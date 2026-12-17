@@ -1,3 +1,4 @@
+import { CAMPAIGN_DATE_PATTERN } from '../../public/scripts/multihog/calendar-date.js';
 import { prepareLorebookRewrite, validateLorebookConsolidation } from './lorebook-mutation-policy.js';
 import { MultihogStateError } from './errors.js';
 import { lorebookVisibleContent } from './lorebook-agent-context.js';
@@ -40,7 +41,7 @@ export function prepareLorebookCleanup({ args, candidates, catalog, lore, readId
         return { ...row, content: read?.entry?.content || '', fields: read?.fields || [], hasMap: Boolean(read?.hasMap) };
     };
     const anchored = (rows, content) => {
-        const anchors = rows.flatMap(row => row.content.match(/\[(?:Day\s+\d+|\d{1,2}\/\d{1,2}\/\d{2,4})[^\]\n]*\]/gi) || []);
+        const anchors = rows.flatMap(row => row.content.match(new RegExp(String.raw`\[${CAMPAIGN_DATE_PATTERN}[^\]\n]*\]`, 'gi')) || []);
         if (anchors.length && !anchors.some(anchor => content.includes(anchor))) invalid('Cleanup must retain an original in-world time anchor.');
         if (!content.trim()) invalid('Cleanup cannot erase an entry.');
         return content;

@@ -131,6 +131,25 @@ describe('server-owned Level-Up Agent pipeline', () => {
         return result;
     }
 
+    test('commits normalized opening XP for the player and party', () => {
+        const tracker = multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER);
+        multihog.commitComponent({
+            scope: 'campaign',
+            scopeId: chat.chatId,
+            component: MULTIHOG_COMPONENTS.TRACKER,
+            expectedRevision: tracker.revision,
+            mutationId: 'seed-opening-xp',
+            operations: [{
+                type: 'set',
+                path: 'currentMemo',
+                value: '[XP]Level: 4 | XP: 0/300[/XP]\n[PARTY]Lyra: 21/21 HP\nLevel: 4 | XP: 500/300[/PARTY]',
+            }],
+        });
+        const saved = multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER);
+        expect(saved.value.currentMemo).toContain('[XP]\nLevel: 4 | XP: 2,700/6,500\n[/XP]');
+        expect(saved.value.currentMemo).toContain('Lyra: 21/21 HP\nLevel: 4 | XP: 2,700/6,500');
+    });
+
     test('State Tracker deterministically detects [XP] threshold crossings and level increases without double-firing', async () => {
         const result = await finalizeTrackerTurn(
             '[XP]\nLevel: 2 | XP: 700/900\n[/XP]\n\n[CHARACTER]\nAlden (Fighter): 20/20 HP\n[/CHARACTER]',
@@ -141,7 +160,7 @@ describe('server-owned Level-Up Agent pipeline', () => {
         expect(trackerJob.output.levelUpTrigger).toMatchObject({
             previousLevel: 2,
             newLevel: 3,
-            rolledXp: 150,
+            rolledXp: 1050,
             nextThreshold: 2700,
         });
 

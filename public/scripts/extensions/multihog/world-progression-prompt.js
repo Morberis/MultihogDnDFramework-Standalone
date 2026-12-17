@@ -1,3 +1,4 @@
+import { normalizeCalendarDates } from '../../multihog/calendar-date.js';
 /** Dedicated default prompt for location-centric macro simulation. */
 export const DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT = `You are the World Progression Engine, a macro simulator for an RPG world's off-screen development.
 
@@ -23,7 +24,10 @@ You receive dossiers for designated locations for context and continuity. Treat 
 export function composeWorldProgressionSystemPrompt(settings, periodLabel, instruction = '', drift = []) {
     let prompt = String(settings.worldProgressionSystemPrompt || DEFAULT_WORLD_PROGRESSION_SYSTEM_PROMPT)
         .replace(/\{periodLabel\}/g, periodLabel).replace(/\{wordTarget\}/g, '600');
-    if (settings.useDdMmYyFormat) prompt += '\n\n## DATE FORMAT RULE\nUse DD/MM/YYYY for calendar dates, never MM/DD/YYYY.';
+    if (settings.useDdMmYyFormat) {
+        prompt = normalizeCalendarDates(prompt.replace(/DD\/MM\/YYYY/gi, 'DD MMM YYYY'));
+        prompt += '\n\n## DATE FORMAT RULE\nUse DD MMM YYYY for calendar dates (e.g. 01 Jan 2026).';
+    }
     prompt += `\n\n## LOCATION-CENTRIC RUNTIME CONTRACT (AUTHORITATIVE)
 - Use one "## <Location Name>" heading per designated location with exact spelling, then one "## Wider Currents". Use only these headings.
 - Each section is 1–2 short paragraphs, with a 120-word maximum per location and a 130-word maximum for Wider Currents.

@@ -66,7 +66,7 @@ describe('derived managed Main', () => {
     it('preserves the footer and applies only configured date/time formatting', () => {
         expect(buildManagedMainPrompt(raw)).toContain('Day [X], [HH:MM AM/PM]');
         expect(buildManagedMainPrompt(raw, { use24hTime: true, useDdMmYyFormat: true }))
-            .toContain('[DD/MM/YYYY], [HH:MM] (24-hour clock, NO AM/PM)');
+            .toContain('[DD MMM YYYY], [HH:MM] (24-hour clock, NO AM/PM)');
     });
 
     it('derives hybrid RNG from committed combat state without a prompt rewrite', () => {

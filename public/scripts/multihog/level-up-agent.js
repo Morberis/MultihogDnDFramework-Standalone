@@ -210,8 +210,7 @@ export async function runLevelUpAgent({
         if (!result.requiresChoice) {
             const nextMemo = applyLevelUpMemoSections(priorMemo, result.updatedMemoSections, {
                 newLevel: trigger.newLevel,
-                rolledXp: trigger.rolledXp,
-                nextThreshold: trigger.nextThreshold,
+                rolledXp: trigger.currentXp,
             });
             const lastDelta = computeDelta(priorMemo, nextMemo);
             await commit({
@@ -392,8 +391,7 @@ export async function resolvePendingLevelUp({
             const priorMemo = String(latestTracker.value?.currentMemo || '');
             const nextMemo = applyLevelUpMemoSections(priorMemo, result.updatedMemoSections, {
                 newLevel: pending.targetLevel,
-                rolledXp: pending.rolledXp,
-                nextThreshold: pending.nextThreshold,
+                rolledXp: pending.currentXp ?? pending.rolledXp,
             });
             const lastDelta = computeDelta(priorMemo, nextMemo);
             await commit({

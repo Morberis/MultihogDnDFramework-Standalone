@@ -7,6 +7,7 @@ vi.mock('../portrait-storage.js', () => ({
     lookupCustomPortraitSrc: () => '',
 }));
 
+import { normalizeTrackerMemoXp } from '../../../multihog/level-up-contract.js';
 import { blockToItems, renderBottomXpBar, renderMemoAsCards, renderTabModeView } from '../renderer.js';
 
 const memo = `[XP]
@@ -51,7 +52,7 @@ describe('bottom XP bar', () => {
     });
 
     it('renders segment-based bar fill widths while preserving cumulative numeric labels', () => {
-        const freshLevel4Legacy = renderBottomXpBar('[XP]\nLevel: 4 | XP: 2,700/6,500\n[/XP]');
+        const freshLevel4Legacy = renderBottomXpBar(normalizeTrackerMemoXp('[XP]\nLevel: 4 | XP: 0/6,500\n[/XP]'));
         expect(freshLevel4Legacy).toContain('width:0.0%');
         expect(freshLevel4Legacy).toContain('XP: <span class="rt-xp-current">2,700</span> / <span class="rt-xp-max">6,500</span>');
 
@@ -70,6 +71,11 @@ describe('bottom XP bar', () => {
 
         const underflow = renderBottomXpBar('[XP]\nLevel: 4 | XP: 2,000/6,500\n[/XP]');
         expect(underflow).toContain('width:0.0%');
+
+        const maxLevel = renderBottomXpBar(normalizeTrackerMemoXp('[XP]\nLevel: 20 | XP: 360,000/64,000\n[/XP]'));
+        expect(maxLevel).toContain('width:100.0%');
+        expect(maxLevel).toContain('data-xp-current="360000"');
+        expect(maxLevel).toContain('data-xp-max="355000"');
 
         const markerHtml = blockToItems('CUSTOM', '((XB)) Level 4: 4,600/6,500 XP').join('');
         expect(markerHtml).toContain('width:50.0%');

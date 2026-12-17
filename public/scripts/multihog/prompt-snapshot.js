@@ -1,3 +1,5 @@
+import { formatCumulativeXpLine, parseXpBlock } from './level-up-contract.js';
+import { normalizeCalendarDates } from './calendar-date.js';
 ﻿/**
  * First-party Narrator prompt composer.
  *
@@ -251,7 +253,7 @@ function formatQuests(memo) {
     return body ? `[QUESTS]\n${body}\n[/QUESTS]` : '';
 }
 
-function footerReminder(settings, snapshot) {
+function footerReminder(settings, snapshot, memo) {
     const library = Array.isArray(settings.customSyspromptLibrary) ? settings.customSyspromptLibrary : [];
     const override = library.find(item => item.origin === 'unlocked_base'
         && item.baseTag === 'end_of_output_footer'
@@ -266,17 +268,19 @@ function footerReminder(settings, snapshot) {
 *(Status: [HP]) | (XP: [current]/[next level]) | (Location: [Main, Sub, Sub-sub, etc])*
 *Level [X] | [HH:MM AM/PM], Day [X]*`;
         if (settings.use24hTime) inner = inner.replace(/\[HH:MM AM\/PM\]/g, '[HH:MM] (24-hour clock, NO AM/PM)');
-        if (settings.useDdMmYyFormat) inner = inner.replace(/Day\s+\[X\]/g, '[DD/MM/YYYY]');
+        if (settings.useDdMmYyFormat) inner = normalizeCalendarDates(inner.replace(/Day\s+\[X\]|DD\/MM\/YYYY/gi, match => /^day/i.test(match) ? '[DD MMM YYYY]' : 'DD MMM YYYY'));
     }
     const afterWith = inner.match(/\bwith\b\s*:?\s*([\s\S]*)/i);
     const format = text(afterWith?.[1]);
     if (!format) return '';
     const userCount = chatPayloads(snapshot).filter(message => message.is_user).length;
     if (userCount > 1) return '';
+    const xp = parseXpBlock(memo);
+    const xpReminder = xp ? `\nCopy the opening level and XP into the footer from this tracker value: ${formatCumulativeXpLine(xp.level, xp.currentXp)}.` : '';
     return expandPromptMacros(`<end_of_output_footer>
 [CRITICAL — MANDATORY END-OF-OUTPUT FOOTER (REQUIRED ON THIS OPENING/FIRST MESSAGE)]
 Do NOT stop after the narrative or <choices>. Your response is INCOMPLETE unless the absolute final two lines of your output match this exact format (placed AFTER </choices> if <choices> is present):
-${format}
+${format}${xpReminder}
 </end_of_output_footer>`, snapshot);
 }
 
@@ -353,7 +357,7 @@ export function composePromptContributions(snapshot, options = {}) {
     if (enabled && memo) {
         add('memo', `${STATE_MEMO_INJECT_PREAMBLE}\n\n## TRACKER STATE 0 (Current)\n${memoForPrompt(memo, { ...settings, overdueBenchNames: source.overdueBenchNames })}`);
         if (settings.syspromptModules?.quests !== false) add('quests', formatQuests(memo));
-        add('footer-reminder', footerReminder(settings, source));
+        add('footer-reminder', footerReminder(settings, source, memo));
     }
     add('maps', formatMaps(source, settings));
     if (!source.skipWIAN && (isLorebookAgentRuntimeActive(settings) || loreEntries(source).length)) {

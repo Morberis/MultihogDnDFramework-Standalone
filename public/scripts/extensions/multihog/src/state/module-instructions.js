@@ -37,7 +37,7 @@ export function buildNpcInstruction(majorWords = 225, minorWords = 135, ignoreLi
 
 ${creationGuidance}
 
-${sectionsTemplate}` : `IMPORTANT: The Description field inside the [[ ]] tags MUST start directly with the [CORE] tag. Do NOT prepend any timestamps, dates, or other text before the [CORE] tag under any circumstances (e.g. do NOT write "[4:47 PM, ${useDdMmYy ? '01/01/2026' : 'Day 1'}] [CORE]" or "[${useDdMmYy ? 'DD/MM/YYYY' : 'Day X'}, HH:MM] [CORE]"). The very first character of the Description MUST be the "[" of the "[CORE]" tag. Wrap the identity sections (${sectionsList}) inside a single \`[CORE]\` and \`[/CORE]\` tag block.
+${sectionsTemplate}` : `IMPORTANT: The Description field inside the [[ ]] tags MUST start directly with the [CORE] tag. Do NOT prepend any timestamps, dates, or other text before the [CORE] tag under any circumstances (e.g. do NOT write "[4:47 PM, ${useDdMmYy ? '01 Jan 2026' : 'Day 1'}] [CORE]" or "[${useDdMmYy ? 'DD MMM YYYY' : 'Day X'}, HH:MM] [CORE]"). The very first character of the Description MUST be the "[" of the "[CORE]" tag. Wrap the identity sections (${sectionsList}) inside a single \`[CORE]\` and \`[/CORE]\` tag block.
 
 ${NPC_CREATION_GUIDANCE}
 
@@ -45,7 +45,7 @@ ${NPC_CREATION_GUIDANCE}
 ${sectionsTemplate}
 [/CORE]
 
-After the [/CORE] block, append timestamped narrative updates as usual ([${useDdMmYy ? 'DD/MM/YYYY' : 'Day X'}, HH:MM] ...).`;
+After the [/CORE] block, append timestamped narrative updates as usual ([${useDdMmYy ? 'DD MMM YYYY' : 'Day X'}, HH:MM] ...).`;
 
     let instruction = `Significant named characters the party interacts with (do NOT record every random enemy or nameless bartender, only characters who are significant). A creature's class/tier label (e.g. "Skeleton," "Bandit," "Guard Captain") is not itself a name, and having [COMBAT] stats or being the party's current opponent is not, by itself, evidence of significance — that comes from being treated as a recurring individual with motive, backstory, or a stake the story cares about.
 Do NOT create an NPC entry for the player character (controlled by the user) under any circumstances.
@@ -134,8 +134,8 @@ ${coreSections[0] ? coreSections[0].name : 'Appearance'}: A dusty track...
 ${coreSections[1] ? coreSections[1].name : 'Personality'}: A vital artery...
 [/CORE]
 
-The Description MUST start directly with \`[CORE]\`. Do NOT prepend timestamps before the opening tag (e.g. do NOT write "[${useDdMmYy ? '01/01/2026' : 'Day 1'}, 08:00] [CORE]").
-After \`[/CORE]\`, append timestamped deltas when the place changes ([${useDdMmYy ? 'DD/MM/YYYY' : 'Day X'}, HH:MM] ...).
+The Description MUST start directly with \`[CORE]\`. Do NOT prepend timestamps before the opening tag (e.g. do NOT write "[${useDdMmYy ? '01 Jan 2026' : 'Day 1'}, 08:00] [CORE]").
+After \`[/CORE]\`, append timestamped deltas when the place changes ([${useDdMmYy ? 'DD MMM YYYY' : 'Day X'}, HH:MM] ...).
 </CORE_FORMAT>`;
 }
 
@@ -172,7 +172,7 @@ ${coreSections[0] ? coreSections[0].name : 'Appearance'}: A consulting group...
 ${coreSections[1] ? coreSections[1].name : 'Personality'}: Operating professional...
 [/CORE]
 
-The Description MUST start directly with \`[CORE]\`. Do NOT prepend timestamps before the opening tag (e.g. do NOT write "[${useDdMmYy ? '01/01/2026' : 'Day 1'}, 08:00] [CORE]").
-After \`[/CORE]\`, append timestamped chronicle updates/developments ([${useDdMmYy ? 'DD/MM/YYYY' : 'Day X'}, HH:MM] ...).
+The Description MUST start directly with \`[CORE]\`. Do NOT prepend timestamps before the opening tag (e.g. do NOT write "[${useDdMmYy ? '01 Jan 2026' : 'Day 1'}, 08:00] [CORE]").
+After \`[/CORE]\`, append timestamped chronicle updates/developments ([${useDdMmYy ? 'DD MMM YYYY' : 'Day X'}, HH:MM] ...).
 </CORE_FORMAT>`;
 }

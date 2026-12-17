@@ -1239,7 +1239,7 @@ async function renderModuleOrderList(list, version) {
             item.appendChild(pill);
 
             const pillDate = document.createElement('label');
-            pillDate.title = 'Toggle between [Day X] and [DD/MM/YYYY] date format for the time displays and prompts.';
+            pillDate.title = 'Toggle between [Day X] and [DD MMM YYYY] date format for the time displays and prompts.';
             pillDate.style.cssText = 'display:inline-flex; align-items:center; gap:4px; font-size:10px; opacity:0.8; cursor:pointer; user-select:none; margin-right:4px; white-space:nowrap;';
 
             const cbDate = document.createElement('input');
@@ -1248,7 +1248,7 @@ async function renderModuleOrderList(list, version) {
             cbDate.style.cssText = 'margin:0; cursor:pointer;';
 
             const lblDate = document.createElement('span');
-            lblDate.textContent = 'DD/MM/YYYY';
+            lblDate.textContent = 'DD MMM YYYY';
 
             pillDate.appendChild(cbDate);
             pillDate.appendChild(lblDate);

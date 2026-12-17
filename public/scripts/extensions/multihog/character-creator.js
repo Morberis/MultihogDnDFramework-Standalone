@@ -1,3 +1,4 @@
+import { DEFAULT_CALENDAR_DATE, normalizeCalendarDate } from '../../multihog/calendar-date.js';
 import { Popup } from '../../popup.js';
 import { DEFAULT_PC_SECTIONS } from './src/state/schema-sections.js';
 import { readCreatorPreferences, readCharacterCreationConfiguration, readCharacterCreationMemo, setCharacterCreatorPanelOpen } from '../../multihog/character-creator-state.js';
@@ -187,7 +188,7 @@ export function buildCharacterGenerationPrompt(opts) {
 
     const isCalendar = !!s.useDdMmYyFormat;
     const startDateVal = isCalendar
-        ? (s.initialDate && s.initialDate !== 'Day 1' ? s.initialDate : '01/01/2026')
+        ? (normalizeCalendarDate(s.initialDate) ?? DEFAULT_CALENDAR_DATE)
         : 'Day 1';
 
     const mods = s.modules || {};

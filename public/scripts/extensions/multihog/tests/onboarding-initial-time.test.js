@@ -32,6 +32,6 @@ describe('buildOnboardingTimeHint', () => {
 
     it('uses the supplied initial time instead of the hardcoded default', () => {
         expect(buildOnboardingTimeHint('Day 1', '10:45 PM')).toContain('Current Time: 10:45 PM, Day 1');
-        expect(buildOnboardingTimeHint('01/01/2026', '23:15')).toContain('Current Time: 23:15, 01/01/2026');
+        expect(buildOnboardingTimeHint('01/01/2026', '23:15')).toContain('Current Time: 23:15, 01 Jan 2026');
     });
 });

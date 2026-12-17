@@ -1,3 +1,4 @@
+import { normalizeCalendarDates } from './calendar-date.js';
 import { DEFAULT_STOCK_PROMPTS, resolveTimePromptKey } from '../extensions/multihog/constants.js';
 
 const DEFEATED_COMBATANTS_PROMPT_RULE = '- DEFEATED COMBATANTS: Mark defeated enemies as Status: Defeated. Do not omit them from the memo.';
@@ -28,9 +29,9 @@ export function buildModulesInstructionText(settings) {
                 const isFrustration = !!settings.syspromptModules?.questsFrustration;
                 if (settings.useDdMmYyFormat) {
                     p = p
-                        .replace(/Day 1/g, '01/01/2026')
-                        .replace(/Day 4/g, '04/01/2026')
-                        .replace(/Day N/g, 'DD/MM/YYYY');
+                        .replace(/Day 1/g, '01 Jan 2026')
+                        .replace(/Day 4/g, '04 Jan 2026')
+                        .replace(/Day N/g, 'DD MMM YYYY');
                 }
                 if (!isDeadlines) p = p.replace(/\n\s*DEADLINE:.*?\n/g, '\n');
                 if (!isFrustration) {
@@ -59,6 +60,7 @@ export function buildModulesInstructionText(settings) {
                 p = `${p}\n${COMBAT_SIDES_PROMPT_RULE}`;
             }
 
+            if (settings.useDdMmYyFormat) p = normalizeCalendarDates(p.replace(/DD\/MM\/YYYY/gi, 'DD MMM YYYY'));
             modulesText += `- [${key.toUpperCase()}]: ${p}\n`;
         }
     }
@@ -66,7 +68,7 @@ export function buildModulesInstructionText(settings) {
     // Only inject timing anchor on first turn of new campaign (before [TIME] block exists in memo).
     // Once the State Tracker has written the initial [TIME] block, it manages time itself.
     if (settings.initialDate && !settings.currentMemo?.match(/\[TIME\]/i)) {
-        modulesText += `\n### CAMPAIGN TIMING RULES\n- The campaign starting date is ${settings.initialDate}. Ensure the very first [TIME] block and all early timeline entries align with this starting anchor.\n`;
+        modulesText += `\n### CAMPAIGN TIMING RULES\n- The campaign starting date is ${normalizeCalendarDates(settings.initialDate)}. Ensure the very first [TIME] block and all early timeline entries align with this starting anchor.\n`;
     }
 
     const enabledCustomFields = (settings.customFields || []).filter(f => f.enabled && f.tag);

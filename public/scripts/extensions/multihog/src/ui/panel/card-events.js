@@ -1,3 +1,4 @@
+import { DEFAULT_CALENDAR_DATE, normalizeCalendarDate } from '../../../../../multihog/calendar-date.js';
 import { callGenericPopup, POPUP_TYPE } from '../../../../../popup.js';
 import { showCyoaSettingsPopup } from '../../../../../multihog/cyoa-settings-dialog.js';
 import { refreshManagedMain } from '../../../../../multihog/main-prompt-runtime.js';
@@ -374,7 +375,7 @@ export function bindRenderedCardEvents(el, memo, isDetachedContext = false, onRe
             // just read them directly instead of re-deriving from a specific widget.
             const isCalendar = !!creation.useDdMmYyFormat;
             const startDateVal = isCalendar
-                ? (creation.initialDate && creation.initialDate !== 'Day 1' ? creation.initialDate : '01/01/2026')
+                ? (normalizeCalendarDate(creation.initialDate) ?? DEFAULT_CALENDAR_DATE)
                 : 'Day 1';
             const selectedNameInstruction = ` The character's name MUST be "${selectedName}" exactly.`;
             // Gate optional blocks on enabled modules

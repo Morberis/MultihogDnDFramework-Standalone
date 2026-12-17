@@ -414,7 +414,7 @@ describe('first-party prompt composer', () => {
         const baseSnapshot = {
             components: {
                 'global-config': { value: { enabled: true } },
-                tracker: { value: { currentMemo: '[TIME] Dawn [/TIME]' } },
+                tracker: { value: { currentMemo: '[TIME] Dawn [/TIME]\n[XP]Level: 4 | XP: 2,700/6,500[/XP]' } },
             },
             lore: { activeEntries: [{ id: 'LOC:1', category: 'LOCATION', label: 'Ford', content: 'Shallow crossing.' }] },
             chat: { messages: [{ payload: { is_user: true, mes: 'I look around.' } }] },
@@ -441,5 +441,7 @@ describe('first-party prompt composer', () => {
         expect(finalMessage.role).toBe('user');
         expect(finalMessage.content).toMatch(/^Begin the adventure\.\n\n<end_of_output_footer>/);
         expect(finalMessage.content).toContain('placed AFTER </choices>');
+        expect(finalMessage.content).toContain('Level: 4 | XP: 2,700/6,500');
+        expect(finalMessage.content).not.toContain('XP_TABLE');
     });
 });

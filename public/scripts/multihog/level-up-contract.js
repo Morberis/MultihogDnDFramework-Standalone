@@ -1,4 +1,6 @@
-import { XP_LEVEL_THRESHOLDS } from '../extensions/multihog/constants.js';
+import { MAX_XP_LEVEL, clampXpLevel, getNextLevelXp, normalizeXpForLevel } from './xp-progression.js';
+
+export { XP_LEVEL_THRESHOLDS as EXTENDED_XP_THRESHOLDS, getNextLevelXp as xpThresholdForLevel } from './xp-progression.js';
 import { mergeTrackerMemo } from '../extensions/multihog/memo-processor.js';
 
 export const ASI_FEAT_LEVELS = Object.freeze([4, 8, 12, 16, 19]);
@@ -7,13 +9,6 @@ export const LEVEL_UP_MAX_DOC_BYTES = 128 * 1024;
 export const LEVEL_UP_MAX_TOTAL_BYTES = 512 * 1024;
 export const LEVEL_UP_MAX_TOKENS_CAP = 200_000;
 export const LEVEL_UP_SECTION_TAGS = Object.freeze(['XP', 'CHARACTER', 'PARTY', 'ABILITIES', 'SPELLS']);
-
-/** Cumulative XP required to reach each level (index 0 = Level 1 ... index 19 = Level 20). */
-export const EXTENDED_XP_THRESHOLDS = Object.freeze([
-    ...XP_LEVEL_THRESHOLDS,
-    85_000, 100_000, 120_000, 140_000, 165_000,
-    195_000, 225_000, 265_000, 305_000, 355_000,
-]);
 
 const textEncoder = new TextEncoder();
 
@@ -30,18 +25,6 @@ function parseIntString(raw) {
     if (!/^\d+$/.test(cleaned)) return null;
     const parsed = Number.parseInt(cleaned, 10);
     return Number.isSafeInteger(parsed) ? parsed : null;
-}
-
-/**
- * Returns the cumulative XP threshold required to advance from `level` to `level + 1`.
- * Levels >= 20 cap at the Level 20 benchmark.
- * @param {number} level
- * @returns {number}
- */
-export function xpThresholdForLevel(level) {
-    const lvl = Math.max(1, Math.min(20, Number.parseInt(String(level || 1), 10) || 1));
-    if (lvl >= EXTENDED_XP_THRESHOLDS.length) return EXTENDED_XP_THRESHOLDS[EXTENDED_XP_THRESHOLDS.length - 1];
-    return EXTENDED_XP_THRESHOLDS[lvl];
 }
 
 /**
@@ -73,11 +56,12 @@ export function parseXpBlock(memo) {
             const currentXp = parseIntString(totalMatch[1]);
             const xpThreshold = parseIntString(totalMatch[2]);
             const level = parseIntString(totalMatch[3]);
-            if (level && level >= 1 && currentXp !== null && xpThreshold !== null && xpThreshold > 0) {
+            if (level && level >= 1 && currentXp !== null && xpThreshold !== null) {
                 return { level, currentXp, xpThreshold, raw: body };
             }
         }
-        const inlineMatch = line.match(/(?:Level\s*:\s*(\d+)\s*\|?\s*)?XP\s*:\s*([\d,]+)\s*\/\s*([\d,]+)/i);
+        const inlineMatch = line.match(/\bLevel\s+(\d+)\s*:\s*([\d,]+)\s*\/\s*([\d,]+)\s*XP\b/i)
+            ?? line.match(/(?:Level\s*:?\s*(\d+)\s*\|?\s*)?XP\s*:\s*([\d,]+)\s*\/\s*([\d,]+)/i);
         if (inlineMatch) {
             const currentXp = parseIntString(inlineMatch[2]);
             const xpThreshold = parseIntString(inlineMatch[3]);
@@ -86,7 +70,7 @@ export function parseXpBlock(memo) {
                 const levelLine = body.match(/(?:^|\n)\s*Level\s*:\s*(\d+)\b/i);
                 level = levelLine ? parseIntString(levelLine[1]) : null;
             }
-            if (level && level >= 1 && currentXp !== null && xpThreshold !== null && xpThreshold > 0) {
+            if (level && level >= 1 && currentXp !== null && xpThreshold !== null) {
                 return { level, currentXp, xpThreshold, raw: body };
             }
         }
@@ -95,30 +79,22 @@ export function parseXpBlock(memo) {
 }
 
 /**
- * Roll over excess XP cleanly across one or more level thresholds.
- * @param {number} level
- * @param {number} currentXp
- * @param {number} xpThreshold
- * @returns {{ targetLevel: number, rolledXp: number, nextThreshold: number, levelsGained: number }}
+ * Advance across cumulative thresholds while retaining total earned XP.
+ * The rolledXp field retains its existing wire name.
  */
-export function rolloverXp(level, currentXp, xpThreshold) {
-    let targetLevel = Math.max(1, Math.min(20, Number.parseInt(String(level || 1), 10) || 1));
-    let remaining = Math.max(0, Number(currentXp) || 0);
-    let threshold = Number(xpThreshold) > 0 ? Number(xpThreshold) : xpThresholdForLevel(targetLevel);
-    let levelsGained = 0;
-
-    while (targetLevel < 20 && threshold > 0 && remaining >= threshold) {
-        remaining -= threshold;
+export function rolloverXp(level, currentXp) {
+    const startingLevel = clampXpLevel(level);
+    const { xp } = normalizeXpForLevel(startingLevel, currentXp);
+    let targetLevel = startingLevel;
+    while (targetLevel < MAX_XP_LEVEL && xp >= getNextLevelXp(targetLevel)) {
         targetLevel += 1;
-        levelsGained += 1;
-        threshold = xpThresholdForLevel(targetLevel);
     }
 
     return {
         targetLevel,
-        rolledXp: Math.max(0, Math.round(remaining)),
-        nextThreshold: threshold,
-        levelsGained,
+        rolledXp: xp,
+        nextThreshold: getNextLevelXp(targetLevel),
+        levelsGained: targetLevel - startingLevel,
     };
 }
 
@@ -140,11 +116,12 @@ export function detectLevelUpTrigger({
     const prev = parseXpBlock(previousMemo);
 
     const levelIncreased = prev !== null && next.level > prev.level;
-    const thresholdCrossed = next.xpThreshold > 0 && next.currentXp >= next.xpThreshold;
+    const xpThreshold = getNextLevelXp(next.level);
+    const thresholdCrossed = next.level < MAX_XP_LEVEL && next.currentXp >= xpThreshold;
     if (!levelIncreased && !thresholdCrossed) return null;
 
-    const rollover = rolloverXp(next.level, next.currentXp, next.xpThreshold);
-    const targetLevel = Math.min(20, rollover.targetLevel);
+    const rollover = rolloverXp(next.level, next.currentXp);
+    const targetLevel = rollover.targetLevel;
 
     const processedLevel = Number.isInteger(lastProcessedLevel) && lastProcessedLevel >= 1
         ? lastProcessedLevel
@@ -168,7 +145,7 @@ export function detectLevelUpTrigger({
         previousLevel,
         newLevel: targetLevel,
         currentXp: next.currentXp,
-        xpThreshold: next.xpThreshold,
+        xpThreshold,
         rolledXp: rollover.rolledXp,
         nextThreshold: rollover.nextThreshold,
         triggerReason,
@@ -179,6 +156,34 @@ export function detectLevelUpTrigger({
 export function formatXpBlockLine({ level, currentXp, xpThreshold }) {
     const fmt = n => Math.max(0, Math.round(Number(n) || 0)).toLocaleString('en-US');
     return `Level: ${level} | XP: ${fmt(currentXp)}/${fmt(xpThreshold)}`;
+}
+
+/** Format the authoritative cumulative XP line for a numeric level. */
+export function formatCumulativeXpLine(level, rawXp) {
+    const { xp, nextLevelXp } = normalizeXpForLevel(level, rawXp);
+    return formatXpBlockLine({ level: clampXpLevel(level), currentXp: xp, xpThreshold: nextLevelXp });
+}
+
+/** Normalize player XP and any explicit level/XP fields in party sheets. */
+export function normalizeTrackerMemoXp(memo) {
+    if (typeof memo !== 'string') return memo;
+    const playerXp = parseXpBlock(memo);
+    if (playerXp) {
+        const { level, currentXp, xpThreshold } = playerXp;
+        const { xp, nextLevelXp } = normalizeXpForLevel(level, currentXp);
+        if (xp !== currentXp || nextLevelXp !== xpThreshold || level !== clampXpLevel(level)) {
+            memo = memo.replace(/(\[XP\])[\s\S]*?(\[\/XP\])/i, (_, open, close) =>
+                `${open}\n${formatCumulativeXpLine(level, xp)}\n${close}`);
+        }
+    }
+    return memo.replace(/\[(PARTY|BENCHED PARTY)\][\s\S]*?\[\/\1\]/gi, block =>
+        block.replace(/\bLevel(\s*:?\s*)(\d+)([ \t]*(?:\|[ \t]*|\r?\n[ \t]*)XP[ \t]*:[ \t]*)([\d,]+)([ \t]*\/[ \t]*)([\d,]+)/gi,
+            (line, separator, level, xpLabel, current, slash, threshold) => {
+                const { xp, nextLevelXp } = normalizeXpForLevel(level, current);
+                const normalizedLevel = clampXpLevel(level);
+                if (normalizedLevel === Number(level) && xp === parseIntString(current) && nextLevelXp === parseIntString(threshold)) return line;
+                return `Level${separator}${normalizedLevel}${xpLabel}${xp.toLocaleString('en-US')}${slash}${nextLevelXp.toLocaleString('en-US')}`;
+            }));
 }
 
 /** Strip outer `[TAG]...[/TAG]` wrapper if the model accidentally included one inside `updatedMemoSections`. */
@@ -211,20 +216,13 @@ export function applyLevelUpMemoSections(currentMemo, updatedMemoSections = {}, 
     }
 
     let xpBody = unwrapSectionBody('XP', sections.XP);
-    const parsedXp = xpBody ? parseXpBlock(`[XP]\n${xpBody}\n[/XP]`) : null;
     if (Number.isInteger(xpState.newLevel) && xpState.newLevel >= 1) {
-        const rolledXp = Number.isInteger(xpState.rolledXp) ? xpState.rolledXp : 0;
-        const nextThreshold = Number.isInteger(xpState.nextThreshold) && xpState.nextThreshold > 0
-            ? xpState.nextThreshold
-            : xpThresholdForLevel(xpState.newLevel);
-        if (!parsedXp || parsedXp.level < xpState.newLevel || parsedXp.currentXp >= parsedXp.xpThreshold) {
-            xpBody = formatXpBlockLine({ level: xpState.newLevel, currentXp: rolledXp, xpThreshold: nextThreshold });
-        }
+        xpBody = formatCumulativeXpLine(xpState.newLevel, xpState.rolledXp);
     }
     if (xpBody) blocks.unshift(`[XP]\n${xpBody}\n[/XP]`);
 
     if (!blocks.length) return String(currentMemo || '');
-    return mergeTrackerMemo(String(currentMemo || ''), blocks.join('\n\n'), { allowBench: false }).memo;
+    return normalizeTrackerMemoXp(mergeTrackerMemo(String(currentMemo || ''), blocks.join('\n\n'), { allowBench: false }).memo);
 }
 
 /**
