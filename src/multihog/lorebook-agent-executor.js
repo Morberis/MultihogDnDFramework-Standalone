@@ -111,11 +111,13 @@ function toolDefinitions(categories, settings, manual) {
                         id: { type: 'string' }, content: { type: 'string' },
                     }, required: ['id', 'content'] } },
                     rewrite: { type: 'array', items: { type: 'object', properties: {
-                        id: { type: 'string' }, content: { type: 'string' },
+                        id: { type: 'string' },
+                        content: { type: 'string', description: 'Narrative chronicle body only (e.g. [Day N] lines). Omit permanent identity/overview fields; they are stored separately and preserved automatically.' },
                     }, required: ['id', 'content'] } },
                     consolidate: { type: 'array', items: { type: 'object', properties: {
                         targets: { type: 'array', items: { type: 'string' } },
-                        survivor: { type: 'string' }, content: { type: 'string' },
+                        survivor: { type: 'string' },
+                        content: { type: 'string', description: 'Consolidated narrative chronicle body only (e.g. [Day N] lines). Omit permanent identity/overview fields; they are stored separately and preserved automatically.' },
                     }, required: ['targets', 'survivor', 'content'] } },
                     rename: { type: 'array', items: { type: 'object', properties: {
                         id: { type: 'string' }, label: { type: 'string' }, keys: { type: 'array', items: { type: 'string' } },
@@ -597,7 +599,7 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
     if (cleanup || worldImport) {
         const commit = tools.find(tool => tool.function.name === 'commit').function;
         commit.description = worldImport ? 'Atomically record new archive entries or append new facts to existing entries.'
-            : 'Atomically rewrite selected entries or consolidate true duplicates, preserving protected blocks. No other mutations are permitted.';
+            : 'Atomically rewrite or consolidate only the narrative chronicle body of selected entries (never copy or rewrite permanent identity/overview fields into content). No other mutations are permitted.';
         const allowed = worldImport ? WORLD_IMPORT_OPERATIONS : ['rewrite', 'consolidate'];
         commit.parameters.properties = Object.fromEntries(Object.entries(commit.parameters.properties)
             .filter(([key]) => allowed.includes(key)));

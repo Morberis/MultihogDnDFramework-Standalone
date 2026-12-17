@@ -19,8 +19,10 @@ export function selectLorebookCleanupCandidates(rows, settings, entryIds = null)
 }
 
 export const LOREBOOK_CLEANUP_INSTRUCTIONS = `## CLEANUP-ONLY PASS
-Compress the selected entries without losing unique facts. Prefer 30–60% of the original length, but preserve facts over size.
+Compress the selected entries' narrative chronicle bodies without losing unique facts. Prefer 30–60% of the original chronicle length, but preserve facts over size.
 Read every entry with read_entry before modifying it. Use rewrite in place, or consolidate true duplicates of the same entity and category.
+Permanent identity/core fields (such as NPC profile fields like Species/Personality/Background, or the opening Overview/Summary paragraph on LOC/FAC entries) are stored separately and preserved verbatim automatically.
+\`rewrite.content\` and \`consolidate.content\` replace ONLY the narrative chronicle body (the dated \`[Day N, ...]\` / log lines or lore summary below those permanent fields). NEVER copy, summarize, or rewrite permanent identity/overview fields into \`content\`—doing so duplicates the core into the chronicle body.
 Distinct chronological events are NOT duplicates. Preserve significant dated changes and at least one original in-world time anchor when present.
 CORE and MAP are protected verbatim. Never consolidate away a mapped entry or discard a different identity block.
 Only rewrite and consolidate are permitted. No record, activation, deletion, rename, core, appearance, equipment or relationship changes.
