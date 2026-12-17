@@ -67,5 +67,9 @@ export function upgradeLegacyLorebookAgentPrompt(prompt) {
         .replaceAll('"content": "[CORE]…"', '"fields": {"Overview": "…"}')
         .replace('they belong inside [CORE] as a patched identity field, edited in place.', 'use record.fields for new profiles or commit.core to patch an existing profile.')
         .replace('- **[CORE] by category:** NPC = structured fields inside [CORE] (see NPC instructions). LOC = plain [CORE], 1–2 sentences, no field headers. FAC = plain [CORE] wrapping permanent history/ideology, no field headers. QUEST/EVENT = no [CORE].',
-            '- **Identity by category:** NPC uses the configured fields. LOC and FAC use fields.Overview. QUEST and EVENT use chronicle content.');
+            '- **Identity by category:** NPC uses the configured fields. LOC and FAC use fields.Overview. QUEST and EVENT use chronicle content.')
+        .replace('Use timestamps only for time-sensitive chronicles. WI, SITUATION and EVENT summaries never use timestamp prefixes.',
+            'Use timestamps ([Day N, HH:MM]) for time-sensitive chronicles (NPC, LOC, FAC, QUEST), concise date prefixes ([DD MMM YYYY] or [Day N]) for Events & Threads (EVENT) entries, and undated standalone summaries for WI (Lore).')
+        .replace('EVENT, WI and SITUATION use standalone summaries in content.',
+            'QUEST and EVENT (Events & Threads) use chronological dated lines in content. WI (Lore) uses undated standalone summaries in content.');
 }

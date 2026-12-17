@@ -389,7 +389,7 @@ export function getLivePromptCategoryBlocks(settings, category, opts = {}) {
             },
         ];
         const liveMods = s.routerModules || {};
-        const ids = new Set([...Object.keys(DEFAULT_MODULES), ...Object.keys(liveMods)]);
+        const ids = Object.keys(DEFAULT_MODULES);
         for (const id of [...ids].sort()) {
             const live = liveMods[id] || {};
             const def = DEFAULT_MODULES[id] || {};

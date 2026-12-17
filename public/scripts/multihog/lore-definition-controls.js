@@ -1,4 +1,4 @@
-import { DEFAULT_MODULES, MODULE_BOOK_CATEGORY } from '../extensions/multihog/src/state/default-modules.js';
+import { DEFAULT_MODULES, MODULE_BOOK_CATEGORY, MODULE_DISPLAY_LABEL } from '../extensions/multihog/src/state/default-modules.js';
 import { resolveLoreCategoryInstruction } from './npc-card-preferences.js';
 import { createLoreDefinitionEditor, readLoreDefinitionView } from './lore-definition-editor.js';
 import { registerPromptConfigurationView } from './prompt-configuration-views.js';
@@ -63,7 +63,7 @@ export function mountLoreDefinitionControls(panel, { buildSlotBar, read = readLo
             const target = row(), header = heading();
             const enabled = doc.createElement('input'); enabled.type = 'checkbox'; enabled.checked = config.enabled;
             enabled.className = 'rt-agent-module-check'; enabled.style.cssText = 'cursor:pointer; margin:0; flex-shrink:0;';
-            const label = doc.createElement('span'); label.textContent = `${MODULE_BOOK_CATEGORY[id] || config.tag} (${config.tag})`;
+            const label = doc.createElement('span'); label.textContent = `${MODULE_DISPLAY_LABEL[id] || MODULE_BOOK_CATEGORY[id] || config.tag} (${config.tag})`;
             label.style.cssText = 'font-size:0.769em; font-weight:bold; opacity:0.7; flex:1;';
             const reset = doc.createElement('button'); reset.type = 'button'; reset.textContent = '↶'; reset.title = 'Reset slots and instruction to default';
             reset.className = 'rt-agent-module-reset'; reset.style.cssText = 'background:transparent; border:none; color:var(--rt-accent); cursor:pointer; font-size:0.692em; padding:0 4px; opacity:0.5;';

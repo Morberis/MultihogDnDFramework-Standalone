@@ -21,11 +21,18 @@ describe('owning Lorebook Agent category intents', () => {
     const write = (operation, expectedRevision = 0, mutationId = 'definition') => repo.commitLoreDefinition({ operation, expectedRevision, mutationId });
     const view = () => repo.getComponent('global', 'current', 'global-config');
     test('queued generation expands sparse categories without losing their factory tags, slots or other categories', () => {
-        const run = { promptSnapshot: { components: { 'global-config': { value: { routerModules: { npc: { enabled: false } } } } } } };
+        const run = { promptSnapshot: { components: { 'global-config': { value: { routerModules: {
+            npc: { enabled: false },
+            situation: { enabled: true, tag: 'SITUATION', instruction: 'Retired' },
+        } } } } } };
         const settings = generationSettings(repo, run, []);
         expect(settings.routerModules.npc).toMatchObject({ enabled: false, tag: 'NPC', format: 'Name | Description | Keywords' });
         expect(settings.routerModules.loc.tag).toBe('LOC');
-        expect(run.promptSnapshot.components['global-config'].value.routerModules).toEqual({ npc: { enabled: false } });
+        expect(settings.routerModules).not.toHaveProperty('situation');
+        expect(run.promptSnapshot.components['global-config'].value.routerModules).toEqual({
+            npc: { enabled: false },
+            situation: { enabled: true, tag: 'SITUATION', instruction: 'Retired' },
+        });
     });
     test('owns only the inspected field and rejects both whole and nested legacy writes', () => {
         for (const field of ['routerModules', 'routerModules.npc.enabled', 'routerCustomTags.0']) {
@@ -56,6 +63,7 @@ describe('owning Lorebook Agent category intents', () => {
     test('invalid intents and stale revisions leave all payload and revisions unchanged', () => {
         const before = view();
         for (const operation of [{ type: 'custom-create', value: [] }, { type: 'stock-reset', id: 'world' },
+            { type: 'stock-reset', id: 'situation' },
             { type: 'stock-set', id: 'npc', field: 'format', value: 'Only one slot' }]) expect(() => write(operation)).toThrow();
         expect(() => write({ type: 'custom-create' }, 1)).toThrow(expect.objectContaining({ code: 'REVISION_CONFLICT' }));
         expect(view()).toEqual(before);

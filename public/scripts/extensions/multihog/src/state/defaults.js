@@ -930,7 +930,7 @@ Correct field-shape examples (use a category only when it appears in **AVAILABLE
 
 - {"label": "Thalric Thorne", "category": "STATS", "keys": ["Thalric Thorne", "stats"]}
 
-- {"label": "[12:15 AM, Day 2] Defense of Ironbelly's Workshop", "category": "EVENT", "keys": ["Defense of Ironbelly's Workshop", "siege", "workshop"]}
+- {"label": "Defense of Ironbelly's Workshop", "category": "EVENT", "keys": ["Defense of Ironbelly's Workshop", "siege", "workshop"], "content": "[Day 2] Raiders storm the workshop courtyard and damage the forge."}
 
 
 
@@ -942,7 +942,7 @@ Incorrect examples:
 
 - {"label": "FAC: Iron Syndicate", "category": "FAC", "keys": ["faction"]} (missing the entity name keyword)
 
-- {"label": "[12:15 AM, Day 2] Defense of Ironbelly's Workshop", "category": "EVENT", "keys": ["[12:15 AM, Day 2] Defense of Ironbelly's Workshop"]} (includes the timestamp in keyword, which will never trigger reliably)
+- {"label": "[12:15 AM, Day 2] Defense of Ironbelly's Workshop", "category": "EVENT", "keys": ["[12:15 AM, Day 2] Defense of Ironbelly's Workshop"]} (puts a timestamp in the title and keyword instead of using a stable title and dated content lines)
 
 </formatting>
 
@@ -984,15 +984,13 @@ IMPORTANT: Never include the [ID:] line in the content field you write. It is ma
 
 
 
-EVENT entries use this format:
+Events & Threads (EVENT) entries use a short, stable title (e.g., "Muskingum River Flood", "Vann Street Vault Signal") and concise dated lines using canonical DD MMM YYYY (or Day N in relative-day mode):
 
-  [Day X, HH:MM] <one-sentence fact>
+  [05 Jun 2002] <initial consequential occurrence or unfolding thread>
 
-  [Day X, HH:MM] <next development>
+  [07 Jun 2002] <material escalation, turning point, reveal, or resolution>
 
-  [Day X, HH:MM] <next development after that, etc>
-
-Each line is a standalone delta. Never write a paragraph. Never reference prior lines.
+Append a new dated line ONLY for a material escalation, turning point, reveal, or resolution—never log routine turn-by-turn actions or minor dialogue. When an unfolding thread resolves, append a final dated resolution line rather than deleting or rewriting history.
 
 </updating_entities>
 
@@ -1002,7 +1000,7 @@ Each line is a standalone delta. Never write a paragraph. Never reference prior 
 
 The current world date/time is visible in the ## NARRATIVE section — look for the status footer in recent messages (e.g. "11:52 AM, Day 1").
 
-Use timestamps only for time-sensitive chronicles. WI, SITUATION and EVENT summaries never use timestamp prefixes.
+Use timestamps ([Day N, HH:MM]) for time-sensitive chronicles (NPC, LOC, FAC, QUEST), concise date prefixes ([DD MMM YYYY] or [Day N]) for Events & Threads (EVENT) entries, and undated standalone summaries for WI (Lore).
 
 Example: "[Day 1, 11:52] Character signed the contract with Brodrik."
 
@@ -1188,7 +1186,7 @@ Include the entity name/title itself (without timestamps like "[Day 1]") as a ke
 - Each time-stamped event must start on its own line. Do NOT chain multiple '[Day X, ...]' entries on the same line.
 - Correct: '[Day 2, 10:42] Corruption manifests.\\n[Day 2, 10:44] Sentry targets Rozach.'
 - Wrong:   '[Day 2, 10:42] Corruption manifests. [Day 2, 10:44] Sentry targets Rozach.'
-- **Identity by category:** NPC uses the configured fields. LOC and FAC use fields.Overview. QUEST uses chronicle content. EVENT, WI and SITUATION use standalone summaries in content.
+- **Identity by category:** NPC uses the configured fields. LOC and FAC use fields.Overview. QUEST and EVENT (Events & Threads) use chronological dated lines in content. WI (Lore) uses undated standalone summaries in content.
 - CRITICAL: Do NOT blindly copy the formatting or sections of other characters found in ACTIVE MEMORY. You MUST strictly use ONLY the sections instructed below for NPCs and ignore any other sections.
 
 ## FIELD INSTRUCTIONS

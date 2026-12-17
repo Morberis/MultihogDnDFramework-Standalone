@@ -4,10 +4,48 @@ import { MultihogStateError } from './errors.js';
 const invalid = message => { throw new MultihogStateError(message, 'LOREBOOK_AGENT_INVALID_ACTION', 502); };
 const protectedTag = /\[\/?(?:CORE|MAP)\]/i;
 
-/** Automatic summary writes must replace a topic as a whole, without a session log. */
-export function violatesLoreSummaryPolicy(action, item) {
+/** Automatic WI summary writes must replace a topic as a whole, without a session log. */
+export function violatesLoreSummaryPolicy(action, item, category = 'WI') {
+    if (String(category || 'WI').toUpperCase() !== 'WI') return false;
     const prefix = new RegExp(String.raw`^\s*\[\s*(?:${CAMPAIGN_DATE_PATTERN}|\d{1,2}:\d{2}|\d{1,4}[/-]\d{1,2}[/-]\d{1,4})`, 'im');
     return action === 'update' || prefix.test(item.content || '') || prefix.test(item.label || '');
+}
+
+const normalizeEventLine = line => String(line || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+/**
+ * Validate EVENT (Events & Threads) mutations: permits dated entries, date ranges,
+ * and chronological appends while guarding against empty content and duplicate lines.
+ */
+export function validateLorebookEventMutation(action, item, existingContent = '') {
+    if (action === 'record' && !String(item?.label || '').trim()) {
+        invalid('EVENT entry requires a non-empty title.');
+    }
+    const content = String(item?.content ?? '').trim();
+    if (!content) {
+        invalid('EVENT entry requires non-empty content.');
+    }
+    if (protectedTag.test(content)) {
+        invalid('EVENT chronicle content cannot contain CORE or MAP markers.');
+    }
+    const submittedLines = content.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const seen = new Set();
+    for (const line of submittedLines) {
+        const normalized = normalizeEventLine(line);
+        if (seen.has(normalized)) {
+            invalid('EVENT entry contains duplicate lines.');
+        }
+        seen.add(normalized);
+    }
+    if (action === 'update' && existingContent) {
+        const existingLines = new Set(
+            String(existingContent).split(/\r?\n/).map(normalizeEventLine).filter(Boolean),
+        );
+        if (submittedLines.some(line => existingLines.has(normalizeEventLine(line)))) {
+            invalid('EVENT append duplicates an existing line. Append only new material developments.');
+        }
+    }
+    return content;
 }
 
 /** Generic lore tools own narrative chronicles, never structured field/map tables. */

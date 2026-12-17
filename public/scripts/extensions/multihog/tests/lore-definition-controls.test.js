@@ -41,9 +41,24 @@ it('a failed uncertain deletion retains the row and exposes an exact retry inste
     await vi.waitFor(() => expect(f.editor.submit).toHaveBeenCalledTimes(2));
     expect(f.editor.submit.mock.calls[1]).toEqual(f.editor.submit.mock.calls[0]);
 });
-it('renders literal custom text, stock category labels, and no writable world category', () => {
+it('renders literal custom text, stock category labels, and no writable world or retired situation category', () => {
     const f = fixture();
-    expect(f.stock.children.map(row => row.children[0].children[1].textContent)).toEqual(['NPCs (NPC)', 'Locations (LOC)', 'Factions (FAC)', 'Quests (QUEST)', 'Lore (WI)', 'Situations (SITUATION)', 'Events (EVENT)']);
+    f.replace({
+        revision: 3,
+        values: {
+            routerModules: { situation: { enabled: true, tag: 'SITUATION', instruction: 'Legacy' } },
+            routerCustomTags: [{ tag: 'SHIPS', instruction: '<literal>', format: 'Name | Keywords' }],
+        },
+    });
+    f.owner.refresh();
+    expect(f.stock.children.map(row => row.children[0].children[1].textContent)).toEqual([
+        'NPCs (NPC)',
+        'Locations (LOC)',
+        'Factions (FAC)',
+        'Quests (QUEST)',
+        'Lore (WI)',
+        'Events & Threads (EVENT)',
+    ]);
     expect(f.custom.children[0].children[2].value).toBe('<literal>');
 });
 it('a late lifecycle refresh cannot replace local typing before its change event and acknowledgement', async () => {

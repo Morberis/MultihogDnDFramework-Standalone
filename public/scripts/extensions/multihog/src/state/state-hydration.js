@@ -1,5 +1,6 @@
 import { PANEL_UI_DEFINITIONS } from '../../../../multihog/panel-ui-state.js';
 import { buildDefaultSettings, FACTORY_SETTINGS_VERSION } from './defaults.js';
+import { DEFAULT_MODULES } from './default-modules.js';
 import { resolveMapThemeSelection, normalizeSavedMapThemePresets } from './map-themes.js';
 
 const RETIRED_KEYS = Object.freeze([
@@ -79,6 +80,12 @@ function normalizeCurrentSettings(settings) {
         : '';
     settings.worldProgressionLocationsPerReport = clampInteger(settings.worldProgressionLocationsPerReport, 3, 1, 12);
     settings.worldProgressionLocationRandomize = settings.worldProgressionLocationRandomize !== false;
+
+    if (isPlainObject(settings.routerModules)) {
+        for (const key of Object.keys(settings.routerModules)) {
+            if (!Object.hasOwn(DEFAULT_MODULES, key)) delete settings.routerModules[key];
+        }
+    }
 }
 
 

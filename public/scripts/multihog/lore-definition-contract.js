@@ -34,6 +34,9 @@ export function prepareLoreDefinitionOperation(value, op) {
     let field, id;
     if (op.type.startsWith('stock-')) {
         field = 'routerModules'; id = `stock:${op.id}`;
+        for (const key of Object.keys(modules)) {
+            if (!Object.hasOwn(DEFAULT_MODULES, key)) delete modules[key];
+        }
         const row = { ...(modules[op.id] || {}) };
         if (op.type === 'stock-reset') { delete row.instruction; delete row.format; }
         else row[op.field] = op.value;

@@ -1,4 +1,5 @@
 import { CAMPAIGN_DATE_PATTERN, normalizeCalendarDates } from '../../../../multihog/calendar-date.js';
+import { DEFAULT_MODULES } from './default-modules.js';
 /**
  * Router state sanitization and timestamp template adjusters.
  */
@@ -99,7 +100,6 @@ const STOCK_ROUTER_CATEGORY_BOOKS = Object.freeze({
     FAC: 'Factions',
     EVENT: 'Events',
     WI: 'Lore',
-    SITUATION: 'Situations',
     WORLD: 'World',
 });
 
@@ -134,8 +134,8 @@ export function getEnabledRouterCategoryTags(settings = {}) {
         if (tag && !tags.includes(tag)) tags.push(tag);
     };
 
-    for (const module of Object.values(settings.routerModules || {})) {
-        if (module?.enabled) add(module.tag);
+    for (const [id, module] of Object.entries(settings.routerModules || {})) {
+        if (Object.hasOwn(DEFAULT_MODULES, id) && module?.enabled) add(module.tag);
     }
     for (const custom of (settings.routerCustomTags || [])) {
         add(custom?.tag);

@@ -8,18 +8,22 @@ function compose(overrides = {}, manual = false) {
 }
 
 describe('committed Lorebook Agent prompt composer', () => {
-    test('summary rules take precedence over stored chronicle instructions and respect disabled categories', () => {
+    test('summary rules apply to WI, Events & Threads rules apply to EVENT, and SITUATION is excluded', () => {
         const settings = buildDefaultSettings();
-        settings.routerSystemPromptTemplate = 'Append Day X to every EVENT.';
+        settings.routerSystemPromptTemplate = 'Append Day X to every chronicle.';
         const prompt = categories => composeLorebookAgentPrompt({ settings, categories }).system;
-        const system = prompt(['WI', 'EVENT', 'SITUATION']);
+        const system = prompt(['WI', 'EVENT']);
         expect(system.indexOf('SUMMARY RULES')).toBeGreaterThan(system.indexOf('Append Day X'));
         expect(system).toContain('WI (Lore)');
-        expect(system).toContain('SITUATION: an unresolved thread');
-        expect(system).toContain('EVENT: only an actual turning point');
         expect(system).toContain('never update/append');
-        expect(prompt(['EVENT'])).not.toContain('SITUATION:');
+        expect(system).toContain('EVENTS & THREADS RULES (EVENT)');
+        expect(system).toContain('Events & Threads (EVENT)');
+        expect(system).toContain('commit.update');
+        expect(system).not.toContain('SITUATION');
+        expect(prompt(['EVENT'])).not.toContain('SUMMARY RULES');
+        expect(prompt(['EVENT'])).toContain('EVENTS & THREADS RULES (EVENT)');
         expect(prompt(['NPC'])).not.toContain('SUMMARY RULES');
+        expect(prompt(['NPC'])).not.toContain('EVENTS & THREADS RULES');
     });
 
     test('factory NPC instructions follow each committed campaign without overwriting custom instruction text', () => {

@@ -28,7 +28,8 @@ export function generationSettings(repository, run, stateComponents) {
     });
     // Detach nested values: prompt preparation may normalize settings in memory.
     const settings = Object.assign(buildDefaultSettings(), structuredClone(Object.assign({}, ...configuration, ...state)));
-    settings.routerModules = { ...settings.routerModules };
-    for (const [id, defaults] of Object.entries(DEFAULT_MODULES)) settings.routerModules[id] = { ...structuredClone(defaults), ...settings.routerModules[id] };
+    const storedModules = settings.routerModules || {};
+    settings.routerModules = {};
+    for (const [id, defaults] of Object.entries(DEFAULT_MODULES)) settings.routerModules[id] = { ...structuredClone(defaults), ...storedModules[id] };
     return settings;
 }

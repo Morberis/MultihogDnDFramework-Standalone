@@ -37,7 +37,8 @@ describe('Lorebook Agent display groups', () => {
             { id: 'WI:4', book: 'Custom_Archive' },
         ];
         const groups = groupLorebookManifest(rows);
-        expect(groups.map(group => group.displayName)).toEqual(['Locations', 'Events', 'Custom_Archive']);
+        expect(groups.map(group => group.displayName)).toEqual(['Locations', 'Events & Threads', 'Custom_Archive']);
+        expect(groups.find(group => group.key === 'stock:Events')?.items).toEqual([rows[2]]);
         expect(groups[0].items).toEqual(rows.slice(0, 2));
         expect(groups[0].bookName).toBe('Game_Master_2026_Locations');
         expect(groups[0].items.map(item => item.book)).toEqual(['Game_Master_2026_Locations', 'Locations']);
@@ -56,5 +57,23 @@ describe('Lorebook Agent display groups', () => {
     it('does not misclassify custom names that merely contain a category word', () => {
         expect(stockLorebookCategory('Events_Archive')).toBeNull();
         expect(stockLorebookCategory('MyLocationsNotes')).toBeNull();
+    });
+
+    it('groups legacy SITUATION entries gracefully without re-enabling stock SITUATION', () => {
+        expect(stockLorebookCategory('Campaign_Situations')).toBeNull();
+        const rows = [
+            { id: 'SITUATION:1', category: 'SITUATION', book: 'Campaign_Situations', label: 'Vault Signal' },
+            { id: 'WI:2', book: 'Legacy_Situations', label: 'Old Situation Note' },
+            { id: 'EVENT:3', category: 'EVENT', book: 'Campaign_Events', label: 'River Flood' },
+        ];
+        const groups = groupLorebookManifest(rows);
+        const legacy = groups.find(group => group.key === 'legacy:Situations');
+        expect(legacy).toMatchObject({
+            key: 'legacy:Situations',
+            displayName: 'Situations (Legacy)',
+            legacy: true,
+        });
+        expect(legacy.items).toEqual(rows.slice(0, 2));
+        expect(groups.find(group => group.key === 'stock:Events')?.displayName).toBe('Events & Threads');
     });
 });

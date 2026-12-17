@@ -5,6 +5,8 @@ import { resolveAutoPassRestriction, resolveCombatProfileGuidance, resolveExisti
     from '../../public/scripts/extensions/multihog/src/state/lorebook-runtime-fragments.js';
 import { eligibleLorebookCoreFields } from './lorebook-core-updates.js';
 import { resolveLoreCategoryInstruction } from '../../public/scripts/multihog/npc-card-preferences.js';
+import { DEFAULT_MODULES, MODULE_DISPLAY_LABEL }
+    from '../../public/scripts/extensions/multihog/src/state/default-modules.js';
 
 /** Compose from the queued configuration and inspected campaign, never the visible browser chat. */
 export function composeLorebookAgentPrompt({ settings, manual, categories, npcBook, locationBook }) {
@@ -12,10 +14,20 @@ export function composeLorebookAgentPrompt({ settings, manual, categories, npcBo
     const combat = memo.match(/\[COMBAT\]([\s\S]*?)\[\/COMBAT\]/i)?.[0] || '';
     const party = extractPartyBlock(memo) || '';
     const fields = eligibleLorebookCoreFields(settings, manual).join(', ');
-    const categoryInstructions = [
-        ...Object.values(settings.routerModules || {}), ...(settings.routerCustomTags || []),
-    ].filter(module => module?.enabled !== false && categories.includes(String(module?.tag || '').toUpperCase()))
-        .map(module => `- ${String(module.tag).toUpperCase()}: ${resolveLoreCategoryInstruction(module.tag, settings, module.instruction, true)}`).join('\n');
+    const stockInstructions = Object.entries(settings.routerModules || {})
+        .filter(([id, module]) => Object.hasOwn(DEFAULT_MODULES, id) && module?.enabled !== false && categories.includes(String(module?.tag || '').toUpperCase()))
+        .map(([id, module]) => {
+            const tag = String(module.tag).toUpperCase();
+            const label = MODULE_DISPLAY_LABEL[id] ? `${MODULE_DISPLAY_LABEL[id]} (${tag})` : tag;
+            return `- ${label}: ${resolveLoreCategoryInstruction(tag, settings, module.instruction, true)}`;
+        });
+    const customInstructions = (settings.routerCustomTags || [])
+        .filter(module => module?.enabled !== false && categories.includes(String(module?.tag || '').toUpperCase()))
+        .map(module => {
+            const tag = String(module.tag).toUpperCase();
+            return `- ${tag}: ${resolveLoreCategoryInstruction(tag, settings, module.instruction, true)}`;
+        });
+    const categoryInstructions = [...stockInstructions, ...customInstructions].join('\n');
     const values = {
         campaignRoot: settings.routerCampaignPrefix || 'Campaign',
         campaignNpcBook: npcBook,
@@ -48,14 +60,20 @@ Call commit exactly once when finished, as the sole action of its round. Empty c
 Native tools are preferred. Text-only output must use Action: toolname({"arg":"value"}).
 ## AVAILABLE RECORD CATEGORIES
 ${categories.join(', ') || 'None. Do not create entries.'}`,
-        categories.some(tag => ['WI', 'SITUATION', 'EVENT'].includes(tag)) && [
-            '## SUMMARY RULES (override older timestamp, append and category instructions for these categories)',
-            categories.includes('WI') && 'WI (Lore): one durable fact or concept with independent relevance, such as a quota rule or contract. Explain how it works. Keep facts specific to one NPC, location or faction with that owner.',
-            categories.includes('SITUATION') && 'SITUATION: an unresolved thread with continuing stakes, such as a covert workshop plan. Describe who is involved, their intent and what currently stands in their way. Keep actual player tasks in QUEST. On resolution summarize the outcome once.',
-            categories.includes('EVENT') && 'EVENT: only an actual turning point with lasting consequences. Summarize what changed and why it matters. Plans, warnings, conversations, failed searches and routine steps do not qualify. Never use EVENT as a fallback for a disabled category.',
-            'For these summaries use a stable title and one concise paragraph in record.content. No Day X, date or time prefixes. No play-by-play. Omit incidental logistics and superseded details.',
+        categories.includes('WI') && [
+            '## SUMMARY RULES (override older timestamp, append and category instructions for WI)',
+            'WI (Lore): one durable fact or concept with independent relevance, such as a quota rule or contract. Explain how it works. Keep facts specific to one NPC, location or faction with that owner.',
+            'For WI summaries use a stable title and one concise paragraph in record.content. No Day X, date or time prefixes. No play-by-play. Omit incidental logistics and superseded details.',
             'Check for an existing topic first. Only on material change, read its full entry and use rewrite with the complete revised summary, never update/append. Preserve still-relevant facts. Do not duplicate the same information across categories. Skip unchanged topics.',
-        ].filter(Boolean).join('\\n'),
+        ].join('\n'),
+        categories.includes('EVENT') && [
+            '## EVENTS & THREADS RULES (EVENT)',
+            'Events & Threads (EVENT): record consequential world developments, multi-day incidents, and unfolding mysteries, threats, or arcs (e.g., floods, blackouts, deaths, raids, active conspiracies, creeping dangers, and their resolutions). Never use EVENT as a fallback for a disabled category.',
+            'Boundary vs. Quests (QUEST): QUEST is strictly for objectives the player has unambiguously committed to pursue; EVENT tracks world-level incidents, active mysteries, and developing threads whether or not the player has formally taken them on as a quest.',
+            'Title & format: use a short, stable title in record.label (e.g., "Muskingum River Flood", "Vann Street Vault Signal") without a date prefix. Write concise dated lines in record.content using canonical DD MMM YYYY (or Day N in relative-day mode), e.g., "[05 Jun 2002] River crests at 11 ft, flooding Mingo Lane." -> "[07 Jun 2002] Floodwaters recede and county crews reopen the road."',
+            'Updates & self-terminating arcs: check for an existing topic first. When an existing EVENT develops, you may use commit.update to append new dated lines (preserving prior dated beats) rather than rewriting or deleting history. When an unfolding thread resolves, append a final dated resolution line.',
+            'Granularity guardrail (anti-bloat): append a new dated line ONLY for a material escalation, turning point, reveal, or resolution—never log routine turn-by-turn actions, minor dialogue, or duplicate lines.',
+        ].join('\n'),
     ].filter(Boolean).join('\n\n');
     return { system, mechanicalContext: [
         combat && `## ACTIVE COMBAT STATE\n${combat}`,

@@ -88,8 +88,11 @@ export function preparePromptRelease(repository, input, { resetPreset = null } =
         settings[key] = structuredClone(source ? source[key] : factory[key]);
     }
     if (fields.has('routerModules')) {
-        settings.routerModules = { ...structuredClone(factory.routerModules), ...settings.routerModules };
-        for (const [id, module] of Object.entries(settings.routerModules)) settings.routerModules[id] = { ...factory.routerModules[id], ...module };
+        const storedModules = settings.routerModules || {};
+        settings.routerModules = {};
+        for (const [id, defaults] of Object.entries(factory.routerModules)) {
+            settings.routerModules[id] = { ...structuredClone(defaults), ...storedModules[id] };
+        }
     }
     if (fields.has('cyoaConfig')) settings.cyoaConfig = { ...structuredClone(factory.cyoaConfig), ...settings.cyoaConfig };
     for (const key of fields) if (key !== 'routerModules' && key !== 'cyoaConfig') settings[key] = structuredClone(factory[key]);

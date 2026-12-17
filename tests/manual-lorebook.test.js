@@ -1102,4 +1102,154 @@ describe('durable manual Lorebook Agent foundation', () => {
         expect(read.entry.content).toBe('Condensed story.');
         expect(state.getGenerationRun(queued.runId).status).toBe('finalized');
     });
+
+    test('Events & Threads supports dated EVENT creates and appends, rejects duplicate lines and SITUATION writes, and preserves legacy SITUATION rows', async () => {
+        lore.replaceBook('Campaign_Situations', {
+            entries: {
+                0: {
+                    uid: 0,
+                    comment: 'Legacy Thread',
+                    key: ['Legacy Thread'],
+                    content: 'Old unresolved situation.',
+                    extensions: { rpgCategory: 'SITUATION' },
+                },
+            },
+        }, { scopeId: chat.chatId });
+
+        // 1. Create a dated EVENT entry via Lorebook Agent.
+        const queuedCreate = chats.queueLorebookTask(request({ mode: 'update', instruction: '' }));
+        const createJob = state.claimNextJob({ kinds: ['lorebook-agent'] });
+        await executeLorebookAgentJob({
+            repository: state,
+            chats,
+            lore,
+            job: createJob,
+            directories,
+            readSecret: () => 'fixture-secret',
+            provider: {
+                async *dispatch({ messages, tools }) {
+                    expect(messages[0].content).not.toContain('SITUATION');
+                    expect(messages[0].content).toContain('Events & Threads (EVENT)');
+                    const categoryEnum = tools.find(t => t.function.name === 'commit')
+                        .function.parameters.properties.record.items.properties.category.enum;
+                    expect(categoryEnum).toContain('EVENT');
+                    expect(categoryEnum).not.toContain('SITUATION');
+                    yield {
+                        type: 'tool_call',
+                        name: 'commit',
+                        arguments: JSON.stringify({
+                            record: [{
+                                label: 'Muskingum River Flood',
+                                category: 'EVENT',
+                                keys: ['Muskingum River Flood', 'Mingo Lane'],
+                                content: '[05 Jun 2002] River crests at 11 ft, flooding Mingo Lane.',
+                            }],
+                        }),
+                    };
+                },
+            },
+        });
+        expect(state.getGenerationRun(queuedCreate.runId).status).toBe('finalized');
+        const eventRow = lore.catalog({ scopeId: chat.chatId }).find(row => row.label === 'Muskingum River Flood');
+        expect(eventRow).toBeDefined();
+        expect(eventRow.category).toBe('EVENT');
+        expect(eventRow.book).toBe('Events');
+
+        // 2. Append a subsequent dated resolution line to the existing EVENT entry.
+        const queuedAppend = chats.queueLorebookTask({ ...request({ mode: 'update', instruction: '' }), mutationId: 'event-append' });
+        const appendJob = state.claimNextJob({ kinds: ['lorebook-agent'] });
+        await executeLorebookAgentJob({
+            repository: state,
+            chats,
+            lore,
+            job: appendJob,
+            directories,
+            readSecret: () => 'fixture-secret',
+            provider: {
+                async *dispatch() {
+                    yield {
+                        type: 'tool_call',
+                        name: 'commit',
+                        arguments: JSON.stringify({
+                            update: [{
+                                id: eventRow.id,
+                                content: '[07 Jun 2002] Floodwaters recede and county crews reopen the road.',
+                            }],
+                        }),
+                    };
+                },
+            },
+        });
+        expect(state.getGenerationRun(queuedAppend.runId).status).toBe('finalized');
+        const updatedEvent = lore.readEntries([eventRow.id])[0];
+        expect(updatedEvent.entry.content).toContain('[05 Jun 2002] River crests at 11 ft, flooding Mingo Lane.');
+        expect(updatedEvent.entry.content).toContain('[07 Jun 2002] Floodwaters recede and county crews reopen the road.');
+
+        // 3. Reject duplicate line append on EVENT and reject SITUATION creation.
+        const queuedReject = chats.queueLorebookTask({ ...request({ mode: 'update', instruction: '' }), mutationId: 'event-reject-dup' });
+        const rejectJob = state.claimNextJob({ kinds: ['lorebook-agent'] });
+        await expect(executeLorebookAgentJob({
+            repository: state,
+            chats,
+            lore,
+            job: rejectJob,
+            directories,
+            readSecret: () => 'fixture-secret',
+            provider: {
+                async *dispatch() {
+                    yield {
+                        type: 'tool_call',
+                        name: 'commit',
+                        arguments: JSON.stringify({
+                            update: [{
+                                id: eventRow.id,
+                                content: '[07 Jun 2002] Floodwaters recede and county crews reopen the road.',
+                            }],
+                        }),
+                    };
+                },
+            },
+        })).rejects.toMatchObject({ code: 'LOREBOOK_AGENT_INVALID_ACTION' });
+
+        await expect(executeLorebookAgentJob({
+            repository: state,
+            chats,
+            lore,
+            job: rejectJob,
+            directories,
+            readSecret: () => 'fixture-secret',
+            provider: {
+                async *dispatch() {
+                    yield {
+                        type: 'tool_call',
+                        name: 'commit',
+                        arguments: JSON.stringify({
+                            record: [{
+                                label: 'Blocked Situation',
+                                category: 'SITUATION',
+                                content: 'Should be rejected.',
+                            }],
+                        }),
+                    };
+                },
+            },
+        })).rejects.toMatchObject({ code: 'LOREBOOK_AGENT_INVALID_ACTION' });
+
+        await executeLorebookAgentJob({
+            repository: state,
+            chats,
+            lore,
+            job: rejectJob,
+            directories,
+            readSecret: () => 'fixture-secret',
+            provider: {
+                async *dispatch() {
+                    yield { type: 'tool_call', name: 'commit', arguments: '{}' };
+                },
+            },
+        });
+        expect(state.getGenerationRun(queuedReject.runId).status).toBe('finalized');
+        expect(lore.catalog({ scopeId: chat.chatId }).find(row => row.label === 'Legacy Thread')).toBeDefined();
+        expect(lore.catalog({ scopeId: chat.chatId }).find(row => row.label === 'Blocked Situation')).toBeUndefined();
+    });
 });

@@ -1,12 +1,36 @@
 import { describe, expect, test } from '@jest/globals';
-import { violatesLoreSummaryPolicy, prepareLorebookRewrite, validateLorebookAppend, validateLorebookConsolidation, validateLorebookRecord } from '../src/multihog/lorebook-mutation-policy.js';
+import { violatesLoreSummaryPolicy, validateLorebookEventMutation, prepareLorebookRewrite, validateLorebookAppend, validateLorebookConsolidation, validateLorebookRecord } from '../src/multihog/lorebook-mutation-policy.js';
 
 describe('first-party Lorebook tool ownership', () => {
-    test('automatic summaries reject append and timestamped lines, but allow dates in prose', () => {
+    test('automatic WI summaries reject append and timestamped lines, while EVENT allows dates and appends', () => {
         expect(violatesLoreSummaryPolicy('update', { content: 'Another step.' })).toBe(true);
         expect(violatesLoreSummaryPolicy('rewrite', { content: 'Plan.\n[Day 1, 10:27 AM] Another step.' })).toBe(true);
         expect(violatesLoreSummaryPolicy('record', { label: '[01/02/2026, 14:00] Strike' })).toBe(true);
         expect(violatesLoreSummaryPolicy('rewrite', { content: 'The vote on Day 3 ended the strike.' })).toBe(false);
+        expect(violatesLoreSummaryPolicy('record', { label: 'Flood', content: '[05 Jun 2002] River crests.' }, 'EVENT')).toBe(false);
+        expect(violatesLoreSummaryPolicy('update', { content: '[07 Jun 2002] Floodwaters recede.' }, 'EVENT')).toBe(false);
+    });
+    test('EVENT validator accepts dated entries, dated appends, and date ranges while guarding against bloat and duplicates', () => {
+        expect(validateLorebookEventMutation('record', {
+            label: 'Muskingum River Flood',
+            content: '[05 Jun 2002] River crests at 11 ft, flooding Mingo Lane.',
+        })).toBe('[05 Jun 2002] River crests at 11 ft, flooding Mingo Lane.');
+        expect(validateLorebookEventMutation(
+            'update',
+            { content: '[07 Jun 2002] Floodwaters recede and county crews reopen the road.' },
+            '[05 Jun 2002] River crests at 11 ft, flooding Mingo Lane.',
+        )).toBe('[07 Jun 2002] Floodwaters recede and county crews reopen the road.');
+        expect(validateLorebookEventMutation('record', {
+            label: 'Blackout',
+            content: '[05-07 Jun 2002] East ward loses power for three days.',
+        })).toBe('[05-07 Jun 2002] East ward loses power for three days.');
+        expect(() => validateLorebookEventMutation('record', { label: 'Empty', content: '   ' }))
+            .toThrow(expect.objectContaining({ code: 'LOREBOOK_AGENT_INVALID_ACTION' }));
+        expect(() => validateLorebookEventMutation(
+            'update',
+            { content: '[05 Jun 2002] River crests at 11 ft.' },
+            '[05 Jun 2002] River crests at 11 ft.',
+        )).toThrow(expect.objectContaining({ code: 'LOREBOOK_AGENT_INVALID_ACTION' }));
     });
     test('new chronicle entries reject CORE and MAP markers', () => {
         expect(validateLorebookRecord('Ordinary narrative.')).toBe('Ordinary narrative.');

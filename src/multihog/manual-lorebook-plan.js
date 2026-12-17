@@ -9,6 +9,7 @@ import { selectLorebookCleanupCandidates } from './lorebook-cleanup.js';
 import { composeSceneArchivePlan } from './scene-archive.js';
 import { WORLD_IMPORT_DEFAULT_CHUNK_TOKENS } from '../../public/scripts/multihog/world-import-limits.js';
 import { composeWorldImportPlan, validateWorldImportSource } from './world-import-plan.js';
+import { DEFAULT_MODULES } from '../../public/scripts/extensions/multihog/src/state/default-modules.js';
 
 export function validateManualLorebookOptions(value = {}) {
     if (!value || typeof value !== 'object' || Array.isArray(value)
@@ -94,7 +95,10 @@ export function composeManualLorebookPlan(database, chatId, intent) {
 
 /** One immutable narrative plan, with sequential jobs rather than a browser-owned loop. */
 function composeLorebookAudit(database, settings, chatId, scopeId, intent, messages) {
-    const categories = [...new Set([...Object.values(settings.routerModules || {}), ...(settings.routerCustomTags || [])]
+    const stockModules = Object.entries(settings.routerModules || {})
+        .filter(([id]) => Object.hasOwn(DEFAULT_MODULES, id))
+        .map(([, module]) => module);
+    const categories = [...new Set([...stockModules, ...(settings.routerCustomTags || [])]
         .filter(module => module?.enabled !== false && module?.tag).map(module => String(module.tag).toUpperCase()))];
     const { system } = composeLorebookAgentPrompt({ settings, manual: true, categories, npcBook: 'NPCs', locationBook: 'Locations' });
     const scope = JSON.parse(database.prepare('SELECT state_json FROM scope_state WHERE scope_id = ?').get(scopeId)?.state_json || '{}');

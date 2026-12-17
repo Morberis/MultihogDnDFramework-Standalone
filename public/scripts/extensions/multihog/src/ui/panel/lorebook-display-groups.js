@@ -9,6 +9,20 @@ const STOCK_CATEGORIES = new Map([
     ['world', 'World'],
 ]);
 
+const STOCK_DISPLAY_NAMES = new Map([
+    ['Events', 'Events & Threads'],
+]);
+
+function isLegacySituationEntry(item) {
+    const category = String(item?.category || '').trim().toLowerCase();
+    if (category === 'situation') return true;
+    if (!category) {
+        const finalSegment = String(item?.book || '').split('_').at(-1).toLowerCase();
+        return finalSegment === 'situation' || finalSegment === 'situations';
+    }
+    return false;
+}
+
 /** Derive a stock display category from the final book-name segment only. */
 export function stockLorebookCategory(bookName) {
     const finalSegment = String(bookName || '').split('_').at(-1).toLowerCase();
@@ -24,13 +38,18 @@ export function groupLorebookManifest(manifest, options = {}) {
         // Database category survives book renames and branch clone labels. Public ID prefixes
         // and book names are not a substitute for a current normalized category.
         const category = item.category ? STOCK_CATEGORIES.get(String(item.category).toLowerCase()) || null : stockLorebookCategory(item.book);
-        const key = category ? `stock:${category}` : `book:${item.book}`;
-        const displayName = category || (prefix && item.book.startsWith(`${prefix}_`)
-            ? item.book.slice(prefix.length + 1) : item.book);
+        const legacySituation = !category && isLegacySituationEntry(item);
+        const key = category ? `stock:${category}` : legacySituation ? 'legacy:Situations' : `book:${item.book}`;
+        const displayName = category
+            ? (STOCK_DISPLAY_NAMES.get(category) || category)
+            : legacySituation
+                ? 'Situations (Legacy)'
+                : (prefix && item.book.startsWith(`${prefix}_`) ? item.book.slice(prefix.length + 1) : item.book);
         if (!groups.has(key)) groups.set(key, {
             key,
             bookName: item.book,
             displayName,
+            ...(legacySituation ? { legacy: true } : {}),
             items: [],
         });
         groups.get(key).items.push(item);
@@ -41,7 +60,7 @@ export function groupLorebookManifest(manifest, options = {}) {
         if (!groups.has(key)) groups.set(key, {
             key,
             bookName: prefix ? `${prefix}_${category}` : category,
-            displayName: category,
+            displayName: STOCK_DISPLAY_NAMES.get(category) || category,
             items: [],
         });
     };
