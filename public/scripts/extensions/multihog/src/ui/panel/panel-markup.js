@@ -276,9 +276,12 @@ export function buildPanelMarkup({ settings, agentPanelCollapsedClass, ui = read
                         </div>`;
             }).join('');
             return `
-                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 5px;">
+                        <div class="rt-agent-terminal-toolbar">
                             <div class="rt-agent-view-mode-switch rt-agent-terminal-tabs" id="rt-agent-terminal-tabs" role="tablist" aria-label="Terminal/Direct Prompt">${tabButtons}</div>
-                            <button id="rt-agent-terminal-clear" style="background: transparent; border: none; color: #ff5555; font-size: 0.692em; cursor: pointer; opacity: 0.7; flex-shrink: 0;">Clear</button>
+                            <div class="rt-agent-terminal-actions">
+                                <label><input id="rt-agent-terminal-stream-toggle" type="checkbox"${ui.agentTerminalStream ? ' checked' : ''}> Token Stream</label>
+                                <button id="rt-agent-terminal-clear" type="button">Clear</button>
+                            </div>
                         </div>
                         <div id="rt-agent-terminal-panes">${panes}</div>`;
         })()}

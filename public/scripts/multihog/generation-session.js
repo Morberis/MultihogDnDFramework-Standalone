@@ -235,6 +235,9 @@ export function createGenerationSession({
                 for await (const event of stream.events()) {
                     if (!owns(session) || session.stream !== stream) break;
                     if (event.type === 'generation:snapshot') snapshot(session, event.data);
+                    if (event.type === 'generation:agent-preview') {
+                        globalThis.document?.dispatchEvent(new CustomEvent('rt_agent_terminal_stream', { detail: event.data }));
+                    }
                     if (event.type === 'generation:preview' && event.data?.payload) {
                         pendingPreview = event.data;
                         if (typeof requestAnimationFrame !== 'function') paintPreview();

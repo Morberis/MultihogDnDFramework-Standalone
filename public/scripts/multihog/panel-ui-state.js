@@ -11,6 +11,7 @@ export const PANEL_UI_DEFINITIONS = Object.freeze({
     agentKeysCollapsed: Object.freeze(['rpg_tracker_agent_keys_collapsed', false]),
     renderedViewActive: Object.freeze(['rpg_tracker_rendered_view_active', true]),
     agentTerminalTab: Object.freeze(['rpg_tracker_agent_terminal_tab', 'lorebook_agent']),
+    agentTerminalStream: Object.freeze(['rpg_tracker_agent_terminal_stream', false]),
 });
 
 /** A closed UI-only storage owner. Campaign/configuration values are never accepted. */

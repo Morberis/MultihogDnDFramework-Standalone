@@ -7286,12 +7286,48 @@ textarea.rt-cr-input {
 }
 
 /* Agent Console tabbed terminal */
+.rt-agent-terminal-toolbar,
+.rt-agent-terminal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.rt-agent-terminal-toolbar {
+    margin-bottom: 5px;
+}
+
+.rt-agent-terminal-actions {
+    font-size: 0.692em;
+}
+
+.rt-agent-terminal-actions label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+#rt-agent-terminal-clear {
+    background: transparent;
+    border: none;
+    color: #ff5555;
+    cursor: pointer;
+    opacity: 0.7;
+    white-space: nowrap;
+}
+
 .rt-agent-terminal-tabs {
-    flex: 1;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
     min-width: 0;
 }
 
 .rt-agent-terminal-tabs .rt-agent-view-mode-btn {
+    flex-basis: auto;
+    min-width: max-content;
     font-size: 0.62em;
     padding: 4px 2px;
     letter-spacing: 0;
@@ -7341,6 +7377,11 @@ textarea.rt-cr-input {
     padding: 6px 10px;
     color: var(--rt-text);
     box-sizing: border-box;
+}
+
+.rt-agent-terminal-feed-stream {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 
 .rt-agent-terminal-direct-bar {

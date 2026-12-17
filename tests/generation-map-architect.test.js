@@ -237,6 +237,7 @@ describe('server-owned CreateAreaMap tool', () => {
         return { async *dispatch(input) {
             if (input.purpose === 'map-architect:brief') {
                 capture.requests ||= []; capture.requests.push(input);
+                for (const text of capture.reasoning || []) yield { type: 'reasoning', text };
                 yield { type: 'delta', text: JSON.stringify(brief || { ...defaults, keywords: ['old cistern'] }) };
                 yield { type: 'done', finishReason: 'stop' };
             } else yield* scripted.dispatch(input);
@@ -346,10 +347,16 @@ describe('server-owned CreateAreaMap tool', () => {
     test('one durable job infers and creates a map from zero-lookback intent without exposing its private brief', async () => {
         const queued = chats.queueArchitectTask(manualRequest({ mode: 'infer', site: SITE,
             instruction: 'A private flooded ruin.', lookback: 0 }));
-        const capture = {};
-        await new GenerationCoordinator(multihog, { chats, lore, directories, readSecret, provider: briefProvider(capture) }).waitForIdle();
+        const capture = { reasoning: ['Consider ', 'the water level.'] };
+        const worker = new GenerationCoordinator(multihog, { chats, lore, directories, readSecret, provider: briefProvider(capture) });
+        await worker.waitForIdle();
         const run = multihog.getGenerationRun(queued.runId);
         expect(run.status).toBe('finalized');
+        expect([...worker.readAgentPreviews(queued.runId)]).toEqual([
+            expect.objectContaining({ source: 'map_architect',
+                text: expect.stringContaining('[Reasoning]\nConsider the water level.\n[Response]\n') }),
+        ]);
+        expect(JSON.stringify(run)).not.toContain('Consider the water level.');
         expect(capture.requests.map(request => request.purpose)).toEqual([
             'map-architect:brief', 'map-architect:topology', 'map-architect:placement']);
         expect(capture.requests[0].messages[1].content).toContain('0 messages; vacuum');

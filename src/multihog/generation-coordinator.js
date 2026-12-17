@@ -25,12 +25,23 @@ const MAP_UPDATER_JOB_KIND = 'map-updater';
 const MAP_EVOLUTION_JOB_KIND = 'map-evolution';
 const LOREBOOK_AGENT_JOB_KIND = 'lorebook-agent';
 const JOB_HEARTBEAT_MS = 60_000;
+const AGENT_STREAM_SOURCES = new Map([
+    [STATE_TRACKER_JOB_KIND, 'state_tracker'],
+    [LOREBOOK_AGENT_JOB_KIND, 'lorebook_agent'],
+    ['lorebook-cleanup', 'lorebook_agent'],
+    [MAP_UPDATER_JOB_KIND, 'map_updater'],
+    [MAP_EVOLUTION_JOB_KIND, 'map_evolution'],
+    ['map-architect', 'map_architect'],
+]);
+const AGENT_STREAM_LIMIT = 32_768;
 
 /**
  * Executes the complete first-party generation graph. Each modeled pass either
  * commits its result or records an explicit cadence/feature no-op.
  */
 export class GenerationCoordinator {
+    #agentPreviews = new Map();
+
     constructor(repository, options = {}) {
         this.repository = repository;
         this.chats = options.chats || null;
@@ -242,6 +253,7 @@ export class GenerationCoordinator {
 
     async #runModeledAgent(job, execute, label, fallbackCode, controller, active) {
         const upstream = this.provider;
+        const appendPreview = (source, text) => this.#appendAgentPreview(job, source, text);
         const recordAccounting = event => this.repository.recordProviderAccounting({
             kind: 'generation', runId: job.runId, jobId: job.id, leaseToken: job.leaseToken,
         }, event);
@@ -265,8 +277,20 @@ export class GenerationCoordinator {
             signal.throwIfAborted();
             renewLease();
             const requestSignal = request.signal ? AbortSignal.any([signal, request.signal]) : signal;
+            const source = request.purpose?.startsWith('map-architect:')
+                ? 'map_architect' : AGENT_STREAM_SOURCES.get(job.kind);
+            let previewType;
             for await (const event of upstream.dispatch({ ...request, signal: requestSignal, onAccounting: recordAccounting })) {
                 signal.throwIfAborted();
+                if (source && (event.type === 'delta' || event.type === 'reasoning') && event.text) {
+                    const label = event.type === 'reasoning' ? 'Reasoning' : 'Response';
+                    const heading = previewType === event.type ? '' : `\n[${label}]\n`;
+                    appendPreview(source, heading + event.text);
+                    previewType = event.type;
+                } else if (source && event.type === 'tool_call' && event.name) {
+                    appendPreview(source, `\n[${redactSecrets(event.name, request.secrets)}]\n`);
+                    previewType = undefined;
+                }
                 yield event;
             }
             signal.throwIfAborted();
@@ -389,6 +413,26 @@ export class GenerationCoordinator {
         return [...this.inFlight.values()].find(value => value.runId === runId && value.type === NARRATOR_JOB_KIND);
     }
 
+    #appendAgentPreview(job, source, text) {
+        const frames = this.#agentPreviews.get(job.runId) || new Map();
+        const attemptId = `${job.id}:${job.attempts}`;
+        const previous = frames.get(source);
+        const sameAttempt = previous?.attemptId === attemptId;
+        frames.set(source, {
+            source,
+            attemptId,
+            end: (sameAttempt ? previous.end : 0) + text.length,
+            text: ((sameAttempt ? previous.text : '') + text).slice(-AGENT_STREAM_LIMIT),
+        });
+        this.#agentPreviews.delete(job.runId);
+        this.#agentPreviews.set(job.runId, frames);
+        if (this.#agentPreviews.size > 16) this.#agentPreviews.delete(this.#agentPreviews.keys().next().value);
+    }
+
+    readAgentPreviews(runId) {
+        return this.#agentPreviews.get(runId)?.values() || [];
+    }
+
     readNarratorPreview(runId) {
         const narrator = this.#activeNarrator(runId);
         return narrator?.controller.signal.aborted ? null : narrator?.readPendingDraft?.(true);
@@ -441,6 +485,7 @@ export class GenerationCoordinator {
     stop() {
         this.running = false;
         this.stopped = true;
+        this.#agentPreviews.clear();
         for (const value of this.inFlight.values()) value?.controller?.abort?.();
         for (const value of this.imageInFlight.values()) value.controller.abort();
         if (this.timer) clearTimeout(this.timer);

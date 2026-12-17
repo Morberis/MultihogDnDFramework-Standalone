@@ -12,6 +12,7 @@ const EVENT_TYPES = Object.freeze([
     'generation:queued',
     'generation:streaming',
     'generation:preview',
+    'generation:agent-preview',
     'generation:snapshot',
     'generation:finalized',
     'generation:failed',

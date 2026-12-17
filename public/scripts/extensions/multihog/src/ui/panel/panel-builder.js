@@ -2341,6 +2341,8 @@ export function createPanel(dependencies) {
     const { syncAgentNav, syncLastRunDisplay, updateUndoLabel } = agentActivity;
 
     let _terminalSteps = createEmptyTerminalBuffers();
+    const terminalStreams = new Map();
+    const clearedStreamFrames = new Map();
     const terminalPanes = Object.fromEntries(
         AGENT_TERMINAL_TAB_IDS.map(id => {
             const pane = agentPanel.querySelector(`#rt-agent-terminal-${id}`);
@@ -2349,6 +2351,7 @@ export function createPanel(dependencies) {
         }),
     );
     const terminalClear = agentPanel.querySelector('#rt-agent-terminal-clear');
+    const streamToggle = /** @type {HTMLInputElement|null} */ (agentPanel.querySelector('#rt-agent-terminal-stream-toggle'));
     const logClear = agentPanel.querySelector('#rt-agent-router-log-clear');
     const logHistorySection = agentPanel.querySelector('#rt-agent-terminal-log-history');
     const terminalTabButtons = agentPanel.querySelectorAll('.rt-agent-terminal-tab-btn');
@@ -2356,7 +2359,18 @@ export function createPanel(dependencies) {
     const renderTerminalPaneForSource = (source) => {
         const feed = terminalPanes[source];
         if (!feed) return;
-        feed.innerHTML = renderTerminalPane(_terminalSteps[source], renderLorebookTerminal);
+        const showStream = Boolean(streamToggle?.checked);
+        feed.classList.toggle('rt-agent-terminal-feed-stream', showStream);
+        if (showStream) {
+            const frame = terminalStreams.get(source);
+            const cleared = clearedStreamFrames.get(source);
+            const visibleLength = frame && cleared?.attemptId === frame.attemptId
+                ? Math.max(0, frame.end - cleared.end)
+                : frame?.text.length || 0;
+            feed.textContent = visibleLength ? frame.text.slice(-visibleLength) : '';
+        } else {
+            feed.innerHTML = renderTerminalPane(_terminalSteps[source], renderLorebookTerminal);
+        }
         const pane = agentPanel.querySelector(`#rt-agent-terminal-${source}`);
         if (pane?.classList.contains('rt-agent-terminal-pane-active')) {
             feed.scrollTop = feed.scrollHeight;
@@ -2364,6 +2378,11 @@ export function createPanel(dependencies) {
     };
 
     const getActiveTerminalTab = () => readPanelUi('agentTerminalTab');
+
+    streamToggle?.addEventListener('change', () => {
+        setPanelUi('agentTerminalStream', streamToggle.checked);
+        renderTerminalPaneForSource(getActiveTerminalTab());
+    });
 
     const applyTerminalTab = (tabId, { persist = true } = {}) => {
         const nextTab = isValidTerminalTab(tabId) ? tabId : 'lorebook_agent';
@@ -2380,8 +2399,7 @@ export function createPanel(dependencies) {
         if (logHistorySection) {
             logHistorySection.style.display = nextTab === 'lorebook_agent' ? 'block' : 'none';
         }
-        const activePane = terminalPanes[nextTab];
-        if (activePane) activePane.scrollTop = activePane.scrollHeight;
+        renderTerminalPaneForSource(nextTab);
     };
 
     applyTerminalTab(getActiveTerminalTab(), { persist: false });
@@ -2421,7 +2439,7 @@ export function createPanel(dependencies) {
         }
         _terminalSteps[source].push(step);
         if (_terminalSteps[source].length > 120) _terminalSteps[source].shift();
-        renderTerminalPaneForSource(source);
+        if (!streamToggle?.checked) renderTerminalPaneForSource(source);
 
         // Server-owned status never refreshes state or takes ownership of Stop.
         if (step.metadata?.serverOwned) return;
@@ -2441,7 +2459,16 @@ export function createPanel(dependencies) {
         }
     });
 
+    document.addEventListener('rt_agent_terminal_stream', (e) => {
+        const frame = (/** @type {CustomEvent} */ (e)).detail;
+        if (!isValidTerminalTab(frame?.source) || typeof frame?.text !== 'string') return;
+        terminalStreams.set(frame.source, frame);
+        if (streamToggle?.checked && frame.source === getActiveTerminalTab()) renderTerminalPaneForSource(frame.source);
+    });
+
     document.addEventListener('rt_agent_terminal_reset', () => {
+        terminalStreams.clear();
+        clearedStreamFrames.clear();
         for (const source of AGENT_TERMINAL_TAB_IDS) {
             _terminalSteps[source] = _terminalSteps[source].filter(step => !step.metadata?.serverOwned);
             renderTerminalPaneForSource(source);
@@ -2451,7 +2478,12 @@ export function createPanel(dependencies) {
     if (terminalClear) {
         terminalClear.addEventListener('click', () => {
             const activeTab = getActiveTerminalTab();
-            _terminalSteps[activeTab] = [];
+            if (streamToggle?.checked) {
+                const frame = terminalStreams.get(activeTab);
+                if (frame) clearedStreamFrames.set(activeTab, { attemptId: frame.attemptId, end: frame.end });
+            } else {
+                _terminalSteps[activeTab] = [];
+            }
             renderTerminalPaneForSource(activeTab);
         });
     }

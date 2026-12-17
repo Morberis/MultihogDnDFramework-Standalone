@@ -141,6 +141,28 @@ describe('durable generation event streams', () => {
         jest.useRealTimers();
     });
 
+    test('publishes the latest agent frame before a terminal snapshot', () => {
+        jest.useFakeTimers();
+        try {
+            const request = new EventEmitter();
+            const response = responseRecorder();
+            let frames = [];
+            streamGenerationEvents(request, response, repository(['queued', 'finalized']), 'run-1', {
+                pollIntervalMs: 50, readAgentPreviews: () => frames,
+            });
+            frames = [{ source: 'map_architect', attemptId: 'job-1:1', end: 4, text: 'Hall' }];
+            jest.advanceTimersByTime(49);
+            expect(response.body.match(/event: generation:agent-preview/g)).toHaveLength(1);
+            frames = [{ ...frames[0], end: 5, text: 'Halls' }];
+            jest.advanceTimersByTime(1);
+            expect(response.body).toContain('"text":"Halls"');
+            expect(response.body.indexOf('"text":"Halls"')).toBeLessThan(response.body.indexOf('"status":"finalized"'));
+            expect(response.ended).toBe(true);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
     test('publishes live text before the next durable poll and stops previews on disconnect', () => {
         jest.useFakeTimers();
         const source = repository(['queued']);

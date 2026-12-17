@@ -22,7 +22,7 @@ export const LORE_SCOPE_STATE_KEYS = Object.freeze([
 
 export const BROWSER_UI_STATE_KEYS = Object.freeze([
     'trackerCollapsed', 'agentCollapsed', 'agentKeysCollapsed', 'renderedViewActive',
-    'agentSettingsOpen', 'agentModulesOpen', 'agentConsoleOpen', 'agentTerminalTab',
+    'agentSettingsOpen', 'agentModulesOpen', 'agentConsoleOpen', 'agentTerminalTab', 'agentTerminalStream',
     'agentMapEvolutionOpen', 'agentWorldOpen', 'trackerContentMode',
 ]);
 

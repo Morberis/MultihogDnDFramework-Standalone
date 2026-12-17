@@ -4,6 +4,7 @@ import { createPanelUiState, PANEL_UI_DEFINITIONS } from '../../../multihog/pane
 import { BROWSER_UI_STATE_KEYS } from '../../../multihog/schema-registry.js';
 import { hydrateRuntimeView } from '../src/state/state-hydration.js';
 import { buildDefaultSettings } from '../src/state/defaults.js';
+import { buildPanelMarkup } from '../src/ui/panel/panel-markup.js';
 
 function fixture(initial = {}) {
     const values = new Map(Object.entries(initial));
@@ -44,6 +45,20 @@ it('rejects non-UI keys, payloads and invalid values before writing', () => {
         expect(() => f.owner.set(key, value)).toThrow('Invalid');
     }
     expect(() => f.owner.toggle('agentTerminalTab')).toThrow('Only boolean'); expect(f.storage.setItem).not.toHaveBeenCalled();
+});
+it('restores the saved Token Stream checkbox when the panel is rebuilt', () => {
+    const f = fixture();
+    const renderCheckbox = () => {
+        const owner = createPanelUiState({ storage: () => f.storage });
+        const markup = buildPanelMarkup({ settings: buildDefaultSettings(), agentPanelCollapsedClass: '', ui: owner.snapshot() });
+        return markup.match(/<input id="rt-agent-terminal-stream-toggle"[^>]*>/)?.[0];
+    };
+    const unchecked = '<input id="rt-agent-terminal-stream-toggle" type="checkbox">';
+    expect(renderCheckbox()).toBe(unchecked);
+    f.owner.set('agentTerminalStream', true);
+    expect(renderCheckbox()).toBe('<input id="rt-agent-terminal-stream-toggle" type="checkbox" checked>');
+    f.owner.set('agentTerminalStream', false);
+    expect(renderCheckbox()).toBe(unchecked);
 });
 it('keeps UI functional when reads or writes are denied, without a database or recovery fallback', () => {
     const denied = createPanelUiState({ storage: () => { throw new Error('Denied'); } });

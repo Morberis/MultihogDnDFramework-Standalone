@@ -126,6 +126,7 @@ export function streamGenerationEvents(request, response, repository, runId, opt
     let heartbeatTimer;
     let stopPreviews;
     let lastPreviewPayload;
+    const lastAgentFrames = new Map();
     const cleanup = () => {
         if (closed) return;
         closed = true;
@@ -137,11 +138,20 @@ export function streamGenerationEvents(request, response, repository, runId, opt
 
     const publishPreview = () => {
         if (closed || response.writableNeedDrain) return;
-        const draft = options.readPreview();
+        const draft = options.readPreview?.();
         if (!draft || draft.payload === lastPreviewPayload) return;
         lastPreviewPayload = draft.payload;
         // Preview frames are display-only and do not advance the replay cursor.
         writeEvent(response, 'generation:preview', draft);
+    };
+
+    const publishAgentPreviews = () => {
+        for (const frame of options.readAgentPreviews?.() || []) {
+            if (closed || response.writableNeedDrain) return;
+            if (lastAgentFrames.get(frame.source) === frame) continue;
+            lastAgentFrames.set(frame.source, frame);
+            writeEvent(response, 'generation:agent-preview', frame);
+        }
     };
 
     const poll = () => {
@@ -149,6 +159,7 @@ export function streamGenerationEvents(request, response, repository, runId, opt
         polling = true;
         try {
             const batch = collectGenerationEventBatch(repository, runId, cursor);
+            publishAgentPreviews();
             const chatIdentity = options.getChatIdentity?.(batch.run.chatId) || null;
             for (const event of batch.events) {
                 const data = event.type === 'generation:finalized' && chatIdentity
@@ -178,8 +189,11 @@ export function streamGenerationEvents(request, response, repository, runId, opt
 
     poll();
     if (!closed) {
-        if (options.readPreview) {
-            stopPreviews = startPreviewFrames(publishPreview);
+        if (options.readPreview || options.readAgentPreviews) {
+            stopPreviews = startPreviewFrames(() => {
+                publishPreview();
+                publishAgentPreviews();
+            });
         }
         pollTimer = setInterval(poll, pollIntervalMs);
         heartbeatTimer = setInterval(() => {
