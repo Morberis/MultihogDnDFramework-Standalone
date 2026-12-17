@@ -1,9 +1,9 @@
 const mapStages = {
-    'tool-start': ['tool', 'Creating a map… This is still running and may take a while because maps are relatively large JSON objects.'],
+    'tool-start': ['tool', 'Creating a map… This is still running and may take a while because maps are relatively large JSON objects. Open Terminal/Direct Prompt in Lorebook Agent and enable Token Stream to follow progress.'],
     brief: ['progress', 'Preparing the map brief…'],
     topology: ['progress', 'Designing the map layout…'],
     'topology-correction': ['progress', 'Correcting the map layout…'],
-    placement: ['progress', 'Populating the map… This is still running and may take a while because maps are relatively large JSON objects.'],
+    placement: ['progress', 'Populating the map… This is still running and may take a while because maps are relatively large JSON objects. Open Terminal/Direct Prompt in Lorebook Agent and enable Token Stream to follow progress.'],
     'placement-correction': ['progress', 'Correcting map contents…'],
     reuse: ['progress', 'Using an existing map…'],
     save: ['progress', 'Saving the map…'],
@@ -22,6 +22,11 @@ const updaterStages = {
     'revision-retry': ['error', 'A map input changed during the update. The server will retry with current state.'],
     'revision-failed': ['error', 'A map input changed during the update. The attempted changes were discarded.'],
 };
+const lorebookStages = {
+    'tool-read-entry': ['tool', detail => detail ? `Reading entry: ${detail}` : 'Reading entry…'],
+    'tool-grep-lore': ['tool', detail => detail ? `Searching lore: "${detail}"` : 'Searching lore…'],
+    'tool-commit': ['tool', detail => detail ? `Committing: ${detail}` : 'Committing changes…'],
+};
 const toolStages = {
     'tool-start': ['tool', 'Running…'],
     'tool-finished': ['finish', 'Finished.'],
@@ -32,11 +37,14 @@ export function describeGenerationActivity(activity) {
     const [label, terminalSource, stages] = {
         'map-architect': ['Map Architect', 'map_architect', mapStages],
         'map-updater': ['Map Updater', 'map_updater', updaterStages],
+        'lorebook-agent': ['Lorebook Agent', 'lorebook_agent', lorebookStages],
+        'lorebook-cleanup': ['Lorebook Cleanup', 'lorebook_agent', lorebookStages],
         dice: ['Dice Roll', null, toolStages],
         'narrator-tool': ['Narrator Tool', null, toolStages],
     }[activity.source] || [];
     if (!stages || !Object.hasOwn(stages, activity.stage)) return null;
-    const [type, content] = stages[activity.stage];
+    const [type, template] = stages[activity.stage];
+    const content = typeof template === 'function' ? template(activity.detail) : template;
     return { source: activity.source, label, terminalSource, type, content };
 }
 

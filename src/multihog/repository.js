@@ -3137,8 +3137,9 @@ export class MultihogRepository {
     }
 
     /** Publish only phase identifiers from the worker that currently owns the job. */
-    recordGenerationActivity({ job, source, stage }) {
+    recordGenerationActivity({ job, source, stage, detail = null }) {
         const { runId, id: jobId, leaseToken } = job;
+        const cleanDetail = typeof detail === 'string' && detail.trim() ? detail.trim().slice(0, 240) : null;
         try {
             this.database.exec('BEGIN IMMEDIATE');
             try {
@@ -3148,7 +3149,9 @@ export class MultihogRepository {
                     .get(jobId, runId, leaseToken, now);
                 if (current) recordLifecycleEvent(this.database, {
                     type: 'generation:activity', chatId: current.chat_id, generationId: runId,
-                    mutationId: `activity:${crypto.randomUUID()}`, payload: { jobId, attempt: Number(current.attempt_count), source, stage }, now,
+                    mutationId: `activity:${crypto.randomUUID()}`,
+                    payload: { jobId, attempt: Number(current.attempt_count), source, stage, ...(cleanDetail ? { detail: cleanDetail } : {}) },
+                    now,
                 });
                 this.database.exec('COMMIT');
             } catch (error) {

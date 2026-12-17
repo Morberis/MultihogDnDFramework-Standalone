@@ -385,6 +385,10 @@ describe('durable manual Lorebook Agent foundation', () => {
         expect(state.getComponent('campaign', chat.chatId, 'scheduler')).toEqual(scheduler);
         expect(state.getComponent('campaign', chat.chatId, 'tracker')).toEqual(tracker);
         expect(result.jobs[0].output.affectedIds).toEqual([id]);
+        expect(result.activity.map(item => [item.source, item.stage, item.detail])).toEqual([
+            ['lorebook-agent', 'tool-read-entry', expect.stringContaining(id)],
+            ['lorebook-agent', 'tool-commit', 'rewrite (1)'],
+        ]);
         expect(lore.listHistory(chat.chatId)).toHaveLength(historyCount + 1);
         expect(chats.getChat(chat.chatId).revision).toBe(chat.revision);
     });

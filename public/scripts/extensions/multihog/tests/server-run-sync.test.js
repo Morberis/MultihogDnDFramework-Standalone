@@ -241,4 +241,42 @@ describe('server-owned run status', () => {
         apply(run('finalized', [], { id: 'new-run', createdAt: 200, updatedAt: 260 }));
         expect(calls.tracker).toEqual([true, false]);
     });
+
+    it('emits lorebook agent and cleanup tool calls to the lorebook_agent terminal', () => {
+        const onAgentProgress = vi.fn();
+        const apply = createServerRunSync({
+            getActiveChatId: () => 'chat-1',
+            setTrackerBusy: () => {},
+            setAgentBusy: () => {},
+            onAgentProgress,
+        });
+        apply(run('streaming', [
+            { id: 'lb-1', kind: 'lorebook-agent', status: 'running', attempts: 1 },
+        ], {
+            id: 'run-lb',
+            updatedAt: 1,
+            activity: [
+                { sequence: 1, jobId: 'lb-1', attempt: 1, source: 'lorebook-agent', stage: 'tool-read-entry', detail: 'Karrow Ford (LOC:3)' },
+                { sequence: 2, jobId: 'lb-1', attempt: 1, source: 'lorebook-agent', stage: 'tool-grep-lore', detail: 'bridge toll' },
+            ],
+        }));
+        apply(run('finalized', [
+            { id: 'lb-1', kind: 'lorebook-agent', status: 'succeeded', attempts: 1, output: { changed: true } },
+        ], {
+            id: 'run-lb',
+            updatedAt: 2,
+            activity: [
+                { sequence: 1, jobId: 'lb-1', attempt: 1, source: 'lorebook-agent', stage: 'tool-read-entry', detail: 'Karrow Ford (LOC:3)' },
+                { sequence: 2, jobId: 'lb-1', attempt: 1, source: 'lorebook-agent', stage: 'tool-grep-lore', detail: 'bridge toll' },
+                { sequence: 3, jobId: 'lb-1', attempt: 1, source: 'lorebook-agent', stage: 'tool-commit', detail: 'update (1)' },
+            ],
+        }));
+
+        expect(onAgentProgress.mock.calls.map(([type, content, meta]) => [type, content, meta.source, meta.jobId])).toEqual([
+            ['tool', 'Reading entry: Karrow Ford (LOC:3)', 'lorebook_agent', 'lb-1'],
+            ['tool', 'Searching lore: "bridge toll"', 'lorebook_agent', 'lb-1'],
+            ['tool', 'Committing: update (1)', 'lorebook_agent', 'lb-1'],
+            ['finish', 'Lorebook Agent saved changes.', 'lorebook_agent', 'lb-1'],
+        ]);
+    });
 });

@@ -652,6 +652,7 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
                     args = sanitizeWorldImportCommitArgs(args);
                 }
                 if (worldImport && !args.record?.length && !args.update?.length) {
+                    repository.recordGenerationActivity({ job, source: job.kind, stage: 'tool-commit', detail: 'no changes' });
                     return repository.completeJob({ jobId: job.id, leaseToken: job.leaseToken,
                         output: { affectedIds: [], chunkIndex, chunkCount: worldChunks.length } });
                 }
@@ -669,6 +670,11 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
                     prepared = prepareCommit(lore, args, settings, catalog, scope, scopeBooks, expectedBookRevisions, tracker,
                         Boolean(manual), categories, worldImport);
                 }
+                const commitSummary = Object.entries(args)
+                    .filter(([, value]) => Array.isArray(value) && value.length)
+                    .map(([key, value]) => `${key} (${value.length})`)
+                    .join(', ') || 'no changes';
+                repository.recordGenerationActivity({ job, source: job.kind, stage: 'tool-commit', detail: commitSummary });
                 return repository.completeJob({
                     jobId: job.id, leaseToken: job.leaseToken,
                     loreRepository: lore, loreWrite: prepared.loreWrite,
@@ -697,11 +703,14 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
                     }
                     const row = lore.readEntries([id])[0];
                     if (row) readIds.add(id);
+                    const target = row?.entry?.comment && row.entry.comment !== id ? `${row.entry.comment} (${id})` : id;
+                    repository.recordGenerationActivity({ job, source: job.kind, stage: 'tool-read-entry', detail: target });
                     observation = row ? `[${row.id}] ${row.entry.comment || row.id}\n${lorebookVisibleContent(row.entry.content, row.fields)}` : 'Entry not found.';
                 } else if (call.name === 'grep_lore') {
                     if (typeof args.query !== 'string' || !args.query.trim() || args.query.length > 512) {
                         throw new MultihogStateError('grep_lore.query must be a nonempty string of at most 512 characters, for example {"query":"silver gate"}.', 'LOREBOOK_AGENT_INVALID_ACTION', 502);
                     }
+                    repository.recordGenerationActivity({ job, source: job.kind, stage: 'tool-grep-lore', detail: args.query });
                     if (isConcatenatedNameDump(args.query)) {
                         observation = 'Do not search to establish existence. The archive index is the complete catalog.';
                     } else {
