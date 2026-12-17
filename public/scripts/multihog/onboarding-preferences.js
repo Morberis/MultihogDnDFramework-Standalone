@@ -8,6 +8,7 @@ const controls = [
     ...['#rt-starting-level', '#rt-cr-level'].map(id => [id, 'onboardingLevel', 'level']),
     ...['#rt-onboarding-gear-tier', '#rt-cr-gear-tier'].map(id => [id, 'onboardingGearTier', 'choice']),
     ...['#rt-onboarding-combat-guide-cb', '#rt-cr-combat-guide-cb'].map(id => [id, 'onboardingUseCombatScalingGuide', 'checkbox']),
+    ...['#rt-onboarding-economy-anchor-cb', '#rt-cr-economy-anchor-cb'].map(id => [id, 'onboardingEconomyAnchor', 'checkbox']),
     ['#rt-onboarding-custom-instructions', 'onboardingCustomInstructions', 'text'],
     ['#rt-onboarding-player-card-cb', 'onboardingCreatePersona', 'checkbox'],
     ['#rt-onboarding-persona-words', 'onboardingPersonaWords', 'choice'],

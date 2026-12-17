@@ -543,5 +543,18 @@ describe('Create Adventure server-side generation and atomic SQLite commits', ()
         }), input => { scenarioUserWith = input.messages[1].content; }));
         expect(scenarioUserWith).toContain('## ECONOMY ANCHOR');
         expect(scenarioUserWith).toContain('1 Silver Crown ≈ $50 USD');
+
+        // Unspecified genre ('') is accepted for Character Creator's "None — AI decides" mode
+        let unspecifiedGenreUser = '';
+        const unspecifiedRun = await runUtility('adventure-wizard-economy', 'Adventure Economy Anchor', {
+            kind: 'adventure-economy',
+            genre: '',
+            premise: 'Cyberpunk orbital bazaar.',
+        }, textProvider(
+            'Currency: 1 Shard ≈ $5 USD\nBenchmarks: Meal 1 Shard | Labor 10 Shards/day | Cyberdeck 120 Shards | Hab 8,000 Shards\nTrade Rule: Scale proportionally.',
+            input => { unspecifiedGenreUser = input.messages[1].content; },
+        ));
+        expect(unspecifiedRun.status).toBe('succeeded');
+        expect(unspecifiedGenreUser).toContain('Unspecified (derive from premise, background, and world lore)');
     });
 });

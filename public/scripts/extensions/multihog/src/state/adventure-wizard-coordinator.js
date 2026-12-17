@@ -492,7 +492,7 @@ export function createAdventureWizardCoordinator(deps) {
 
     async function runStage5Economy(config, signal) {
         if (state.economyDone) return;
-        if (typeof generateEconomyAnchor !== 'function') {
+        if (config.economyAnchor === false || typeof generateEconomyAnchor !== 'function') {
             state.economyDone = true;
             return;
         }

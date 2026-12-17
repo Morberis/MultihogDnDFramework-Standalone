@@ -55,7 +55,13 @@ import {
     formatEconomyAnchorPreview,
     syncEconomyAnchorView,
 } from '../../../multihog/economy-anchor-editor.js';
+import {
+    buildCharacterEconomyAnchorSection,
+    ensureCampaignEconomyAnchor,
+} from '../../../multihog/economy-anchor-service.js';
 import { buildPanelMarkup } from '../src/ui/panel/panel-markup.js';
+import { buildDefaultSettings } from '../src/state/defaults.js';
+import { validCreatorFormValue } from '../../../multihog/character-creator-contract.js';
 
 const SAMPLE_TEMPLATE = `<core_rules>\nBase narrator rules.\n</core_rules>`;
 
@@ -167,5 +173,44 @@ describe('Economy Anchor — managed prompt injection and State Tracker UI', () 
         syncEconomyAnchorView();
         expect(textarea.value).toBe('');
         expect(textarea.readOnly).toBe(true);
+    });
+
+    it('ensureCampaignEconomyAnchor reuses existing anchor, generates & commits once when empty, and retries transient errors', async () => {
+        expect(buildDefaultSettings().onboardingEconomyAnchor).toBe(true);
+        expect(validCreatorFormValue('onboardingEconomyAnchor', true)).toBe(true);
+        expect(validCreatorFormValue('onboardingEconomyAnchor', false)).toBe(true);
+        expect(validCreatorFormValue('onboardingEconomyAnchor', 'yes')).toBe(false);
+
+        state.economyAnchor = 'Currency: 1 Existing Credit ≈ $1 USD';
+        const genUnused = vi.fn();
+        const reused = await ensureCampaignEconomyAnchor({
+            chatId: 'chat-econ-1',
+            genre: 'scifi',
+            connectionSettings: { connectionSource: 'default' },
+            generate: genUnused,
+        });
+        expect(reused).toBe('Currency: 1 Existing Credit ≈ $1 USD');
+        expect(genUnused).not.toHaveBeenCalled();
+
+        state.economyAnchor = '';
+        let attempts = 0;
+        const generated = await ensureCampaignEconomyAnchor({
+            chatId: 'chat-econ-1',
+            genre: '',
+            premise: 'Frontier dock',
+            connectionSettings: { connectionSource: 'default' },
+            generate: vi.fn(async () => {
+                attempts += 1;
+                if (attempts === 1) throw new Error('Temporary disconnect');
+                return 'Currency: 1 Mark ≈ $10 USD';
+            }),
+            syncView: vi.fn(),
+        });
+        expect(attempts).toBe(2);
+        expect(generated).toBe('Currency: 1 Mark ≈ $10 USD');
+        expect(state.economyAnchor).toBe('Currency: 1 Mark ≈ $10 USD');
+        expect(state.commits).toHaveLength(1);
+        expect(buildCharacterEconomyAnchorSection(generated)).toContain('--- ECONOMY ANCHOR (AUTHORITATIVE PRICING) ---');
+        expect(buildCharacterEconomyAnchorSection('')).toBe('');
     });
 });

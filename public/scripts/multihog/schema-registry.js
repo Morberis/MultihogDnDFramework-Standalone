@@ -115,7 +115,7 @@ export const GLOBAL_CONFIG_KEYS = Object.freeze([
     'npcCoreSections', 'npcLibrary', 'npcMajorWords', 'npcMinorWords',
     'narratorDefaults', 'npcPortraits', 'npcRelationshipMaxDefault', 'npcRelationshipStateTrackerPrompt', 'npcRelationshipToast',
     'npcRelationshipUpdateMode', 'npcSectionPresets', 'onboardingCreatePersona', 'onboardingCreateSillyTavernPersona',
-    'onboardingCustomInstructions', 'onboardingGearTier', 'onboardingGenre', 'onboardingInstantActionRandomLevel',
+    'onboardingCustomInstructions', 'onboardingEconomyAnchor', 'onboardingGearTier', 'onboardingGenre', 'onboardingInstantActionRandomLevel',
     'onboardingLevel', 'onboardingPersonaWords', 'onboardingPersonaWordsCustom', 'onboardingSendStarterMessage',
     'onboardingUseCombatScalingGuide', 'openaiMaxTokens', 'panelBgImage', 'panelBgImageNight',
     'panelBgOverlayStrength', 'panelLayoutMode', 'paused', 'pcCoreSections', 'lightThemeBrightness',

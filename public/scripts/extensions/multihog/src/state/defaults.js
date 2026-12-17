@@ -305,6 +305,9 @@ export function buildDefaultSettings() {
 
         onboardingGearTier: "auto",
 
+        /** When false, onboarding options skip generating an Economy Anchor unless one is already set. */
+        onboardingEconomyAnchor: true,
+
         /** When false, the Character Creator omits the classic d20/BAB-style combat
          *  & skill scaling guide from generation prompts — for custom/homebrew systems. */
         onboardingUseCombatScalingGuide: true,

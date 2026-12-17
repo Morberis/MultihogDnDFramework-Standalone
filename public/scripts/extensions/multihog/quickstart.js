@@ -14,6 +14,7 @@ import { submitUserMessage } from '../../chat-submission-service.js';
 import { isServerGenerationFailureHandled } from '../../multihog/generation-failure.js';
 import { refreshPromptConfigurationViews } from '../../multihog/prompt-configuration-views.js';
 import { readOnboardingDraft, patchOnboardingDraft } from '../../multihog/onboarding-draft-state.js';
+import { ensureCampaignEconomyAnchor } from '../../multihog/economy-anchor-service.js';
 import {
     buildInstantActionOpeningMessage,
     buildInstantActionPromptSection,
@@ -141,7 +142,7 @@ export async function runQuickStart(genre, rootEl = null, selectedName = '', ins
         await saveCharacterCreatorValues(root || {}, { onboardingGenre: validGenre });
         session.assertCurrent();
         const s = readCreatorPreferences(['onboardingLevel', 'onboardingInstantActionRandomLevel', 'onboardingGearTier',
-            'onboardingPersonaWords', 'onboardingPersonaWordsCustom', 'onboardingSendStarterMessage']);
+            'onboardingPersonaWords', 'onboardingPersonaWordsCustom', 'onboardingSendStarterMessage', 'onboardingEconomyAnchor']);
 
         const archetypes = getArchetypesForGenre(validGenre);
         const className = pickRandomArchetype(archetypes);
@@ -169,6 +170,17 @@ export async function runQuickStart(genre, rootEl = null, selectedName = '', ins
             levelDetail,
         ].join(' · ');
 
+        let economyAnchor = '';
+        if (s.onboardingEconomyAnchor !== false) {
+            setQuickStartStatus(root, 'Calibrating world economy…');
+            economyAnchor = await ensureCampaignEconomyAnchor({
+                chatId: session.chatId,
+                genre: validGenre,
+                premise: instantActionInstructions,
+            });
+            session.assertCurrent();
+        }
+
         setQuickStartStatus(root, `Creating character (${creationDetails})…`);
         const { charName } = await generateQuickStartCharacter({
             genre: validGenre,
@@ -177,6 +189,7 @@ export async function runQuickStart(genre, rootEl = null, selectedName = '', ins
             gearTier,
             nameVal,
             instantActionInstructions,
+            economyAnchor,
         });
         session.assertCurrent();
 
@@ -252,6 +265,7 @@ export function bindQuickStartEvents(rootEl) {
     const wordCountSelect = /** @type {HTMLSelectElement|null} */ (section.querySelector('#rt-quickstart-persona-words'));
     const wordCountCustom = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-quickstart-persona-words-custom'));
     const sendStarterCheckbox = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-quickstart-send-starter'));
+    const economyAnchorCheckbox = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-quickstart-economy-anchor'));
     const randomLevelCheckbox = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-quickstart-random-level'));
     let selectedGenre = '';
     let selectedName = '';
@@ -296,6 +310,7 @@ export function bindQuickStartEvents(rootEl) {
         if (wordCountCustom) values.onboardingPersonaWordsCustom = wordCountCustom.value;
         if (wordCountCustom) wordCountCustom.style.display = wordCountSelect?.value === 'other' ? 'block' : 'none';
         if (sendStarterCheckbox) values.onboardingSendStarterMessage = !!sendStarterCheckbox.checked;
+        if (economyAnchorCheckbox) values.onboardingEconomyAnchor = !!economyAnchorCheckbox.checked;
         if (randomLevelCheckbox) values.onboardingInstantActionRandomLevel = !!randomLevelCheckbox.checked;
         if (Object.keys(values).length) await saveCharacterCreatorValues(rootEl, values);
     };
@@ -345,6 +360,7 @@ export function bindQuickStartEvents(rootEl) {
     wordCountSelect?.addEventListener('change', () => void persistQuickStartOptions().catch(reportSaveFailure));
     wordCountCustom?.addEventListener('change', () => void persistQuickStartOptions().catch(reportSaveFailure));
     sendStarterCheckbox?.addEventListener('change', () => void persistQuickStartOptions().catch(reportSaveFailure));
+    economyAnchorCheckbox?.addEventListener('change', () => void persistQuickStartOptions().catch(reportSaveFailure));
     randomLevelCheckbox?.addEventListener('change', () => void persistQuickStartOptions().catch(reportSaveFailure));
 
     startButton?.addEventListener('click', (e) => {

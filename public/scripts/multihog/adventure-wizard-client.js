@@ -290,6 +290,7 @@ export function estimateAdventureModelCalls({
     importInput = null,
     counts = { LOC: 4, FAC: 2, NPC: 6 },
     batchLimit = ADVENTURE_ENTITY_BATCH_LIMIT,
+    includeEconomy = true,
     includeCharacter = true,
     includeOpening = true,
 } = {}) {
@@ -304,7 +305,7 @@ export function estimateAdventureModelCalls({
     const npcBatches = npc > 0 ? Math.ceil(npc / limit) : 0;
     const entities = locBatches + facBatches + npcBatches;
     const integration = (loc + fac + npc) > 0 ? 1 : 0;
-    const economy = 1;
+    const economy = includeEconomy ? 1 : 0;
     const scenario = includeCharacter ? 1 : 0;
     const character = includeCharacter ? 2 : 0; // Character Sheet + Player Card
     const opening = (includeCharacter && includeOpening) ? 1 : 0;

@@ -160,7 +160,10 @@ function makeHarness(overrides = {}) {
 
 describe('Create Adventure coordinator — pipeline paths, retries, checkpoints, and safety', () => {
     it('runs default one-click generated world path (4 LOC, 2 FAC, 6 NPC) in strict order and discards temporary scenario', async () => {
-        const h = makeHarness();
+        const h = makeHarness({
+            generateEconomyAnchor: vi.fn(),
+            saveEconomyAnchor: vi.fn(),
+        });
         const result = await h.coordinator.runFull({
             genre: 'fantasy',
             premise: 'Frontier succession crisis',
@@ -293,7 +296,10 @@ describe('Create Adventure coordinator — pipeline paths, retries, checkpoints,
     });
 
     it('supports Review before continuing checkpoints, scenario editing, independent scenario regeneration, and duplicate-click guard', async () => {
-        const h = makeHarness();
+        const h = makeHarness({
+            generateEconomyAnchor: vi.fn(),
+            saveEconomyAnchor: vi.fn(),
+        });
         const config = {
             genre: 'fantasy',
             counts: { LOC: 1, FAC: 0, NPC: 0 },
@@ -537,7 +543,10 @@ describe('Create Adventure routing, call estimates, and world-context isolation'
     });
 
     it('supports world-only runs when createCharacter is false, skipping scenario, character, and opening while injecting [TIME]', async () => {
-        const h = makeHarness();
+        const h = makeHarness({
+            generateEconomyAnchor: vi.fn(),
+            saveEconomyAnchor: vi.fn(),
+        });
         const result = await h.coordinator.runFull({
             genre: 'fantasy',
             premise: 'Borderland duchy',
@@ -695,6 +704,31 @@ describe('Create Adventure routing, call estimates, and world-context isolation'
         expect(failed.ok).toBe(false);
         expect(failed.failedStage.stage).toBe('economy');
         expect(hFail.deps.generateEconomyAnchor).toHaveBeenCalledTimes(2);
+    });
+
+    it('skips Economy Anchor generation and excludes its call estimate when economyAnchor toggle is false', async () => {
+        const offEst = estimateAdventureModelCalls({
+            counts: { LOC: 4, FAC: 2, NPC: 6 },
+            includeEconomy: false,
+        });
+        expect(offEst.total).toBe(8);
+        expect(offEst.breakdown.economy).toBe(0);
+
+        const h = makeHarness({
+            generateEconomyAnchor: vi.fn(),
+            saveEconomyAnchor: vi.fn(),
+        });
+        const result = await h.coordinator.runFull({
+            genre: 'fantasy',
+            counts: { LOC: 0, FAC: 0, NPC: 0 },
+            economyAnchor: false,
+            createCharacter: false,
+        });
+        expect(result.completed).toBe(true);
+        expect(result.state.economyDone).toBe(true);
+        expect(result.state.economyAnchor).toBe('');
+        expect(h.deps.generateEconomyAnchor).not.toHaveBeenCalled();
+        expect(h.deps.saveEconomyAnchor).not.toHaveBeenCalled();
     });
 
     it('builds and injects the initial [TIME] seed block cleanly across empty, seed-only, and active memos', () => {

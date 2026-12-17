@@ -1195,7 +1195,9 @@ export function validateAdventureEconomyIntent(intent) {
         || Object.keys(intent).some(key => !allowed.includes(key))) {
         fail('An explicit adventure economy generation intent is required.', code);
     }
-    validateGenre(intent.genre, code);
+    if (intent.genre !== '' && intent.genre !== undefined) {
+        validateGenre(intent.genre, code);
+    }
     validateOptionalText(intent.premise, 8000, 'Premise', code);
     validateOptionalText(intent.extraInstructions, 8000, 'Extra instructions', code);
 }
@@ -1224,8 +1226,9 @@ export function buildAdventureEconomyPayload(intent, _values, _main, { database,
         }).join('\n')
         : '(none — derive from genre and premise alone)';
 
+    const genreLabel = GENRES[intent.genre] || 'Unspecified (derive from premise, background, and world lore)';
     const user = [
-        `## SETTING CONTEXT\nGenre: ${GENRES[intent.genre]}\nPremise: ${premise || '(none specified)'}${extra ? `\nWorld Notes: ${extra.slice(0, 1200)}` : ''}`,
+        `## SETTING CONTEXT\nGenre: ${genreLabel}\nPremise: ${premise || '(none specified)'}${extra ? `\nWorld Notes: ${extra.slice(0, 1200)}` : ''}`,
         `## WORLD LOCATIONS & FACTIONS\n${manifestSection}`,
     ].join('\n\n');
 

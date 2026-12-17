@@ -235,6 +235,7 @@ export function bindAdventureWizardEvents(rootEl) {
     const facCountInput = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-count-fac'));
     const npcCountInput = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-count-npc'));
     const worldInstructionsInput = /** @type {HTMLTextAreaElement|null} */ (section.querySelector('#rt-aw-world-instructions'));
+    const economyAnchorCb = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-economy-anchor'));
 
     // Character controls
     const createCharCb = /** @type {HTMLInputElement|null} */ (section.querySelector('#rt-aw-create-character'));
@@ -343,6 +344,7 @@ export function bindAdventureWizardEvents(rootEl) {
             countFac: clampCount(facCountInput?.value),
             countNpc: clampCount(npcCountInput?.value),
             worldInstructions: worldInstructionsInput?.value || '',
+            economyAnchor: economyAnchorCb ? Boolean(economyAnchorCb.checked) : true,
             createCharacter: createCharCb ? Boolean(createCharCb.checked) : true,
             connectToWorld: connectWorldCb ? Boolean(connectWorldCb.checked) : true,
             charName: charNameInput?.value || '',
@@ -420,7 +422,8 @@ export function bindAdventureWizardEvents(rootEl) {
         const counts = readCounts();
         const importInput = importControls?.hasSource() ? importControls.getValue() : null;
         const includeCharacter = createCharCb ? Boolean(createCharCb.checked) : true;
-        const estimate = estimateAdventureModelCalls({ importInput, counts, includeCharacter });
+        const includeEconomy = economyAnchorCb ? Boolean(economyAnchorCb.checked) : true;
+        const estimate = estimateAdventureModelCalls({ importInput, counts, includeEconomy, includeCharacter });
         if (callEstimateEl) {
             const approx = estimate.uncertain ? '~' : '';
             const suffix = estimate.uncertain ? ' (estimated — includes import chunks)' : '';
@@ -436,7 +439,7 @@ export function bindAdventureWizardEvents(rootEl) {
             narrator: readLiveNarratorConnectionInfo(),
             enabledStages: {
                 import: Boolean(importInput),
-                world: true,
+                world: totalEntities > 0 || includeEconomy,
                 scenario: includeCharacter,
                 character: includeCharacter,
                 opening: includeCharacter,
@@ -505,6 +508,8 @@ export function bindAdventureWizardEvents(rootEl) {
         const counts = readCounts();
         const importInput = importControls?.hasSource() ? importControls.getValue() : null;
         const includeCharacter = createCharCb ? Boolean(createCharCb.checked) : true;
+        const includeEconomy = economyAnchorCb ? Boolean(economyAnchorCb.checked) : true;
+        const totalEntities = counts.LOC + counts.FAC + counts.NPC;
         const resolved = latestResolvedConnections || resolveAdventureStageConnections({
             worldChoice: worldModelSelect?.value || 'agent:lorebook',
             scenarioChoice: scenarioModelSelect?.value || 'same:world',
@@ -513,7 +518,7 @@ export function bindAdventureWizardEvents(rootEl) {
             narrator: readLiveNarratorConnectionInfo(),
             enabledStages: {
                 import: Boolean(importInput),
-                world: true,
+                world: totalEntities > 0 || includeEconomy,
                 scenario: includeCharacter,
                 character: includeCharacter,
                 opening: includeCharacter,
@@ -525,6 +530,7 @@ export function bindAdventureWizardEvents(rootEl) {
             worldInstructions: worldInstructionsInput?.value?.trim() || '',
             importInput,
             counts,
+            economyAnchor: includeEconomy,
             createCharacter: includeCharacter,
             connectToWorld: connectWorldCb ? Boolean(connectWorldCb.checked) : true,
             character: {
@@ -816,6 +822,10 @@ export function bindAdventureWizardEvents(rootEl) {
         field?.addEventListener('change', saveWizardDraft);
     }
 
+    economyAnchorCb?.addEventListener('change', () => {
+        refreshMeta();
+        saveWizardDraft();
+    });
     createCharCb?.addEventListener('change', () => {
         refreshMeta();
         renderReview(latestState || coordinator.getState());
@@ -877,6 +887,7 @@ export function bindAdventureWizardEvents(rootEl) {
         if (facCountInput && typeof savedDraft.countFac === 'number') facCountInput.value = String(clampCount(savedDraft.countFac));
         if (npcCountInput && typeof savedDraft.countNpc === 'number') npcCountInput.value = String(clampCount(savedDraft.countNpc));
         if (worldInstructionsInput && typeof savedDraft.worldInstructions === 'string') worldInstructionsInput.value = savedDraft.worldInstructions;
+        if (economyAnchorCb && typeof savedDraft.economyAnchor === 'boolean') economyAnchorCb.checked = savedDraft.economyAnchor;
         if (createCharCb && typeof savedDraft.createCharacter === 'boolean') createCharCb.checked = savedDraft.createCharacter;
         if (connectWorldCb && typeof savedDraft.connectToWorld === 'boolean') connectWorldCb.checked = savedDraft.connectToWorld;
         if (charNameInput && typeof savedDraft.charName === 'string') charNameInput.value = savedDraft.charName;

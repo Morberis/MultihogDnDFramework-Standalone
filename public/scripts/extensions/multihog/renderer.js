@@ -2018,6 +2018,13 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                                 <span>World Instructions (optional)</span>
                             </label>
                             <textarea id="rt-aw-world-instructions" class="text_pole rt-aw-textarea" rows="2" maxlength="8000" placeholder="Optional constraints or themes for generated locations, factions, and NPCs."></textarea>
+
+                            <label class="rt-aw-check-row" for="rt-aw-economy-anchor">
+                                <input type="checkbox" id="rt-aw-economy-anchor" checked />
+                                <span>Generate Economy Anchor</span>
+                                <i class="fa-solid fa-circle-question rt-aw-help-icon" tabindex="0" role="img" aria-label="Note about Economy Anchor" title="Generates a compact 3-line currency and price scale for the setting so starting gear, wealth, bounties, and merchant prices stay consistent."></i>
+                                <small class="rt-aw-muted">Calibrates currency, gear values, and payouts to the world.</small>
+                            </label>
                         </div>
 
                         <div class="rt-aw-pane" data-aw-pane="character" style="display:none;">
@@ -2229,6 +2236,13 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                             </label>
                             <span class="rt-cr-help-icon" title="If this is checked, the AI automatically starts the campaign as soon as the rolled character is ready.">?</span>
                         </div>
+                        <div class="rt-quickstart-flag">
+                            <label for="rt-quickstart-economy-anchor" title="Generates a compact 3-line currency and price scale from the genre and Initial Setup so starting gear, cash, and ongoing prices stay consistent.">
+                                <span>Economy Anchor?</span>
+                                <input type="checkbox" id="rt-quickstart-economy-anchor" ${obSettings.onboardingEconomyAnchor !== false ? 'checked' : ''} aria-label="Economy Anchor" />
+                            </label>
+                            <span class="rt-cr-help-icon" title="Generates a compact 3-line currency and price scale from the genre and Initial Setup so starting gear, cash, and ongoing prices stay consistent.">?</span>
+                        </div>
                     </div>
                     <button type="button" class="rt-quickstart-begin-btn" id="rt-quickstart-begin" disabled>⚡ Begin Instant Action</button>
                     <div class="rt-quickstart-status" id="rt-quickstart-status">Select a genre to begin</div>
@@ -2289,12 +2303,19 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                             </div>
                         </div>
                     </div>
-                    <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-size:0.85em; margin: 2px 0;">
-                        <input type="checkbox" id="rt-onboarding-combat-guide-cb" ${obSettings.onboardingUseCombatScalingGuide !== false ? 'checked' : ''} />
-                        <span>Use Combat &amp; Skill Scaling Guide</span>
-                        <span class="rt-cr-help-icon" title="When enabled, the AI is guided by a classic d20/BAB-style combat and skill progression reference. Turn this off if you're using your own homebrew system and don't want D&D-flavored scaling language influencing Instant Action, Custom, or PC Import generation.">?</span>
-                    </label>
-                    <textarea id="rt-onboarding-custom-instructions" class="text_pole" placeholder="Custom setting/character instructions (e.g. Victorian London, space marine, gritty realism, cyberpunk decker...)" style="width: 100%; min-height: 40px; max-height: 120px; font-size: 11px; padding: 4px 6px; border-radius: 4px; background: var(--black70a); resize: vertical; margin-top: 2px;">${escapeHtml(obSettings.onboardingCustomInstructions || '')}</textarea>
+                    <div style="display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px;">
+                        <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-size:0.85em;">
+                            <input type="checkbox" id="rt-onboarding-combat-guide-cb" ${obSettings.onboardingUseCombatScalingGuide !== false ? 'checked' : ''} />
+                            <span>Use Combat &amp; Skill Scaling Guide</span>
+                            <span class="rt-cr-help-icon" title="When enabled, the AI is guided by a classic d20/BAB-style combat and skill progression reference. Turn this off if you're using your own homebrew system and don't want D&D-flavored scaling language influencing Instant Action, Custom, or PC Import generation.">?</span>
+                        </label>
+                        <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-size:0.85em;">
+                            <input type="checkbox" id="rt-onboarding-economy-anchor-cb" ${obSettings.onboardingEconomyAnchor !== false ? 'checked' : ''} />
+                            <span>Generate Economy Anchor</span>
+                            <span class="rt-cr-help-icon" title="Generates a compact 3-line currency and price scale for the campaign (if one is not already set) so starting gear, wealth, and ongoing merchant prices stay consistent.">?</span>
+                        </label>
+                    </div>
+                    <textarea id="rt-onboarding-custom-instructions" class="text_pole rt-onboarding-custom-instructions" rows="5" placeholder="Custom setting/character instructions (e.g. Victorian London, space marine, gritty realism, cyberpunk decker...)">${escapeHtml(obSettings.onboardingCustomInstructions || '')}</textarea>
                     <div class="rt-quickstart-name-picker rt-onboarding-name-picker">
                         <input type="text" class="rt-quickstart-name" id="rt-onboarding-rolled-name" placeholder="Roll or enter a name" aria-label="Other Ways character name" autocomplete="off" />
                         <button type="button" class="rt-quickstart-roll-btn" id="rt-onboarding-roll-name">🎲 Roll Name</button>
@@ -2406,11 +2427,16 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                         </div>
                     </div>
                     <div class="rt-cr-row">
-                        <div class="rt-cr-field" style="width:100%;">
+                        <div class="rt-cr-field" style="width:100%; display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px;">
                             <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-size:0.88em; font-weight:normal;">
                                 <input type="checkbox" id="rt-cr-combat-guide-cb" ${obSettings.onboardingUseCombatScalingGuide !== false ? 'checked' : ''} />
                                 <span>Use Combat &amp; Skill Scaling Guide</span>
                                 <span class="rt-cr-help-icon" title="When enabled, the AI is guided by a classic d20/BAB-style combat and skill progression reference. Turn this off if you're using your own homebrew system and don't want D&D-flavored scaling language influencing the result.">?</span>
+                            </label>
+                            <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-size:0.88em; font-weight:normal;">
+                                <input type="checkbox" id="rt-cr-economy-anchor-cb" ${obSettings.onboardingEconomyAnchor !== false ? 'checked' : ''} />
+                                <span>Generate Economy Anchor</span>
+                                <span class="rt-cr-help-icon" title="Generates a compact 3-line currency and price scale for the campaign (if one is not already set) so starting gear, wealth, and ongoing merchant prices stay consistent.">?</span>
                             </label>
                         </div>
                     </div>

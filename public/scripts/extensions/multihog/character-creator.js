@@ -19,6 +19,7 @@ import { CHARACTER_CREATOR_NAME_ADDITIONS } from './src/state/character-names.js
 import { buildInstantActionPromptSection, extractInstantActionLevel, normalizeInstantActionInstructions } from './src/state/instant-action-instructions.js';
 import { findCharacterCreatorPresetByName } from './src/features/character-creator/presets.js';
 import { getCharacterCreationConnectionSettings } from './character-creation-connection.js';
+import { buildCharacterEconomyAnchorSection, ensureCampaignEconomyAnchor } from '../../multihog/economy-anchor-service.js';
 
 const _CR_CLASS_LISTS = {
     fantasy: [
@@ -143,9 +144,7 @@ export function buildCharacterGenerationPrompt(opts) {
             resolvedEconomyAnchor = '';
         }
     }
-    const economyAnchorSection = resolvedEconomyAnchor
-        ? `\n\n--- ECONOMY ANCHOR (AUTHORITATIVE PRICING) ---\n${resolvedEconomyAnchor.slice(0, 1600)}\nPRICING RULE: Override generic D&D or module example prices (ignore sample values like "~350 GP"). Derive every item worth, starting cash amount, and gear price directly from the Benchmarks above: ordinary gear stays near the working-gear benchmark, +1/fine/enchanted gear scales modestly above it (not 20–50×), and starting pocket money matches a realistic fraction of the character's daily/weekly wage rather than a windfall.`
-        : '';
+    const economyAnchorSection = buildCharacterEconomyAnchorSection(resolvedEconomyAnchor);
     // Only Initial Setup instructions may override the starting level; world/scenario text never can.
     const extractedLevel = extractInstantActionLevel(instantActionInstructions);
     // An explicit Initial Setup level wins over the onboarding dropdown, including "no levels".
@@ -364,6 +363,7 @@ export function collectCharacterCreatorDraft(panel) {
         level: /** @type {HTMLSelectElement} */ (panel.querySelector('#rt-cr-level'))?.value ?? '1',
         gearTier: /** @type {HTMLSelectElement} */ (panel.querySelector('#rt-cr-gear-tier'))?.value ?? 'auto',
         combatScalingGuide: !!/** @type {HTMLInputElement} */ (panel.querySelector('#rt-cr-combat-guide-cb'))?.checked,
+        economyAnchor: !!/** @type {HTMLInputElement} */ (panel.querySelector('#rt-cr-economy-anchor-cb'))?.checked,
         class: classSelect?.value ?? '__story__',
         classOther: /** @type {HTMLInputElement} */ (panel.querySelector('#rt-cr-class-other'))?.value ?? '',
         traits: /** @type {HTMLTextAreaElement} */ (panel.querySelector('#rt-cr-traits'))?.value ?? '',
@@ -396,6 +396,8 @@ export function applyCharacterCreatorDraft(panel, draft, populateClasses) {
     setVal('#rt-cr-gear-tier', draft.gearTier ?? 'auto');
     const combatGuideCb = /** @type {HTMLInputElement|null} */ (panel.querySelector('#rt-cr-combat-guide-cb'));
     if (combatGuideCb) combatGuideCb.checked = draft.combatScalingGuide !== false;
+    const economyAnchorCb = /** @type {HTMLInputElement|null} */ (panel.querySelector('#rt-cr-economy-anchor-cb'));
+    if (economyAnchorCb) economyAnchorCb.checked = draft.economyAnchor !== false;
     populateClasses(draft.genre ?? '');
     const classSelect = /** @type {HTMLSelectElement|null} */ (panel.querySelector('#rt-cr-class'));
     const classOther = /** @type {HTMLInputElement|null} */ (panel.querySelector('#rt-cr-class-other'));
@@ -448,6 +450,8 @@ export async function resetCharacterCreatorFields(panel, populateClasses) {
     setVal('#rt-cr-gear-tier', s.onboardingGearTier || 'auto');
     const combatGuideCbReset = /** @type {HTMLInputElement|null} */ (panel.querySelector('#rt-cr-combat-guide-cb'));
     if (combatGuideCbReset) combatGuideCbReset.checked = s.onboardingUseCombatScalingGuide !== false;
+    const economyAnchorCbReset = /** @type {HTMLInputElement|null} */ (panel.querySelector('#rt-cr-economy-anchor-cb'));
+    if (economyAnchorCbReset) economyAnchorCbReset.checked = s.onboardingEconomyAnchor !== false;
     populateClasses('');
     const classSelect = /** @type {HTMLSelectElement|null} */ (panel.querySelector('#rt-cr-class'));
     if (classSelect) classSelect.value = '__story__';
@@ -522,7 +526,7 @@ export function showCharacterRollPanel(el) {
         editBtn.addEventListener('click', () => openPcSectionEditor());
     }
 
-    const s = readCreatorPreferences(['characterCreatorDraft', 'onboardingLevel', 'onboardingGearTier', 'onboardingUseCombatScalingGuide']);
+    const s = readCreatorPreferences(['characterCreatorDraft', 'onboardingLevel', 'onboardingGearTier', 'onboardingUseCombatScalingGuide', 'onboardingEconomyAnchor']);
     const genreSelect = /** @type {HTMLSelectElement|null} */ (panel.querySelector('#rt-cr-genre'));
     const levelSelect = /** @type {HTMLSelectElement|null} */ (panel.querySelector('#rt-cr-level'));
     const classSelect = /** @type {HTMLSelectElement|null} */ (panel.querySelector('#rt-cr-class'));
@@ -552,6 +556,8 @@ export function showCharacterRollPanel(el) {
         if (gearTierSelect) gearTierSelect.value = s.onboardingGearTier || 'auto';
         const combatGuideCbInit = /** @type {HTMLInputElement|null} */ (panel.querySelector('#rt-cr-combat-guide-cb'));
         if (combatGuideCbInit) combatGuideCbInit.checked = s.onboardingUseCombatScalingGuide !== false;
+        const economyAnchorCbInit = /** @type {HTMLInputElement|null} */ (panel.querySelector('#rt-cr-economy-anchor-cb'));
+        if (economyAnchorCbInit) economyAnchorCbInit.checked = s.onboardingEconomyAnchor !== false;
     }
 
     const nameInput = /** @type {HTMLInputElement|null} */ (panel.querySelector('#rt-cr-name'));
@@ -722,7 +728,7 @@ export function showCharacterRollPanel(el) {
 
 
 async function handleCharRollGenerate(el, panel) {
-    const s = readCreatorPreferences(['onboardingGenre', 'onboardingLevel', 'onboardingGearTier', 'onboardingUseCombatScalingGuide']);
+    const s = readCreatorPreferences(['onboardingGenre', 'onboardingLevel', 'onboardingGearTier', 'onboardingUseCombatScalingGuide', 'onboardingEconomyAnchor']);
     const nameVal        = /** @type {HTMLInputElement}   */ (panel.querySelector('#rt-cr-name'))?.value.trim()        || '';
     const genderVal      = /** @type {HTMLInputElement}   */ (panel.querySelector('#rt-cr-gender'))?.value.trim()      || '';
     const ageVal         = /** @type {HTMLInputElement}   */ (panel.querySelector('#rt-cr-age'))?.value.trim()         || '';
@@ -740,6 +746,8 @@ async function handleCharRollGenerate(el, panel) {
     const gearTier       = gearTierEl?.value || s.onboardingGearTier || 'auto';
     const combatGuideCb  = /** @type {HTMLInputElement|null} */ (panel.querySelector('#rt-cr-combat-guide-cb'));
     const useCombatScalingGuide = combatGuideCb ? !!combatGuideCb.checked : (s.onboardingUseCombatScalingGuide !== false);
+    const economyAnchorCb = /** @type {HTMLInputElement|null} */ (panel.querySelector('#rt-cr-economy-anchor-cb'));
+    const useEconomyAnchor = economyAnchorCb ? !!economyAnchorCb.checked : (s.onboardingEconomyAnchor !== false);
     const classSelect    = /** @type {HTMLSelectElement|null} */ (panel.querySelector('#rt-cr-class'));
     const classRaw       = classSelect?.value || '__story__';
     const classOtherVal  = /** @type {HTMLInputElement} */ (panel.querySelector('#rt-cr-class-other'))?.value.trim()   || '';
@@ -756,16 +764,9 @@ async function handleCharRollGenerate(el, panel) {
     const wordCount      = parseInt(wordsRaw || '150', 10) || 150;
 
     const values = { characterCreatorDraft: collectCharacterCreatorDraft(panel), onboardingLevel: levelRawVal === 'none' ? 'none' : level,
-        onboardingGearTier: gearTier, onboardingUseCombatScalingGuide: useCombatScalingGuide };
+        onboardingGearTier: gearTier, onboardingUseCombatScalingGuide: useCombatScalingGuide, onboardingEconomyAnchor: useEconomyAnchor };
     const setupSession = await ensureCharacterSetupSession({ genre, prepare: () => saveCharacterCreatorValues(panel, values) });
     setupSession.assertCurrent();
-
-    const { prompt, extraHints, cardSnippet } = buildCharacterGenerationPrompt({
-        nameVal, genderVal, ageVal, orientationVal, speciesVal, ethnicityVal,
-        genre, level, gearTier, classRaw, classOtherVal,
-        traitsVal, abilitiesVal, backgroundVal, appearanceVal, additionalVal,
-        useCombatScalingGuide,
-    });
 
     const onboardingEl = resolveOnboardingEl(el) || el;
     if (onboardingEl !== el) showCharacterRollPanel(onboardingEl);
@@ -780,6 +781,26 @@ async function handleCharRollGenerate(el, panel) {
     const portraits = await import('./portraits.js').catch(() => null);
     portraits?.beginAutoGenerationHold?.();
     try {
+        let economyAnchor = '';
+        if (useEconomyAnchor) {
+            if (genBtn) genBtn.textContent = '💰 Calibrating Economy...';
+            economyAnchor = await ensureCampaignEconomyAnchor({
+                chatId: setupSession.chatId,
+                genre,
+                premise: [backgroundVal, additionalVal, traitsVal].filter(Boolean).join('\n'),
+            });
+            setupSession.assertCurrent();
+            if (genBtn) genBtn.textContent = '🎲 Generating...';
+        }
+
+        const { prompt, extraHints, cardSnippet } = buildCharacterGenerationPrompt({
+            nameVal, genderVal, ageVal, orientationVal, speciesVal, ethnicityVal,
+            genre, level, gearTier, classRaw, classOtherVal,
+            traitsVal, abilitiesVal, backgroundVal, appearanceVal, additionalVal,
+            useCombatScalingGuide,
+            economyAnchor,
+        });
+
         const setup = await runCharacterSetupInstruction(prompt, {
             session: setupSession,
             genre,

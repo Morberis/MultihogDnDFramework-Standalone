@@ -36,6 +36,7 @@ import { saveCharacterCreatorValues } from '../../../../../multihog/character-cr
 import { bindOnboardingPreferences } from '../../../../../multihog/onboarding-preferences.js';
 import { readOnboardingDraft, patchOnboardingDraft } from '../../../../../multihog/onboarding-draft-state.js';
 import { openConnectionsModelsSettings, openSettingsOverlay } from '../settings-overlay.js';
+import { buildCharacterEconomyAnchorSection, ensureCampaignEconomyAnchor } from '../../../../../multihog/economy-anchor-service.js';
 
 // Card selection is UI-only and belongs to this controller, not the app entrypoint.
 let pillDeselectDocument = null;
@@ -71,6 +72,24 @@ export function bindRenderedCardEvents(el, memo, isDetachedContext = false, onRe
         otherWaysDrawer.classList.add('is-open');
         otherWaysDrawer.querySelector('#rt-onboarding-drawer-toggle')?.setAttribute('aria-expanded', 'true');
     }
+    const otherWaysCustomTextarea = /** @type {HTMLTextAreaElement|null} */ (el.querySelector('#rt-onboarding-custom-instructions'));
+    const autoExpandOtherWaysTextarea = () => {
+        if (!otherWaysCustomTextarea) return;
+        const lastAuto = otherWaysCustomTextarea.dataset.rtAutoHeight || '';
+        if (otherWaysCustomTextarea.style.height && otherWaysCustomTextarea.style.height !== lastAuto) return;
+        otherWaysCustomTextarea.style.height = 'auto';
+        const scrollHeight = Number(otherWaysCustomTextarea.scrollHeight || 0);
+        if (scrollHeight <= 0) return;
+        const nextHeight = `${Math.max(120, Math.min(340, scrollHeight + 4))}px`;
+        otherWaysCustomTextarea.dataset.rtAutoHeight = nextHeight;
+        otherWaysCustomTextarea.style.height = nextHeight;
+    };
+    if (otherWaysCustomTextarea && !otherWaysCustomTextarea._rtExpandBound) {
+        otherWaysCustomTextarea._rtExpandBound = true;
+        otherWaysCustomTextarea.addEventListener('input', autoExpandOtherWaysTextarea);
+    }
+    if (otherWaysDrawer?.classList.contains('is-open')) autoExpandOtherWaysTextarea();
+
     el.querySelectorAll('.rt-onboarding-drawer-toggle').forEach(onboardingDrawerToggle => {
         const onboardingDrawer = onboardingDrawerToggle.closest('.rt-onboarding-drawer');
         if (!onboardingDrawer || onboardingDrawerToggle._bound) return;
@@ -80,6 +99,7 @@ export function bindRenderedCardEvents(el, memo, isDetachedContext = false, onRe
             onboardingDrawerToggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
             if (onboardingDrawer.classList.contains('rt-onboarding-other-drawer')) {
                 patchOnboardingDraft('otherWays', { open: isOpen });
+                if (isOpen) autoExpandOtherWaysTextarea();
             }
         });
     });
@@ -323,7 +343,7 @@ export function bindRenderedCardEvents(el, memo, isDetachedContext = false, onRe
                 toastr.warning('Please enter custom setting/character instructions first.', 'RPG Tracker');
                 return;
             }
-            const preferences = readCreatorPreferences(['onboardingGenre', 'onboardingLevel', 'onboardingGearTier']);
+            const preferences = readCreatorPreferences(['onboardingGenre', 'onboardingLevel', 'onboardingGearTier', 'onboardingEconomyAnchor']);
             const genre = genreSelect?.value || preferences.onboardingGenre || 'fantasy';
             const levelSelectEl = el.querySelector('#rt-starting-level');
             const levelRawVal = String(levelSelectEl?.value ?? preferences.onboardingLevel ?? 1);
@@ -331,11 +351,22 @@ export function bindRenderedCardEvents(el, memo, isDetachedContext = false, onRe
             const level = noLevel ? null : (parseInt(levelRawVal, 10) || 1);
             const gearTierEl = /** @type {HTMLSelectElement|null} */ (el.querySelector('#rt-onboarding-gear-tier'));
             const gearTier = gearTierEl?.value || preferences.onboardingGearTier || 'auto';
+            const economyAnchorCb = /** @type {HTMLInputElement|null} */ (el.querySelector('#rt-onboarding-economy-anchor-cb'));
+            const useEconomyAnchor = economyAnchorCb ? !!economyAnchorCb.checked : (preferences.onboardingEconomyAnchor !== false);
             setOnboardingButtonsBusy(true);
             const setupSession = await ensureCharacterSetupSession({ genre, prepare: () => saveCharacterCreatorValues(el, {
-                onboardingLevel: noLevel ? 'none' : level, onboardingGearTier: gearTier,
+                onboardingLevel: noLevel ? 'none' : level, onboardingGearTier: gearTier, onboardingEconomyAnchor: useEconomyAnchor,
             }) });
             setupSession.assertCurrent();
+            const economyAnchor = useEconomyAnchor
+                ? await ensureCampaignEconomyAnchor({
+                    chatId: setupSession.chatId,
+                    genre,
+                    premise: customInstructions,
+                })
+                : '';
+            setupSession.assertCurrent();
+            const economyAnchorSection = buildCharacterEconomyAnchorSection(economyAnchor);
             const creation = readCharacterCreationConfiguration();
 
             // Time/date format and initial date are already the single source of truth
@@ -445,7 +476,7 @@ export function bindRenderedCardEvents(el, memo, isDetachedContext = false, onRe
                 }
                 try {
                     const personaHints = `\n\n--- PLAYER PREFERENCES & HINTS ---\nAdditional: ${customInstructions}\n`;
-                    await runOnboardingCharacter(source, customPrompt + combatSkillHint, personaHints, {
+                    await runOnboardingCharacter(source, customPrompt + combatSkillHint + economyAnchorSection, personaHints, {
                         session: setupSession, genre, characterName: selectedName, connectionSettings: getCharacterCreationConnectionSettings(),
                     });
                 } finally {
@@ -464,7 +495,7 @@ export function bindRenderedCardEvents(el, memo, isDetachedContext = false, onRe
                 const personaHints = customInstructions
                     ? `\n\n--- PLAYER PREFERENCES & HINTS ---\nAdditional: ${customInstructions}\n`
                     : '';
-                await runOnboardingCharacter(source, promptText + combatSkillHint, personaHints, {
+                await runOnboardingCharacter(source, promptText + combatSkillHint + economyAnchorSection, personaHints, {
                     session: setupSession, genre, characterName: selectedName, connectionSettings: getCharacterCreationConnectionSettings(),
                 });
             } finally {
