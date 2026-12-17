@@ -352,15 +352,25 @@ export function buildWizardOpeningInstruction({
     playerBio = '',
     openingLoreEntries = [],
     openingInstructions = '',
+    connectToWorld = false,
 } = {}) {
+    const narratorDirections = [
+        `- Assume this is the player's first encounter with the world, even if their character grew up here. Ground them in one place with a few concrete details and make it clear why the immediate situation matters.`,
+        `- Follow one immediate event, encounter, or opportunity. Name the starting place and any person directly involved. Introduce a faction or an unfamiliar term only if the player needs it to understand the scene, and give it a plain-language cue on first use.`,
+        `- Use the scenario and lore as background for a consistent world. Bring in other people, places, history, and hooks through play as they become relevant.`,
+        `- Respect what the character could know and preserve hidden motives, secrets, and undiscovered threads in the world.`,
+        `- Aim for 2–4 short paragraphs. End at a moment the player can respond to, with their choices and next actions open.`,
+    ];
+    if (connectToWorld) {
+        narratorDirections.push(
+            `- The character is a local, but the player is seeing this setting for the first time. On first mention of any faction, landmark, or local custom tied to the PC's background, briefly clarify what it actually is in plain language instead of using unexplained insider shorthand.`,
+            `- Right at the start (before the opening scene), emit a crisp, zero-fluff **What You Know** cheat sheet of up to 5 bullets covering the PC's actual background ties to the world in plain \`Name = what it is\` form (e.g., a landmark, faction, or local contact tied to the PC), so the player starts with the exact same baseline context their character has without spoiling hidden motives or secrets.`,
+        );
+    }
+
     const sections = [
         `Begin the adventure by writing the opening scene directly in natural, immersive narration.`,
-        `NARRATOR DIRECTION:
-- Assume this is the player's first encounter with the world, even if their character grew up here. Ground them in one place with a few concrete details and make it clear why the immediate situation matters.
-- Follow one immediate event, encounter, or opportunity. Name the starting place and any person directly involved. Introduce a faction or an unfamiliar term only if the player needs it to understand the scene, and give it a plain-language cue on first use.
-- Use the scenario and lore as background for a consistent world. Bring in other people, places, history, and hooks through play as they become relevant.
-- Respect what the character could know and preserve hidden motives, secrets, and undiscovered threads in the world.
-- Aim for 2–4 short paragraphs. End at a moment the player can respond to, with their choices and next actions open.`,
+        `NARRATOR DIRECTION:\n${narratorDirections.join('\n')}`,
     ];
 
     if (scenario?.scenario) {

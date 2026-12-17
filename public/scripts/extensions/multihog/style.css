@@ -3129,6 +3129,20 @@
     margin: 0;
 }
 
+.rt-aw-help-icon {
+    font-size: 0.9em;
+    opacity: 0.7;
+    cursor: help;
+    transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.rt-aw-help-icon:hover,
+.rt-aw-help-icon:focus-visible {
+    opacity: 1;
+    color: var(--SmartThemeQuoteColor, #7ec8e3);
+    outline: none;
+}
+
 .rt-aw-subdrawer {
     border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 6px;
