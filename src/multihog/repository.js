@@ -2194,7 +2194,7 @@ export class MultihogRepository {
 
     claimNextUtilityRun({ leaseMs = 3 * 60 * 1_000 } = {}) {
         const now = Date.now();
-        const ready = this.database.prepare(`SELECT id FROM multihog_utility_runs
+        const ready = this.database.prepare(`SELECT id, error_json FROM multihog_utility_runs
             WHERE status IN ('queued', 'waiting_retry')
               AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
             ORDER BY CASE WHEN caller_id = 'level-up-agent' THEN 0 ELSE 1 END, created_at, id LIMIT 1`);
@@ -2222,10 +2222,10 @@ export class MultihogRepository {
                 this.database.prepare(`UPDATE multihog_utility_runs SET status = 'running', attempt_count = ?,
                     lease_token = ?, lease_expires_at = ?, next_attempt_at = NULL, error_json = NULL, updated_at = ?
                     WHERE id = ?`).run(attempt, leaseToken, now + Math.max(1_000, Number(leaseMs) || 180_000), now, selected.id);
-                return { runId: selected.id, leaseToken };
+                return { runId: selected.id, leaseToken, previousError: parse(selected.error_json, null) };
             },
         });
-        return result ? { ...this.getUtilityRun(result.runId), leaseToken: result.leaseToken } : null;
+        return result ? { ...this.getUtilityRun(result.runId), leaseToken: result.leaseToken, previousError: result.previousError } : null;
     }
 
     /**

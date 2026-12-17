@@ -1,3 +1,4 @@
+import { modelCorrection } from './model-correction.js';
 import { normalizeCalendarDates } from '../../public/scripts/multihog/calendar-date.js';
 import { generationSettings } from './generation-settings.js';
 import { MULTIHOG_COMPONENTS } from '../../public/scripts/multihog/schema-registry.js';
@@ -187,7 +188,7 @@ export async function executeStateTrackerJob({
     try {
         for await (const event of provider.dispatch({
             purpose: STATE_TRACKER_JOB_KIND, runId: run.id, jobId: job.id,
-            profile, secrets, messages: composed.messages,
+            profile, secrets, messages: [...composed.messages, ...modelCorrection(job.error?.code === 'TRACKER_INVALID_OUTPUT' ? job.error : null)],
         })) {
             if (event.type === 'delta' && event.text) text += event.text;
         }
@@ -213,7 +214,7 @@ export async function executeStateTrackerJob({
     const hasBenchCommands = composed.memoPolicy.modules?.party !== false && composed.memoPolicy.modules?.['benched party'] !== false
         && benchCommands.unbenches.length;
     if (run.mode === 'manual' && !noChanges && !hasTaggedSection && !hasBenchCommands) {
-        throw new MultihogStateError('State Tracker returned no valid memo sections. Retry the task or stop it.',
+        throw new MultihogStateError('Return changed memo sections with matching tags, for example [CHARACTER]…[/CHARACTER]. If there is no change, return NO_CHANGES_DETECTED.',
             'TRACKER_INVALID_OUTPUT', 502);
     }
 

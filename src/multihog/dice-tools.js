@@ -55,7 +55,7 @@ export function createNarratorDiceTools(snapshot, { rollDie } = {}) {
                 || ['who', 'for', 'formula', 'compare'].some(key => args[key] !== undefined
                     && (typeof args[key] !== 'string' || args[key].length > 512))
                 || (args.dc !== undefined && (typeof args.dc !== 'number' || !Number.isFinite(args.dc)))) {
-                throw new MultihogStateError('Invalid dice tool arguments.', 'INVALID_DICE_ARGUMENTS', 400);
+                throw new MultihogStateError('Return a dice argument object. who, for, formula, and compare must be strings of at most 512 characters when supplied. dc must be a finite JSON number.', 'INVALID_DICE_ARGUMENTS', 400);
             }
             return commitNarratorTool(repository, { job, call: toolCall,
                 renderResult: () => renderDiceToolResult(args, options, rollDie) });

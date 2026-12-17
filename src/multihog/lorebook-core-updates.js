@@ -67,7 +67,7 @@ export function prepareLorebookCoreUpdates({ lore, catalog, args, settings, oper
         if (!entry || removed.has(item.id)) invalid('Core updates require a surviving NPC compact ID in this campaign.');
         if (!item.pcAllowed) {
             const canonical = fields.find(field => field.toLowerCase() === item.field.trim().toLowerCase());
-            if (!canonical) invalid('This core field is not eligible for the current pass.');
+            if (!canonical) invalid(fields.length ? `core.field must be one of: ${fields.join(', ')}.` : 'Remove core changes. This pass has no eligible core fields.');
             item.field = canonical;
         }
         if (!fieldsById.has(item.id)) {

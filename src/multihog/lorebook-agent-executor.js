@@ -1,3 +1,5 @@
+import { jsonSyntaxHint } from '../../public/scripts/extensions/multihog/model-json-error.js';
+import { modelCorrection } from './model-correction.js';
 import { CAMPAIGN_DATE_PATTERN, normalizeCalendarDates } from '../../public/scripts/multihog/calendar-date.js';
 import { generationSettings } from './generation-settings.js';
 import { MULTIHOG_COMPONENTS } from '../../public/scripts/multihog/schema-registry.js';
@@ -151,13 +153,23 @@ function parseTextAction(value) {
 }
 
 function parseArguments(call) {
+    const raw = String(call?.arguments || '{}');
+    let parsed;
     try {
-        const parsed = JSON.parse(String(call?.arguments || '{}').replace(/,\s*([}\]])/g, '$1'));
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Expected object');
-        return parsed;
-    } catch {
-        throw new MultihogStateError('Lorebook Agent returned malformed tool arguments.', 'LOREBOOK_AGENT_INVALID_ACTION', 502);
+        parsed = JSON.parse(raw);
+    } catch (error) {
+        try {
+            // Preserve support for trailing commas in fallback calls.
+            parsed = JSON.parse(raw.replace(/,\s*([}\]])/g, '$1'));
+        } catch {
+            invalidCommit(`Tool arguments: ${jsonSyntaxHint(error)} Return one JSON object.`, 'commit_shape', 'arguments');
+        }
     }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        invalidCommit('Tool arguments must be a JSON object with named fields, for example {"query":"silver gate"}.',
+            'commit_shape', 'arguments');
+    }
+    return parsed;
 }
 
 function storyWindow(messages, watermark, settings) {
@@ -180,7 +192,7 @@ function invalidCommit(message, rule, path, rejectedId) {
     });
 }
 
-function validateCommit(args) {
+function validateCommit(args, operations) {
     const shapes = {
         record: ['label', 'keys', 'fields', 'content', 'category', 'parentId'], update: ['id', 'content'],
         rewrite: ['id', 'content'], rename: ['id', 'label', 'keys', 'parentId'],
@@ -189,38 +201,43 @@ function validateCommit(args) {
         rel: ['id', 'field', 'delta'],
         activate: null, deactivate: null, delete_ids: null,
     };
-    const invalid = (path, message) => invalidCommit(message || `Invalid ${path}: check the commit tool schema.`,
-        'commit_shape', path);
-    if (Object.keys(args).some(key => !Object.hasOwn(shapes, key))) {
-        invalid('commit', 'Commit contains an unsupported operation. Use only operations listed in the commit tool schema.');
-    }
-    if (Buffer.byteLength(JSON.stringify(args)) > 2 * 1024 * 1024) invalid('commit', 'Commit exceeds the size limit.');
+    const invalid = (path, message) => invalidCommit(message, 'commit_shape', path);
+    if (Buffer.byteLength(JSON.stringify(args)) > 2 * 1024 * 1024) invalid('commit', 'Commit exceeds 2 MiB. Shorten entries and keep only changes required for this pass.');
     for (const [key, items] of Object.entries(args)) {
-        if (!Array.isArray(items) || items.length > 1000) invalid(key);
+        if (!Object.hasOwn(shapes, key)) invalid('commit', `Unsupported commit operation. Use these operation keys: ${operations.join(', ')}.`);
+        if (!Array.isArray(items) || items.length > 1000) invalid(key, `${key} must be an array of at most 1000 items.`);
         for (const [index, item] of items.entries()) {
             const path = `${key}[${index}]`;
             const shape = shapes[key];
             if (!shape) {
-                if (typeof item !== 'string' || !item) invalid(path);
+                if (typeof item !== 'string' || !item) invalid(path, `${path} must be a catalog ID string, for example "NPC:12".`);
                 continue;
             }
-            if (!item || typeof item !== 'object' || Array.isArray(item)
-                || Object.keys(item).some(field => !shape.includes(field))) invalid(path);
+            if (!item || typeof item !== 'object' || Array.isArray(item)) invalid(path, `${path} must be an object.`);
+            if (Object.keys(item).some(field => !shape.includes(field))) {
+                invalid(path, `${path} contains an unsupported field. Use only: ${shape.join(', ')}.`);
+            }
             for (const [field, value] of Object.entries(item)) {
                 const fieldPath = `${path}.${field}`;
                 if (field === 'keys' || field === 'targets') {
                     if (!Array.isArray(value) || value.length > (field === 'keys' ? 6 : 1000)
-                        || value.some(text => typeof text !== 'string' || !text.trim())) invalid(fieldPath);
+                        || value.some(text => typeof text !== 'string' || !text.trim())) {
+                        invalid(fieldPath, `${fieldPath} must be an array of up to ${field === 'keys' ? 6 : 1000} nonempty strings.`);
+                    }
                 } else if (key === 'record' && field === 'fields') {
-                    if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(fieldPath);
+                    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+                        invalid(fieldPath, `${fieldPath} must be a JSON object such as {"Species":"Human"}.`);
+                    }
                     for (const [fKey, fVal] of Object.entries(value)) {
-                        if (typeof fKey !== 'string' || !fKey.trim() || fKey.length > 128 || /[\r\n:]/.test(fKey) || typeof fVal !== 'string' || /\[\/?(?:CORE|MAP)\]/i.test(fVal)) invalid(fieldPath);
+                        if (!fKey.trim() || fKey.length > 128 || /[\r\n:]/.test(fKey) || typeof fVal !== 'string' || /\[\/?(?:CORE|MAP)\]/i.test(fVal)) {
+                            invalid(fieldPath, `${fieldPath} needs section names of 1–128 characters without colons or line breaks, with plain string values such as {"Species":"Human"}.`);
+                        }
                     }
                 } else if (key === 'rename' && field === 'parentId') {
-                    if (value !== null && typeof value !== 'string') invalid(fieldPath);
+                    if (value !== null && typeof value !== 'string') invalid(fieldPath, `${fieldPath} must be a LOC ID string or null for a root location.`);
                 } else if (key === 'rel' && field === 'delta') {
-                    if (!Number.isSafeInteger(value)) invalid(fieldPath);
-                } else if (typeof value !== 'string') invalid(fieldPath);
+                    if (!Number.isSafeInteger(value)) invalid(fieldPath, `${fieldPath} must be an integer from -10000 to 10000.`);
+                } else if (typeof value !== 'string') invalid(fieldPath, `${fieldPath} must be a string.`);
             }
             const required = key === 'record' ? ['label', 'category']
                 : key === 'consolidate' ? ['survivor', 'content', 'targets']
@@ -281,26 +298,26 @@ function prepareCommit(lore, args, settings, catalog, scope, scopeBooks, expecte
     for (const [index, record] of (args.record || []).entries()) {
         const category = String(record?.category || '').toUpperCase();
         if (!categories.includes(category)) {
-            throw new MultihogStateError(`Lore category ${category || '(empty)'} is not enabled.`, 'LOREBOOK_AGENT_INVALID_ACTION', 502);
+            throw new MultihogStateError(`record[${index}].category must be one of: ${categories.join(', ')}.`, 'LOREBOOK_AGENT_INVALID_ACTION', 502);
         }
         const operationIndex = operations.length;
         let resolvedParentId;
         if (record.parentId !== undefined) {
             const match = String(record.parentId).match(/^\$record:(\d+)$/);
             resolvedParentId = match ? createdRefs[Number(match[1])] : assertKnown(record.parentId, `record[${index}].parentId`);
-            if (!resolvedParentId) throw new MultihogStateError(`Unknown parent record reference: ${record.parentId}.`, 'LOREBOOK_AGENT_INVALID_ACTION', 502);
+            if (!resolvedParentId) throw new MultihogStateError(`record[${index}].parentId must reference an earlier LOC record (for example \`$record:0\`) or an existing LOC catalog ID.`, 'LOREBOOK_AGENT_INVALID_ACTION', 502);
             const parentCategory = match ? args.record[Number(match[1])].category : catalog.find(row => row.id === resolvedParentId)?.category;
             if (String(parentCategory).toUpperCase() !== 'LOC') {
-                throw new MultihogStateError(`record[${operationIndex}].parentId must reference a LOC entry.`, 'LOREBOOK_AGENT_INVALID_ACTION', 502);
+                throw new MultihogStateError(`record[${index}].parentId must reference a LOC entry.`, 'LOREBOOK_AGENT_INVALID_ACTION', 502);
             }
         }
         let fields;
         if (record.fields !== undefined) {
-            try { fields = normalizeFieldsInput(record.fields); } catch { throw new MultihogStateError('Lorebook Agent returned invalid identity fields.', 'LOREBOOK_AGENT_INVALID_ACTION', 502); }
+            try { fields = normalizeFieldsInput(record.fields); } catch { throw new MultihogStateError(`record[${index}].fields must contain unique identity section names and plain text values, for example {"Species":"Human"}.`, 'LOREBOOK_AGENT_INVALID_ACTION', 502); }
         }
         const chronicle = validateLorebookRecord(String(record.content || '').trim());
         if (!chronicle && (!fields || !fields.length)) {
-            throw new MultihogStateError('A recorded lore entry requires identity fields or chronicle content.', 'LOREBOOK_AGENT_INVALID_ACTION', 502);
+            throw new MultihogStateError(`record[${index}] requires at least one nonempty identity field or a nonempty content string.`, 'LOREBOOK_AGENT_INVALID_ACTION', 502);
         }
         const label = String(record.label || '').trim();
         operations.push({
@@ -563,9 +580,8 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
             ...(manual?.instruction ? [`## USER INSTRUCTION\n${manual.instruction}`] : []),
         ]),
         ...(cleanup ? [`## SELECTED CLEANUP ENTRIES\n${cleanup.candidates.map(row => row.id).join('\n')}`] : []),
-        ...(job.error?.code === 'LOREBOOK_AGENT_INVALID_ACTION' ? [
-            `## PREVIOUS ATTEMPT\nThe previous action was rejected. Correct the validation error and submit a complete new action.\nValidation error: ${JSON.stringify(job.error.message)}`,
-        ] : []),
+        ...(['LOREBOOK_AGENT_INVALID_ACTION', 'LOREBOOK_AGENT_NO_ACTION', 'LOREBOOK_AGENT_OUTPUT_LIMIT'].includes(job.error?.code)
+            ? modelCorrection(job.error).map(message => message.content) : []),
     ].join('\n\n');
     const conversation = [
         { role: 'system', content: settings.useDdMmYyFormat ? normalizeCalendarDates(system.replace(/DD\/MM\/YYYY/gi, 'DD MMM YYYY')) : system },
@@ -587,6 +603,7 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
             .filter(([key]) => allowed.includes(key)));
         commit.parameters.additionalProperties = false;
     }
+    const commitOperations = Object.keys(tools.find(tool => tool.function.name === 'commit').function.parameters.properties);
     const readIds = new Set();
     const profile = { ...generationProfile, config: { ...asObject(generationProfile.config), stream: true } };
     try {
@@ -618,16 +635,16 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
                 const fallback = parseTextAction(content);
                 if (fallback) calls.push(fallback);
             }
-            if (!calls.length) throw new MultihogStateError('Lorebook Agent returned no action.', 'LOREBOOK_AGENT_NO_ACTION', 502);
+            if (!calls.length) throw new MultihogStateError('Call commit, read_entry, or grep_lore. For text-only output use Action: commit({}) when there are no changes.', 'LOREBOOK_AGENT_NO_ACTION', 502);
             if (calls.some(call => call.name === 'commit') && calls.length !== 1) {
                 throw new MultihogStateError('Commit must be the sole action in its tool round.', 'LOREBOOK_AGENT_INVALID_ACTION', 502);
             }
             const call = calls[0];
             if (call.name === 'commit') {
                 let args = parseArguments(call);
-                validateCommit(args);
+                validateCommit(args, commitOperations);
                 if (worldImport && Object.keys(args).some(key => !WORLD_IMPORT_OPERATIONS.includes(key))) {
-                    invalidCommit('World imports may only record new entries or append facts to existing entries.', 'world_import_operation', 'commit');
+                    invalidCommit('World Import commit accepts record for new entries and update for appending facts. Remove all other operation keys.', 'world_import_operation', 'commit');
                 }
                 if (worldImport) {
                     args = sanitizeWorldImportCommitArgs(args);
@@ -674,14 +691,14 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
                 if (call.name === 'read_entry') {
                     const id = String(args.id || '');
                     if (!knownIds.has(id) || !visibleLorebookCatalog(lore.catalog({ scopeId })).some(row => row.id === id)) {
-                        throw new MultihogStateError('read_entry requires an ID from this campaign catalog.', 'LOREBOOK_AGENT_INVALID_ACTION', 502);
+                        throw new MultihogStateError('read_entry.id must be an exact compact ID from the campaign catalog, for example {"id":"NPC:12"} when NPC:12 is listed.', 'LOREBOOK_AGENT_INVALID_ACTION', 502);
                     }
                     const row = lore.readEntries([id])[0];
                     if (row) readIds.add(id);
                     observation = row ? `[${row.id}] ${row.entry.comment || row.id}\n${lorebookVisibleContent(row.entry.content, row.fields)}` : 'Entry not found.';
                 } else if (call.name === 'grep_lore') {
                     if (typeof args.query !== 'string' || !args.query.trim() || args.query.length > 512) {
-                        throw new MultihogStateError('grep_lore requires one bounded search phrase.', 'LOREBOOK_AGENT_INVALID_ACTION', 502);
+                        throw new MultihogStateError('grep_lore.query must be a nonempty string of at most 512 characters, for example {"query":"silver gate"}.', 'LOREBOOK_AGENT_INVALID_ACTION', 502);
                     }
                     if (isConcatenatedNameDump(args.query)) {
                         observation = 'Do not search to establish existence. The archive index is the complete catalog.';
@@ -691,7 +708,7 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
                         observation = hits.length ? hits.map(row => `[${row.id}] ${row.label}: ${row.excerpt}`).join('\n') : 'No body matches.';
                     }
                 } else {
-                    throw new MultihogStateError(`Unsupported Lorebook Agent tool: ${call.name}.`, 'LOREBOOK_AGENT_INVALID_ACTION', 502);
+                    throw new MultihogStateError('Unsupported tool. Call commit, read_entry, or grep_lore.', 'LOREBOOK_AGENT_INVALID_ACTION', 502);
                 }
                 observations.push({ call, callId, observation });
             }

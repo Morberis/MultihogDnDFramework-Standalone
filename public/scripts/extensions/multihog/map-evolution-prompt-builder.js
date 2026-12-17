@@ -242,8 +242,8 @@ ${formatFailure(errors)}
 
 Field reminder: Every operation needs cause. DEAD/DESTROYED also needs actor ("party", an asset id, or a short off-map name). Packs are one GROUP with count (2-99), not many singleton CREATUREs. SET_ASSET count for attrition. MOVE_ASSET uses "to" and optional "from", never "location". SET_AREA geometry_append is an array of strings. ADD_ASSET uses "location" for the destination area.
 
-PREVIOUS OUTPUT
-${priorOutput}
+PREVIOUS OUTPUT EXCERPT (up to 1000 characters)
+${String(priorOutput || '').slice(0, 1000)}
 
 ${initialUserPrompt({ site, ...options })}${reminder}`;
 }

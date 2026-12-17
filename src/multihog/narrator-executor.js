@@ -1,3 +1,4 @@
+import { modelCorrection } from './model-correction.js';
 import crypto from 'node:crypto';
 import { MultihogStateError } from './errors.js';
 import { resolvePromptMedia } from './prompt-attachments.js';
@@ -191,6 +192,9 @@ export async function executeNarratorJob({
             }));
             seenInvocationIds.add(stored.call.id);
         }
+    }
+    if (['INVALID_DICE_ARGUMENTS', 'BENCH_TOOL_UNAVAILABLE', 'DICE_TOOL_UNAVAILABLE', 'NARRATOR_TOOL_LIMIT', 'NARRATOR_EMPTY_RESPONSE'].includes(job.error?.code)) {
+        messages.push(...modelCorrection(job.error));
     }
     if (missingStoredInvocations.length) {
         interruptMessages.push(buildToolInvocationMessage(missingStoredInvocations, {
@@ -395,7 +399,7 @@ export async function executeNarratorJob({
             break;
         }
         if (round === MAX_TOOL_ROUNDS) {
-            throw new MultihogStateError('Narrator exceeded its tool-turn limit.', 'NARRATOR_TOOL_LIMIT', 502);
+            throw new MultihogStateError('Use fewer tool rounds and write the narrative once the required results are available.', 'NARRATOR_TOOL_LIMIT', 502);
         }
 
         const roundReasoningDuration = roundReasoningStart === null ? 0 : Math.max(0, roundReasoningEnd - roundReasoningStart);
@@ -409,10 +413,10 @@ export async function executeNarratorJob({
             };
             const handler = activeTools[call.name];
             if (!handler && call.name === BENCH_TOOL_NAME) {
-                throw new MultihogStateError('Bench tool calls require Tool Call mode.', 'BENCH_TOOL_UNAVAILABLE', 409);
+                throw new MultihogStateError('Skip bench tool calls for this turn. Continue using the tools declared in this prompt.', 'BENCH_TOOL_UNAVAILABLE', 409);
             }
             if (!handler && DICE_TOOL_NAMES.includes(call.name)) {
-                throw new MultihogStateError('This dice tool is unavailable in the committed prompt.', 'DICE_TOOL_UNAVAILABLE', 409);
+                throw new MultihogStateError('Use only dice tools declared in this prompt. If none are available, continue without calling one.', 'DICE_TOOL_UNAVAILABLE', 409);
             }
             if (!handler || typeof handler.execute !== 'function') {
                 if (roundInvocations.length) {
@@ -492,7 +496,7 @@ export async function executeNarratorJob({
     }
 
     if (!streamed) {
-        throw new MultihogStateError('The Narrator provider returned no assistant text.', 'NARRATOR_EMPTY_RESPONSE', 502);
+        throw new MultihogStateError('Write the narrative reply after any tool results. The reply must contain visible text.', 'NARRATOR_EMPTY_RESPONSE', 502);
     }
     const { interruptMessages: finalInterrupts = [], ...finalDraftPayload } = payload;
     if (Number(draft.revision) === 1 && !Object.keys(asObject(draft.payload)).length) {

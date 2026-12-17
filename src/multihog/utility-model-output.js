@@ -10,7 +10,7 @@ export async function collectUtilityOutput(provider, request) {
     let content = '', reasoning = '', bytes = 0, toolCall = null, finishReason = null, providerContinuity = null;
     const account = value => {
         bytes += Buffer.byteLength(value, 'utf8');
-        if (bytes > MAX_UTILITY_OUTPUT_BYTES) throw fail('Utility response exceeds its size limit.', 'TOO_LARGE');
+        if (bytes > MAX_UTILITY_OUTPUT_BYTES) throw fail('Response exceeds 2 MiB. Shorten it and keep the required fields.', 'TOO_LARGE');
     };
     for await (const event of provider.dispatch(request)) {
         request.signal?.throwIfAborted();
@@ -27,10 +27,10 @@ export async function collectUtilityOutput(provider, request) {
             account(event.text); reasoning += event.text;
         } else if (event.type === 'tool_call') {
             if (toolCall || !declaredTools.has(event.name)) {
-                throw fail('Utility response requested an undeclared or additional tool.', 'INVALID_TOOL');
+                throw fail(toolCall ? 'Call at most one tool per response.' : `Use a declared tool${declaredTools.size ? ` (${[...declaredTools].join(', ')})` : ' only when tools are supplied; otherwise return the requested text'}.`, 'INVALID_TOOL');
             }
             const id = String(event.id || ''), name = String(event.name || ''), rawArguments = String(event.arguments || '');
-            if (!id || id.length > 256 || rawArguments.length > 256 * 1024) throw fail('Utility tool call exceeds its contract.', 'INVALID_TOOL');
+            if (!id || id.length > 256 || rawArguments.length > 256 * 1024) throw fail('Tool calls require an ID of 1–256 characters and arguments of at most 262,144 characters.', 'INVALID_TOOL');
             account(id + name + rawArguments);
             toolCall = { id, name, rawArguments };
         } else if (event.type === 'done') {
@@ -45,7 +45,7 @@ export async function collectUtilityOutput(provider, request) {
     }
     request.signal?.throwIfAborted();
     if (finishReason === null) throw fail('Utility stream ended without provider completion.', 'INCOMPLETE');
-    if (!content.trim() && !toolCall) throw fail('Utility response is empty.', 'EMPTY');
-    if (['tool_calls', 'function_call'].includes(finishReason) && !toolCall) throw fail('Utility response omitted its tool call.', 'INVALID_TOOL');
+    if (!content.trim() && !toolCall) throw fail('Return nonempty text in the requested format or call one declared tool.', 'EMPTY');
+    if (['tool_calls', 'function_call'].includes(finishReason) && !toolCall) throw fail('Send the complete declared tool call with its JSON arguments, or return the requested text.', 'INVALID_TOOL');
     return { content, reasoning: reasoning || null, toolCall, finishReason, ...(providerContinuity ? { providerContinuity } : {}) };
 }

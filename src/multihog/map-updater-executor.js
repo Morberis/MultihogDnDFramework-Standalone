@@ -1,3 +1,4 @@
+import { modelCorrection } from './model-correction.js';
 import { CAMPAIGN_DATE_PATTERN, normalizeCalendarDates } from '../../public/scripts/multihog/calendar-date.js';
 import { generationSettings } from './generation-settings.js';
 import { MULTIHOG_COMPONENTS } from '../../public/scripts/multihog/schema-registry.js';
@@ -253,8 +254,8 @@ function correctionPrompt(loaded, recentStory, priorOutput, errors, attempt, mem
 Return one complete corrected JSON object. Preserve the direct instruction's scope.
 VALIDATION ERRORS
 ${formatFailure(errors)}
-PREVIOUS OUTPUT
-${priorOutput}
+PREVIOUS OUTPUT EXCERPT (up to 1000 characters)
+${priorOutput.slice(0, 1000)}
 ${composeMapUpdaterUserPrompt(loaded, { recentStory, memo, currentTime, ...promptOpts })}`;
     return `CORRECTION PASS ${attempt}
 Your previous map update was rejected. Return a complete corrected JSON object, not a patch.
@@ -262,8 +263,8 @@ Your previous map update was rejected. Return a complete corrected JSON object, 
 VALIDATION ERRORS
 ${formatFailure(errors)}
 
-PREVIOUS OUTPUT
-${priorOutput}
+PREVIOUS OUTPUT EXCERPT (up to 1000 characters)
+${priorOutput.slice(0, 1000)}
 
 ${formatLocationSection(loaded, promptOpts)}
 ${partyRosterSection(memo)}
@@ -574,6 +575,7 @@ export async function executeMapUpdaterJob({
             messages: [
                 { role: 'system', content: DEFAULT_MAP_AGENT_CLASSIFIER_SYSTEM_PROMPT },
                 { role: 'user', content: classifierPrompt },
+                ...modelCorrection(job.error?.code === 'MAP_AGENT_INVALID_CLASSIFICATION' ? job.error : null),
             ],
         });
         const classification = parseMapAgentClassification(classifierRaw);

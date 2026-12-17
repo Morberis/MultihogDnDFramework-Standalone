@@ -76,7 +76,7 @@ export function extractWorldDriftFallbacks(report, rolls) {
         const index = Number(match?.[1]) - 1;
         const requirement = match?.[2].toLowerCase();
         if (!rolls[index]?.[requirement]) {
-            throw new MultihogStateError('World Progression returned invalid drift diagnostics.', 'WORLD_PROGRESSION_INVALID_REPORT', 502);
+            throw new MultihogStateError('Put optional diagnostics after the prose, one per line as [WORLD_DRIFT_FALLBACK 1 domain]. Use a supplied roll number and a requirement present on that roll (domain, origin, magnitude, or development). Omit the line if none applies.', 'WORLD_PROGRESSION_INVALID_REPORT', 502);
         }
         fallbacks.unshift({ scope: rolls[index].scope, requirement });
         while (lines.at(-1)?.trim() === '') lines.pop();
@@ -84,8 +84,11 @@ export function extractWorldDriftFallbacks(report, rolls) {
     const prose = lines.join('\n').trim();
     const mechanicalHeading = /^\s*#{1,6}\s+EXTERNALLY DETERMINED WORLD DEVELOPMENTS\b/im;
     const mechanicalField = /^\s*(?:[-*]\s+)?(?:\*\*)?(?:Development|Magnitude|Domain|Origin|Raw rolls|Effective probabilities):/im;
-    if (!prose || /WORLD_DRIFT_FALLBACK/i.test(prose) || mechanicalHeading.test(prose) || mechanicalField.test(prose)) {
-        throw new MultihogStateError('World Progression returned exposed drift diagnostics or no prose.', 'WORLD_PROGRESSION_INVALID_REPORT', 502);
+    if (!prose) {
+        throw new MultihogStateError('Write a nonempty in-world report before any optional diagnostics trailer.', 'WORLD_PROGRESSION_INVALID_REPORT', 502);
+    }
+    if (/WORLD_DRIFT_FALLBACK/i.test(prose) || mechanicalHeading.test(prose) || mechanicalField.test(prose)) {
+        throw new MultihogStateError('Keep roll mechanics out of the report. Remove roll headings and fields. Put any WORLD_DRIFT_FALLBACK lines at the very end.', 'WORLD_PROGRESSION_INVALID_REPORT', 502);
     }
     return { prose, fallbacks };
 }

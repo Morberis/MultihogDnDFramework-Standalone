@@ -1,3 +1,5 @@
+import { jsonSyntaxHint } from '../../public/scripts/extensions/multihog/model-json-error.js';
+import { modelCorrection } from './model-correction.js';
 import { MultihogStateError } from './errors.js';
 import { cleanMessageContent } from '../../public/scripts/extensions/multihog/memo-processor.js';
 import { collectUtilityOutput } from './utility-model-output.js';
@@ -28,17 +30,20 @@ export function composeSceneArchivePlan(database, chatId, scopeId, intent, messa
 }
 
 export function parseArchivedScene(content) {
-    const invalid = () => { throw new MultihogStateError('Scene Archiver returned an invalid bounded scene record.', 'SCENE_ARCHIVE_INVALID_OUTPUT', 502); };
+    const invalid = message => { throw new MultihogStateError(message, 'SCENE_ARCHIVE_INVALID_OUTPUT', 502); };
     let scene;
-    try { scene = JSON.parse(content); } catch { invalid(); }
+    try { scene = JSON.parse(content); } catch (error) { invalid(`Scene record: ${jsonSyntaxHint(error)} Return one JSON object.`); }
     if (!scene || typeof scene !== 'object' || Array.isArray(scene)
         || Object.keys(scene).some(key => !['id', 'desc', 'content', 'keys'].includes(key))
-        || Object.keys(scene).length !== 4 || !Array.isArray(scene.keys) || scene.keys.length < 1 || scene.keys.length > 6) invalid();
+        || Object.keys(scene).length !== 4) invalid('Return one scene object with exactly id, desc, content, and keys.');
+    if (!Array.isArray(scene.keys) || scene.keys.length < 1 || scene.keys.length > 6) invalid('keys must be an array of 1–6 keyword strings.');
     for (const [key, max] of [['id', 160], ['desc', 512], ['content', 32_000]]) {
-        if (typeof scene[key] !== 'string' || !scene[key].trim() || scene[key].length > max || /[\x00-\x1f]/.test(key === 'content' ? scene[key].replace(/[\n\r\t]/g, '') : scene[key])) invalid();
+        if (typeof scene[key] !== 'string' || !scene[key].trim() || scene[key].length > max || /[\x00-\x1f]/.test(key === 'content' ? scene[key].replace(/[\n\r\t]/g, '') : scene[key])) {
+            invalid(`${key} must be a nonempty string of at most ${max} characters. Remove control characters.`);
+        }
     }
-    if (scene.keys.some(key => typeof key !== 'string' || !key.trim() || key.length > 160 || /[\x00-\x1f]/.test(key))
-        || /\[\/?(?:CORE|MAP)\]/i.test(scene.content)) invalid();
+    if (scene.keys.some(key => typeof key !== 'string' || !key.trim() || key.length > 160 || /[\x00-\x1f]/.test(key))) invalid('Each keys item must be a nonempty string of at most 160 characters without control characters.');
+    if (/\[\/?(?:CORE|MAP)\]/i.test(scene.content)) invalid('content must be a plain narrative summary. Remove CORE and MAP blocks.');
     return { label: scene.id.trim(), description: scene.desc.trim(), content: scene.content.trim(), keys: [...new Set(scene.keys.map(key => key.trim()))] };
 }
 
@@ -61,7 +66,8 @@ export async function executeSceneArchive({ repository, lore, job, run, plan, pr
     inspect();
     const response = await collectUtilityOutput(provider, { purpose: 'Scene Archiver', runId: run.id, profile, secrets, stream: true, tools: [],
         messages: [{ role: 'system', content: 'Summarize the committed recent narrative as one scene archive entry. Return ONLY a JSON object with id (short descriptive title), desc (short description), content (complete factual summary), keys (1–6 concise keywords). No explanation, fences, CORE or MAP blocks. Never invent events.' },
-            { role: 'user', content: `## RECENT CHAT\n${plan.narrative}\n\n## USER HINT\n${plan.instruction || '(none)'}` }] });
+            { role: 'user', content: `## RECENT CHAT\n${plan.narrative}\n\n## USER HINT\n${plan.instruction || '(none)'}` },
+            ...modelCorrection(job.error?.code === 'SCENE_ARCHIVE_INVALID_OUTPUT' ? job.error : null)] });
     const scene = parseArchivedScene(response.content);
     const scope = inspect();
     return repository.completeJob({ jobId: job.id, leaseToken: job.leaseToken, loreRepository: lore,

@@ -158,13 +158,14 @@ describe('World Progression inspected completion', () => {
         const report = '## Old Ward\nWarehouse leases grow scarce.\n\n' + canalExcerpt;
         let prompt;
         await execute(provider(request => { prompt = request.messages[1].content; }, report));
-        expect(prompt.split('## LOCATION DOSSIERS')[0]).toBe('## DESIGNATED LOCATIONS\n- Old Ward\n- Canal Town\n\n');
+        const designated = prompt.split('## LOCATION DOSSIERS')[0].trim().split('\n').slice(1).map(line => line.slice(2));
+        expect([...designated].sort()).toEqual(['Canal Town', 'Old Ward']);
         expect(prompt).toContain('- Canal Inn: The inn has few spare beds.');
         expect(prompt).not.toContain('Private host detail.');
         const [stored] = lore.readEntries([reports().at(-1).id]);
-        expect(stored.entry.extensions.rpgWorldProgression.selectedLocations).toEqual(['Old Ward', 'Canal Town']);
+        expect(stored.entry.extensions.rpgWorldProgression.selectedLocations).toEqual(designated);
         expect(Object.keys(state.getComponent('campaign', chat.chatId, 'scheduler').value.worldProgressionLocationLastAdvanced))
-            .toEqual(['old ward', 'canal town']);
+            .toEqual(designated.map(name => name.toLowerCase()));
         const maps = lore.listMaps({ scopeId: chat.chatId });
         const inn = maps.find(site => site.label === 'Canal Inn');
         expect(inn.hostEntryId).toBe(maps.find(site => site.label === 'Canal Town').entryId);

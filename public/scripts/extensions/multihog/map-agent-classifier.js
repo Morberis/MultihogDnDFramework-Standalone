@@ -777,7 +777,7 @@ export function parseMapAgentClassification(rawText) {
     }
     const action = text(obj.action).toUpperCase();
     if (!Object.values(MAP_AGENT_ACTIONS).includes(action)) {
-        return { ok: false, error: `Unsupported Map Agent action "${obj.action || ''}".` };
+        return { ok: false, error: `action must be one of: ${Object.values(MAP_AGENT_ACTIONS).join(', ')}.` };
     }
     const reason = text(obj.reason);
 

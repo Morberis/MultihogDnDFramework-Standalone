@@ -1,3 +1,4 @@
+import { jsonSyntaxHint } from '../../public/scripts/extensions/multihog/model-json-error.js';
 import { MultihogStateError } from './errors.js';
 import { collectUtilityOutput } from './utility-model-output.js';
 import { redactSecrets } from './provider-dispatch.js';
@@ -11,11 +12,11 @@ const invalid = message => new MultihogStateError(message, 'INVALID_COMPANION_OU
 function validateAction(action) {
     if (!action || !labels[action.name] || (action.instruction && Buffer.byteLength(action.instruction) > 32 * 1024)
         || (action.action_text && Buffer.byteLength(action.action_text) > 32 * 1024)
-        || (action.commentary && Buffer.byteLength(action.commentary) > 32 * 1024)) throw invalid('Companion requested an invalid or oversized command.');
+        || (action.commentary && Buffer.byteLength(action.commentary) > 32 * 1024)) throw invalid('Use one of the four declared Companion actions. Keep instruction, action_text, and commentary under 32 KiB each.');
 }
 
 /** One durable step, never a browser-owned tool loop or an HTTP request to ourselves. */
-export async function executeCompanionStep({ repository, chats, run, provider, request, secrets }) {
+export async function executeCompanionStep({ repository, chats, run, provider, request, secrets, correction = [] }) {
     const progress = run.output || { phase: 'model', turn: 0, actionCount: 0, results: [] };
     const conversation = progress.conversation || [];
     const advance = (next, observations = null, delay = 0) => repository.advanceCompanionRun({ runId: run.id,
@@ -66,7 +67,7 @@ export async function executeCompanionStep({ repository, chats, run, provider, r
     try {
         output = redactSecrets(await collectUtilityOutput(provider, {
             ...request,
-            messages: [...run.messages, ...conversation],
+            messages: [...run.messages, ...conversation, ...correction],
             onTextDelta: (_delta, content) => repository.publishCompanionStream({
                 runId: run.id, leaseToken: run.leaseToken, content: redactSecrets(content, secrets),
             }),
@@ -80,9 +81,11 @@ export async function executeCompanionStep({ repository, chats, run, provider, r
     let native = null;
     if (output.toolCall) {
         let args;
-        try { args = JSON.parse(output.toolCall.rawArguments); } catch { throw invalid('Companion tool arguments are not valid JSON.'); }
+        try { args = JSON.parse(output.toolCall.rawArguments); } catch (error) { throw invalid(`Companion tool arguments: ${jsonSyntaxHint(error)}`); }
         native = normalizeCompanionAction(output.toolCall.name, args);
-        if (!native) throw invalid('Companion tool arguments do not describe a supported action.');
+        if (!native) throw invalid(output.toolCall.name === 'act_for_user'
+            ? 'act_for_user needs a nonempty commentary string and either a current choice_index integer or a nonempty action_text string.'
+            : 'Companion command arguments need a nonempty instruction string, for example {"instruction":"Record Marcus as an ally."}.');
     }
     const fallback = native ? { actions: [], visibleText: output.content.trim() } : parseCompanionFallbackActions(output.content);
     const actions = native ? [native] : fallback.actions;

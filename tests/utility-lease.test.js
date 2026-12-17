@@ -58,6 +58,26 @@ describe('utility job lease ownership', () => {
         expect(repository.getUtilityRun(run.id)).toMatchObject({ status: 'waiting_retry',
             providerAccounting: [{ requestId, status: 'cancelled', usageStatus: 'missing', usage: null }] });
     });
+    test('a retry receives the prior validation reason without changing the saved prompt', async () => {
+        const first = repository.claimNextUtilityRun();
+        const error = { code: 'INVALID_LEVEL_UP_OUTPUT', message: 'requiresChoice must be a boolean.' };
+        repository.completeUtilityRun({ runId: first.id, leaseToken: first.leaseToken, error });
+        clock = row(repository).next_attempt_at;
+
+        let request;
+        const coordinator = new GenerationCoordinator(repository, {
+            chats, directories, readSecret: () => 'test-secret',
+            provider: { async *dispatch(value) {
+                request = value;
+                yield { type: 'delta', text: 'Complete reply.' };
+                yield { type: 'done', finishReason: 'stop' };
+            } },
+        });
+        expect(coordinator.runOnce()).toBe(1);
+        await coordinator.waitForIdle();
+        expect(request.messages.at(-1).content).toContain(error.message);
+        expect(repository.getUtilityRun(first.id)).toMatchObject({ status: 'succeeded', attempts: 2, messages: first.messages });
+    });
     test('cancelled work cannot be resurrected through renewal', () => {
         const run = repository.claimNextUtilityRun();
         repository.abortUtilityRun({ runId: run.id, mutationId: 'abort' });

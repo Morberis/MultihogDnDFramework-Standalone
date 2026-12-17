@@ -13,10 +13,10 @@ export async function collectModelText(provider, request, { errorPrefix,
         request.signal?.throwIfAborted();
         if (event.type === 'delta' && event.text) {
             bytes += Buffer.byteLength(event.text, 'utf8');
-            if (bytes > maxOutputBytes) throw fail('Model output exceeds the response limit.', 'RESPONSE_TOO_LARGE');
+            if (bytes > maxOutputBytes) throw fail(`Response exceeds ${maxOutputBytes} bytes. Shorten it and keep the required sections.`, 'RESPONSE_TOO_LARGE');
             output += event.text;
         }
-        if (event.type === 'tool_call') throw fail('This model pass cannot request tools.', 'UNEXPECTED_TOOL_CALL');
+        if (event.type === 'tool_call') throw fail('Return the requested text directly without tool calls.', 'UNEXPECTED_TOOL_CALL');
         if (event.type === 'done') {
             if (['length', 'max_tokens', 'content_filter'].includes(event.finishReason)) throw fail('Model output did not complete.', 'INCOMPLETE');
             completed = true;
@@ -24,6 +24,6 @@ export async function collectModelText(provider, request, { errorPrefix,
     }
     request.signal?.throwIfAborted();
     if (!completed) throw fail('Model output ended without provider completion.', 'INCOMPLETE');
-    if (!output.trim()) throw fail('Model output is empty.', 'EMPTY');
+    if (!output.trim()) throw fail('Return nonempty text in the requested format.', 'EMPTY');
     return output;
 }

@@ -1,3 +1,4 @@
+import { modelCorrection } from './model-correction.js';
 import { MultihogStateError } from './errors.js';
 import { redactSecrets, resolveGenerationSecrets, resolveProviderEndpoint } from './provider-dispatch.js';
 import { normalizeTemplateOutput } from '../../public/scripts/multihog/template-persona.js';
@@ -59,12 +60,16 @@ export async function executeUtilityGeneration({
     const effectiveProfile = Number.isFinite(policy.temperature)
         ? { ...run.profile, config: { ...(run.profile?.config || {}), temperature: Number(policy.temperature) } }
         : run.profile;
+    const previousError = run.previousError;
+    const correctable = /^INVALID_[A-Z_]+_OUTPUT$/.test(previousError?.code || '')
+        || ['UTILITY_OUTPUT_TOO_LARGE', 'UTILITY_OUTPUT_INVALID_TOOL', 'UTILITY_OUTPUT_EMPTY'].includes(previousError?.code);
+    const correction = modelCorrection(correctable ? previousError : null);
     const request = {
         purpose: run.purpose,
         runId: run.id,
         profile: effectiveProfile,
         secrets,
-        messages: run.messages,
+        messages: [...run.messages, ...correction],
         tools: run.tools,
         stream: true,
         signal,
@@ -72,7 +77,7 @@ export async function executeUtilityGeneration({
     };
     try {
         if (policy.resultContract === COMPANION_CONTRACT) {
-            return await executeCompanionStep({ repository, chats, run, provider, request, secrets });
+            return await executeCompanionStep({ repository, chats, run, provider, request, secrets, correction });
         }
         let output;
         try {
@@ -101,8 +106,7 @@ export async function executeUtilityGeneration({
                 // One repair attempt: tell the model exactly what was wrong.
                 const repaired = await collectUtilityOutput(provider, {
                     ...request,
-                    messages: [...run.messages,
-                        { role: 'assistant', content: output.content },
+                    messages: [...request.messages,
                         { role: 'user', content: `Your JSON was rejected: ${error.message} Return the corrected JSON object only. The "prompt" value must contain a line starting with "FORMAT:" and a later line starting with "EXAMPLE:" (uppercase, followed by a colon). Do not use asterisks.` }],
                 });
                 if (signal?.aborted) throw new DOMException('Utility generation was aborted.', 'AbortError');

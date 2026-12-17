@@ -1,3 +1,4 @@
+import { jsonSyntaxHint } from '../../public/scripts/extensions/multihog/model-json-error.js';
 import crypto from 'node:crypto';
 import { MultihogStateError } from './errors.js';
 import { cleanToolCallMessage } from '../../public/scripts/extensions/multihog/memo-processor.js';
@@ -350,10 +351,10 @@ export function buildLevelUpPayload(intent, _values, _main, { database, scope = 
 function parseJsonObject(raw, code) {
     const text = String(raw || '').trim();
     const match = text.match(/\{[\s\S]*\}/);
-    if (!match) throw new MultihogStateError('Level-Up Agent did not return a JSON object.', code, 422);
+    if (!match) throw new MultihogStateError('Return a complete JSON object enclosed in braces, using the fields in the Level-Up prompt.', code, 422);
     let parsed;
-    try { parsed = JSON.parse(match[0]); } catch {
-        throw new MultihogStateError('Level-Up Agent returned malformed JSON.', code, 422);
+    try { parsed = JSON.parse(match[0]); } catch (error) {
+        throw new MultihogStateError(`Level-Up Agent output: ${jsonSyntaxHint(error)}`, code, 422);
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new MultihogStateError('Level-Up Agent output must be a JSON object.', code, 422);
@@ -382,7 +383,7 @@ function normalizeStringArray(value) {
 export function parseLevelUpOutput(content, policy = {}) {
     const code = 'INVALID_LEVEL_UP_OUTPUT';
     if (typeof content !== 'string' || !content.trim() || content.length > 100_000) {
-        throw new MultihogStateError('Level-Up Agent output is empty or oversized.', code, 422);
+        throw new MultihogStateError('Return a nonempty Level-Up JSON object of at most 100,000 characters.', code, 422);
     }
     const parsed = parseJsonObject(content, code);
     if (typeof parsed.requiresChoice !== 'boolean') {
@@ -418,7 +419,7 @@ export function parseLevelUpOutput(content, policy = {}) {
 export function parseLevelUpResolveOutput(content, policy = {}) {
     const code = 'INVALID_LEVEL_UP_OUTPUT';
     if (typeof content !== 'string' || !content.trim() || content.length > 100_000) {
-        throw new MultihogStateError('Level-Up Agent output is empty or oversized.', code, 422);
+        throw new MultihogStateError('Return a nonempty Level-Up JSON object of at most 100,000 characters.', code, 422);
     }
     const parsed = parseJsonObject(content, code);
     if (typeof parsed.resolved !== 'boolean') {

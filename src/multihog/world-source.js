@@ -58,7 +58,7 @@ Output ONLY the single-paragraph Skeleton Source. No preamble or meta-commentary
         summary = summary.slice(1, -1).trim();
     }
     if (!summary || Buffer.byteLength(summary, 'utf8') > 64 * 1024) throw new MultihogStateError(
-        'Skeleton Source must contain a bounded nonempty summary.', 'WORLD_SOURCE_INVALID_SUMMARY', 502);
+        'Return a nonempty Skeleton Source summary under 64 KiB. Condense it to the major factions, locations, and conflicts.', 'WORLD_SOURCE_INVALID_SUMMARY', 502);
     return repository.completeJob({ jobId: job.id, leaseToken: job.leaseToken,
         componentWrites: [{ component: 'map', expectedRevision: map.revision, operations: [
             { type: 'set', path: 'worldProgressionSkeletonAtmosphereSummary', value: summary },

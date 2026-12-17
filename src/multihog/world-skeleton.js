@@ -162,8 +162,13 @@ Only output factions, locations, and conflicts explicitly mentioned in the suppl
         purpose: 'world-skeleton', errorPrefix: 'WORLD_SKELETON', messages: [{ role: 'system', content: system },
             { role: 'user', content: `## SKELETON SOURCE\n${atmosphere || '(Use the other supplied source material.)'}\n\n${source}\n\n${existing ? `## EXISTING SKELETON PREMISES\nAvoid duplicating these. Build on them with unique macro premises:\n${existing}\n\n` : ''}Generate ${plan.append ? 'additional' : 'the'} world skeleton premises now.` }] });
     const records = parseSkeletonOutput(output);
-    if (!records.length || records.length > 384 || records.some(row => row.label.length > 1024)) throw new MultihogStateError(
-        'Skeleton output contains no usable bounded macro premises.', 'WORLD_SKELETON_INVALID_OUTPUT', 502);
+    if (!records.length) throw new MultihogStateError(
+        'Write at least one macro premise under ## FACTIONS, ## LOCATIONS, or ## CONFLICTS. Give it a ### Title and a description on the next line.',
+        'WORLD_SKELETON_INVALID_OUTPUT', 502);
+    if (records.length > 384) throw new MultihogStateError('Return at most 384 premises.', 'WORLD_SKELETON_INVALID_OUTPUT', 502);
+    const longTitle = records.findIndex(row => row.label.length > 1024);
+    if (longTitle !== -1) throw new MultihogStateError(
+        `Premise ${longTitle + 1} needs a title of at most 1024 characters. Put details in its description.`, 'WORLD_SKELETON_INVALID_OUTPUT', 502);
     const removed = new Set(plan.append ? [] : seeds.map(row => row.id));
     const operations = [...removed].map(id => ({ op: 'delete', id }));
     for (const row of records) operations.push(createSkeletonOperation(book, row));

@@ -63,7 +63,7 @@ describe('durable Skeleton Source', () => {
         await new GenerationCoordinator(state, { chats, lore, directories,
             provider: provider(input => { sent = input; }), readSecret: () => 'fixture-secret' }).waitForIdle();
         expect(sent.purpose).toBe('world-skeleton-source');
-        expect(sent.profile.config).toMatchObject({ model: 'frozen-world', stream: false });
+        expect(sent.profile.config).toMatchObject({ model: 'frozen-world', stream: true });
         expect(sent.messages[1].content).toContain('Factories pour smoke');
         expect(sent.messages[1].content).not.toMatch(/OUTSIDE_LOOKBACK|SYSTEM_PRIVATE|PRIVATE_REASONING|PRIVATE_CORE|PRIVATE_MAP/);
         const run = state.getGenerationRun(queued.runId);

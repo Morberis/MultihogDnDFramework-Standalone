@@ -195,8 +195,8 @@ ${hostContext?.topologyPromptContext || ''}
 VALIDATION ERRORS
 ${JSON.stringify(issues, null, 2)}
 
-PREVIOUS OUTPUT
-${priorOutput}
+PREVIOUS OUTPUT EXCERPT (up to 1000 characters)
+${priorOutput.slice(0, 1000)}
 
 RECENT STORY CONTEXT
 ${context || '(No additional recent context.)'}
@@ -264,8 +264,8 @@ ${JSON.stringify(lockedTopologyForPrompt(topology), null, 2)}
 VALIDATION ERRORS
 ${JSON.stringify(issues, null, 2)}
 
-PREVIOUS OUTPUT
-${priorOutput}
+PREVIOUS OUTPUT EXCERPT (up to 1000 characters)
+${priorOutput.slice(0, 1000)}
 
 RECENT STORY CONTEXT
 ${context || '(No additional recent context.)'}

@@ -1,3 +1,4 @@
+import { jsonSyntaxHint } from '../../public/scripts/extensions/multihog/model-json-error.js';
 import { MultihogStateError } from './errors.js';
 import { BLOCK_ORDER, DEFAULT_STOCK_PROMPTS, resolveTimePromptKey } from '../../public/scripts/extensions/multihog/constants.js';
 import { resolveCatalogSettings } from '../../public/scripts/multihog/managed-main.js';
@@ -60,11 +61,14 @@ export function parseGeneratedCustomField(content, reservedTags = [], { editingT
     if (typeof content !== 'string' || Buffer.byteLength(content, 'utf8') > 128_000) throw fail('Custom field response is too large.');
     const text = content.trim().replace(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i, '$1');
     let field;
-    try { field = JSON.parse(text); } catch { throw fail('The provider did not return a custom field JSON object.'); }
+    try { field = JSON.parse(text); } catch (error) { throw fail(`Custom field output: ${jsonSyntaxHint(error)} Return one JSON object.`); }
     if (!field || typeof field !== 'object' || Array.isArray(field) || Object.keys(field).length !== keys.length
-        || Object.keys(field).some(key => !keys.includes(key))
-        || keys.some(key => typeof field[key] !== 'string' || !field[key].trim() || field[key].length > limits[key]
-            || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(field[key]) || (!editingTag && field[key].includes('*')))) throw fail('Custom field properties violate their format or size contract.');
+        || Object.keys(field).some(key => !keys.includes(key))) throw fail(`Return exactly these JSON properties: ${keys.join(', ')}.`);
+    const invalidKey = keys.find(key => typeof field[key] !== 'string' || !field[key].trim() || field[key].length > limits[key]
+        || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(field[key]) || (!editingTag && field[key].includes('*')));
+    if (invalidKey) {
+        throw fail(`${invalidKey} needs a nonempty string of at most ${limits[invalidKey]} characters without control characters${editingTag ? '' : ' or asterisks'}.`);
+    }
     field = Object.fromEntries(keys.map(key => [key, field[key].trim()]));
     if (!(editingTag ? /^[A-Z0-9_]{1,64}$/ : /^[A-Z][A-Z0-9_]{0,63}$/).test(field.tag)
         || (editingTag && field.tag !== editingTag) || reservedTags.some(tag => String(tag).toUpperCase() === field.tag)) throw fail('Custom field ID is invalid, changed or already exists.');
