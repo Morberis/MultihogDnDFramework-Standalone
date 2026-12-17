@@ -211,6 +211,10 @@ export function buildGenerationProfileDraft(connection = {}) {
         const value = settings[sourceKey];
         if (value != null && Number.isFinite(Number(value))) config[target] = Number(value);
     }
+    const rawExtraRequestParams = connection.extraRequestParams ?? settings.extraRequestParams;
+    if (typeof rawExtraRequestParams === 'string' && rawExtraRequestParams.trim()) {
+        config.extraRequestParams = rawExtraRequestParams;
+    }
     const effort = normalizeServerReasoningEffort(settings.reasoning_effort, settings.max_reasoning_effort);
     if (effort) config.reasoning = { effort, exclude: false };
     else config.includeReasoning = true;
@@ -515,6 +519,7 @@ const SERVER_TOOL_REASONING_MODES = new Set(['disabled', 'since_last_user', 'act
 const COMPLETION_SAMPLER_KEYS = Object.freeze([
     'temp_openai', 'openai_max_tokens', 'pres_pen_openai', 'freq_pen_openai', 'top_p_openai',
     'top_k_openai', 'min_p_openai', 'top_a_openai', 'repetition_penalty_openai',
+    'extraRequestParams',
     'reasoning_effort', 'max_reasoning_effort', 'tool_reasoning_mode', 'openrouter_providers', 'openrouter_allow_fallbacks',
 ]);
 const PRESET_SAMPLER_NAMES = Object.freeze({
@@ -570,6 +575,13 @@ export function applyCompletionPreset(baseConfig = {}, preset = {}) {
     for (const [target, source] of Object.entries(fields)) {
         const value = numericSetting(preset, source);
         if (value !== undefined) config[target] = value;
+    }
+    if (Object.hasOwn(preset, 'extraRequestParams')) {
+        if (typeof preset.extraRequestParams === 'string' && preset.extraRequestParams.trim()) {
+            config.extraRequestParams = preset.extraRequestParams;
+        } else {
+            delete config.extraRequestParams;
+        }
     }
     if (Object.hasOwn(preset, 'reasoning_effort')) {
         const effort = normalizeServerReasoningEffort(preset.reasoning_effort, preset.max_reasoning_effort);

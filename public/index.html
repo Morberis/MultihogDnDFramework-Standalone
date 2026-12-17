@@ -735,7 +735,24 @@
                                         </div>
                                     </div>
                                 </div>
-                                <div class="inline-drawer m-t-1 wide100p">
+                                <div class="inline-drawer wide100p extra-request-params-drawer">
+                                    <div class="inline-drawer-toggle inline-drawer-header">
+                                        <b id="extra_request_params_openai_title" data-i18n="Extra Request Parameters (JSON)">Extra Request Parameters (JSON)</b>
+                                        <div class="fa-solid fa-circle-chevron-down inline-drawer-icon down"></div>
+                                    </div>
+                                    <div class="inline-drawer-content">
+                                        <div class="range-block extra-request-params-block">
+                                            <div class="wide100p">
+                                                <textarea id="extra_request_params_openai" name="extra_request_params_openai" class="text_pole textarea_compact extra-request-params-input" rows="2" spellcheck="false" placeholder='{"smoothing_factor": 0.25, "presence_penalty": 0.5}' aria-labelledby="extra_request_params_openai_title" aria-describedby="extra_request_params_openai_hint extra_request_params_openai_feedback"></textarea>
+                                            </div>
+                                            <div id="extra_request_params_openai_hint" class="toggle-description justifyLeft extra-request-params-hint">
+                                                Merged into the outgoing request body. Reserved keys (<code>messages</code>, <code>model</code>, <code>stream</code>, <code>tools</code>, <code>tool_choice</code>) are ignored.
+                                            </div>
+                                            <div id="extra_request_params_openai_feedback" class="extra-request-params-feedback" role="status" aria-live="polite" hidden></div>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="inline-drawer wide100p">
                                     <div class="inline-drawer-toggle inline-drawer-header">
                                         <b id="system_prompt_quick_edit_title" data-i18n="System Prompt Viewer">System Prompt Viewer</b>
                                         <div class="fa-solid fa-circle-chevron-down inline-drawer-icon down"></div>

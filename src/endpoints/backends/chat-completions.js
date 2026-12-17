@@ -12,6 +12,7 @@ import {
     resolveResponsesEndpointUrl,
     supportsResponsesApiFormat,
 } from '../../../public/scripts/multihog/api-format.js';
+import { mergeExtraRequestParams } from '../../../public/scripts/multihog/extra-request-params.js';
 import {
     buildResponsesRequestBody,
     createResponsesStreamDecoder,
@@ -2184,7 +2185,16 @@ export async function sendResponsesBackendRequest(request, response, { apiUrl, a
         mergeObjectWithYaml(responsesBody, request.body.custom_include_body);
         excludeKeysByYaml(responsesBody, request.body.custom_exclude_body);
     }
-    delete responsesBody.responses_item_order;
+    const hasResponsesStructuredOutput = Boolean(bodyParams.response_format || request.body.json_schema || responsesBody.text?.format);
+    const finalResponsesBody = mergeExtraRequestParams(responsesBody, request.body.extra_request_params, {
+        protectResponseFormat: hasResponsesStructuredOutput,
+        additionalReservedKeys: [
+            'input',
+            'instructions',
+            ...(hasResponsesStructuredOutput ? ['text'] : []),
+        ],
+    });
+    delete finalResponsesBody.responses_item_order;
 
     const controller = new AbortController();
     request.socket?.removeAllListeners?.('close');
@@ -2199,11 +2209,11 @@ export async function sendResponsesBackendRequest(request, response, { apiUrl, a
             ...(apiKey ? { 'Authorization': 'Bearer ' + apiKey } : {}),
             ...headers,
         },
-        body: JSON.stringify(responsesBody),
+        body: JSON.stringify(finalResponsesBody),
         signal: controller.signal,
     };
 
-    console.debug('Responses API request:', redactResponsesBodyForTrace(responsesBody));
+    console.debug('Responses API request:', redactResponsesBodyForTrace(finalResponsesBody));
     const fetchResponse = await fetchImpl(endpointUrl, config);
 
     if (!fetchResponse.ok) {
@@ -2775,7 +2785,7 @@ export async function handleChatCompletionsGenerate(request, response, { fetchIm
             };
         }
 
-        const requestBody = {
+        const baseRequestBody = {
             'messages': isTextCompletion === false ? request.body.messages : undefined,
             'prompt': isTextCompletion === true ? textPrompt : undefined,
             'model': request.body.model,
@@ -2792,8 +2802,11 @@ export async function handleChatCompletionsGenerate(request, response, { fetchIm
         };
 
         if (request.body.chat_completion_source === CHAT_COMPLETION_SOURCES.CUSTOM) {
-            excludeKeysByYaml(requestBody, request.body.custom_exclude_body);
+            excludeKeysByYaml(baseRequestBody, request.body.custom_exclude_body);
         }
+        const requestBody = mergeExtraRequestParams(baseRequestBody, request.body.extra_request_params, {
+            protectResponseFormat: Boolean(baseRequestBody.response_format || request.body.json_schema),
+        });
         delete requestBody.responses_item_order;
 
         /** @type {import('node-fetch').RequestInit} */

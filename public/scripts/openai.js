@@ -8,6 +8,7 @@ import { COMPLETION_MODEL_FIELDS, readCompletionModel } from './multihog/complet
 import { API_FORMAT_FIELDS, OPENAI_API_FORMATS, normalizeApiFormat, readApiFormat } from './multihog/api-format.js';
 import { getCompletionMediaSupport } from './multihog/completion-media.js';
 import { CHAT_COMPLETION_ORDER_ID, LEGACY_PROMPT_PRESET_DEFAULTS, formatLegacyField, legacyPromptText } from './multihog/sillytavern-legacy-prompts.js';
+import { bindExtraRequestParamsControl, validateExtraRequestParamsControl } from './multihog/extra-request-params-ui.js';
 
 import {
     abortStatusCheck,
@@ -239,6 +240,7 @@ export const settingsToUpdate = {
     top_a: ['#top_a_openai', 'top_a_openai', false, false],
     min_p: ['#min_p_openai', 'min_p_openai', false, false],
     repetition_penalty: ['#repetition_penalty_openai', 'repetition_penalty_openai', false, false],
+    extraRequestParams: ['#extra_request_params_openai', 'extraRequestParams', false, false],
     group_models: ['#cc_group_models', 'group_models', true, true],
     sort_models: ['#cc_sort_models', 'sort_models', false, true],
     openai_model: ['#model_openai_select', 'openai_model', false, true],
@@ -319,6 +321,7 @@ const default_settings = {
     min_p_openai: 0,
     top_a_openai: 0,
     repetition_penalty_openai: 1,
+    extraRequestParams: '',
     openai_max_context: 100_000,
     openai_max_tokens: 20_000,
     ...chatCompletionDefaultPrompts,
@@ -2648,6 +2651,10 @@ export async function createGenerationParameters(settings, model, type, messages
         generate_data.json_schema = jsonSchema;
     }
 
+    if (typeof settings.extraRequestParams === 'string' && settings.extraRequestParams.trim()) {
+        generate_data.extra_request_params = settings.extraRequestParams;
+    }
+
     return { generate_data, stream };
 }
 
@@ -3694,7 +3701,13 @@ function loadOpenAISettings(data, settings) {
     $('#openai_max_context_counter').attr('max', MAX_CONTEXT_CEILING);
 
     for (const key of Object.keys(default_settings)) {
-        oai_settings[key] = key === 'show_thoughts' ? true : (settings[key] ?? default_settings[key]);
+        if (key === 'show_thoughts') {
+            oai_settings[key] = true;
+        } else if (key === 'extraRequestParams') {
+            oai_settings[key] = typeof settings[key] === 'string' ? settings[key] : default_settings[key];
+        } else {
+            oai_settings[key] = settings[key] ?? default_settings[key];
+        }
         const settingToUpdate = Object.values(settingsToUpdate).find(([_, k]) => k === key);
         if (settingToUpdate) {
             const [selector] = settingToUpdate;
@@ -3723,6 +3736,10 @@ function loadOpenAISettings(data, settings) {
     }
 
     updateMaxReasoningEffortVisibility();
+    validateExtraRequestParamsControl(
+        document.getElementById('extra_request_params_openai'),
+        document.getElementById('extra_request_params_openai_feedback'),
+    );
 
     $(`#settings_preset_openai option[value="${openai_setting_names[oai_settings.preset_settings_openai]}"]`).prop('selected', true);
     $('#bind_preset_to_connection').prop('checked', oai_settings.bind_preset_to_connection);
@@ -4131,6 +4148,7 @@ async function onDeletePresetClick() {
  * @type {Promise<void>}
  */
 let presetApplicationPromise = Promise.resolve();
+let extraRequestParamsControl = null;
 
 /**
  * Gets a promise that resolves when the currently pending preset application completes.
@@ -4180,6 +4198,16 @@ function onSettingsPresetChange() {
 
             if (Object.hasOwn(LEGACY_PROMPT_PRESET_DEFAULTS, key)) {
                 oai_settings[setting] = typeof preset[key] === 'string' ? preset[key] : LEGACY_PROMPT_PRESET_DEFAULTS[key];
+                continue;
+            }
+            if (key === 'extraRequestParams') {
+                const nextExtra = typeof preset[key] === 'string' ? preset[key] : '';
+                oai_settings[setting] = nextExtra;
+                if (extraRequestParamsControl) {
+                    extraRequestParamsControl.sync(nextExtra);
+                } else {
+                    updateInput(selector, nextExtra);
+                }
                 continue;
             }
             if (preset[key] !== undefined) {
@@ -4759,6 +4787,10 @@ function toggleChatCompletionForms() {
     });
 
     updateMaxReasoningEffortVisibility();
+    validateExtraRequestParamsControl(
+        document.getElementById('extra_request_params_openai'),
+        document.getElementById('extra_request_params_openai_feedback'),
+    );
 }
 
 async function testApiConnection() {
@@ -5179,6 +5211,15 @@ export function initOpenAI() {
         saveSettingsDebounced();
     });
 
+    extraRequestParamsControl = bindExtraRequestParamsControl({
+        textarea: document.getElementById('extra_request_params_openai'),
+        feedback: document.getElementById('extra_request_params_openai_feedback'),
+        onChange: (value) => {
+            oai_settings.extraRequestParams = value;
+            saveSettingsDebounced();
+        },
+    });
+
     $('#openai_max_context').on('input', function () {
         oai_settings.openai_max_context = Number($(this).val());
         $('#openai_max_context_counter').val(`${$(this).val()}`);
@@ -5294,6 +5335,10 @@ export function initOpenAI() {
     $('#openai_reasoning_effort').on('input', function () {
         oai_settings.reasoning_effort = String($(this).val());
         updateMaxReasoningEffortVisibility();
+    validateExtraRequestParamsControl(
+        document.getElementById('extra_request_params_openai'),
+        document.getElementById('extra_request_params_openai_feedback'),
+    );
         saveSettingsDebounced();
     });
 

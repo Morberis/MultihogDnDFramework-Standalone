@@ -265,3 +265,46 @@ hr {
     padding-left: 8px;
     border-left: 2px solid var(--SmartThemeBorderColor);
 }
+
+.extra-request-params-block {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.extra-request-params-input {
+    width: 100%;
+    font-family: var(--monoFontFamily, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+    font-size: calc(var(--mainFontSize) * 0.85);
+    line-height: 1.35;
+    resize: vertical;
+    min-height: 2.8em;
+}
+
+.extra-request-params-input.extra-request-params-invalid {
+    border-color: var(--crimson, #e05d6f);
+}
+
+.extra-request-params-input.extra-request-params-warning {
+    border-color: var(--golden, #d99b26);
+}
+
+.extra-request-params-hint {
+    font-size: calc(var(--mainFontSize) * 0.78);
+    line-height: 1.3;
+    opacity: 0.78;
+}
+
+.extra-request-params-feedback {
+    font-size: calc(var(--mainFontSize) * 0.78);
+    line-height: 1.3;
+    word-break: break-word;
+}
+
+.extra-request-params-feedback[data-state="error"] {
+    color: var(--crimson, #ff7b89);
+}
+
+.extra-request-params-feedback[data-state="warning"] {
+    color: var(--golden, #f0b949);
+}

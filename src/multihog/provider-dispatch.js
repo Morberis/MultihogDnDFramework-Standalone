@@ -28,6 +28,7 @@ import {
     redactChatMessagesForTrace,
     shouldCaptureChatReasoningContinuity,
 } from '../chat-reasoning-replay.js';
+import { mergeExtraRequestParams } from '../../public/scripts/multihog/extra-request-params.js';
 
 const PROVIDER_CHAT_URLS = Object.freeze({
     openai: 'https://api.openai.com/v1/chat/completions',
@@ -249,17 +250,27 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
             verbosity: config.verbosity,
             openrouterProvider: config.provider,
         });
+        const baseBody = provider === 'openai' ? filterOpenAIRequestBody(body, OPENAI_RESPONSES_REQUEST_FIELDS) : body;
+        const hasStructuredOutput = Boolean(responseFormat || config.response_format || baseBody.text?.format);
+        const finalBody = mergeExtraRequestParams(baseBody, config.extraRequestParams, {
+            protectResponseFormat: hasStructuredOutput,
+            additionalReservedKeys: [
+                'input',
+                'instructions',
+                ...(hasStructuredOutput ? ['text'] : []),
+            ],
+        });
         return {
             url,
             headers,
-            body: provider === 'openai' ? filterOpenAIRequestBody(body, OPENAI_RESPONSES_REQUEST_FIELDS) : body,
+            body: finalBody,
             apiFormat: OPENAI_API_FORMATS.RESPONSES,
             publicRequest: {
                 url,
                 provider: snapshot.provider,
                 model,
                 apiFormat: OPENAI_API_FORMATS.RESPONSES,
-                stream: body.stream,
+                stream: finalBody.stream,
                 messageCount: (messages || []).length,
                 toolCount: requestTools.length,
             },
@@ -297,15 +308,20 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
     }
     if (requestTools.length) body.tools = requestTools;
     if (body.stream && provider === 'openai') body.stream_options = { include_usage: true };
+    const baseBody = provider === 'openai' ? filterOpenAIRequestBody(body, OPENAI_CHAT_REQUEST_FIELDS) : body;
+    const hasStructuredOutput = Boolean(responseFormat || config.response_format);
+    const finalBody = mergeExtraRequestParams(baseBody, config.extraRequestParams, {
+        protectResponseFormat: hasStructuredOutput,
+    });
     return {
         url,
         headers,
-        body: provider === 'openai' ? filterOpenAIRequestBody(body, OPENAI_CHAT_REQUEST_FIELDS) : body,
+        body: finalBody,
         publicRequest: {
             url,
             provider: snapshot.provider,
             model,
-            stream: body.stream,
+            stream: finalBody.stream,
             messageCount: cleanMessages.length,
             toolCount: requestTools.length,
         },
