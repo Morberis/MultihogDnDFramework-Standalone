@@ -328,7 +328,7 @@ export function bindAdventureWizardEvents(rootEl) {
             countNpc: clampCount(npcCountInput?.value),
             worldInstructions: worldInstructionsInput?.value || '',
             createCharacter: createCharCb ? Boolean(createCharCb.checked) : true,
-            connectToWorld: connectWorldCb ? Boolean(connectWorldCb.checked) : false,
+            connectToWorld: connectWorldCb ? Boolean(connectWorldCb.checked) : true,
             charName: charNameInput?.value || '',
             charClass: charClassSelect?.value || '__random__',
             charLevel: charLevelSelect?.value || '1',
@@ -510,7 +510,7 @@ export function bindAdventureWizardEvents(rootEl) {
             importInput,
             counts,
             createCharacter: includeCharacter,
-            connectToWorld: connectWorldCb ? Boolean(connectWorldCb.checked) : false,
+            connectToWorld: connectWorldCb ? Boolean(connectWorldCb.checked) : true,
             character: {
                 nameVal: charNameInput?.value?.trim() || '',
                 className: charClassSelect?.value || '__random__',

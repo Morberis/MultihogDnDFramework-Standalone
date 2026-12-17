@@ -2029,7 +2029,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
 
                             <div id="rt-aw-char-fields" class="rt-aw-char-fields">
                             <label class="rt-aw-check-row" for="rt-aw-connect-world">
-                                <input type="checkbox" id="rt-aw-connect-world" />
+                                <input type="checkbox" id="rt-aw-connect-world" checked />
                                 <span>Connect character to world</span>
                                 <i class="fa-solid fa-circle-question rt-aw-help-icon" tabindex="0" role="img" aria-label="Note about connecting character to world" title="Can make the start confusing because the model might assume you're already knowledgeable about the world."></i>
                                 <small class="rt-aw-muted">Weaves plausible ties to the starting scenario, factions, and NPCs without overriding level or preferences.</small>

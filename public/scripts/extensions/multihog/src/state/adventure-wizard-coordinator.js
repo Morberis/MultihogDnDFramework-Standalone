@@ -275,7 +275,7 @@ export function createAdventureWizardCoordinator(deps) {
         return fingerprint({
             genre: config.genre,
             character: config.character || {},
-            connectToWorld: config.connectToWorld === true,
+            connectToWorld: config.connectToWorld !== false,
             scenarioText: state.scenario?.scenario || '',
             referenceIds: state.scenario?.referenceIds || [],
         });
@@ -510,7 +510,7 @@ export function createAdventureWizardCoordinator(deps) {
 
     async function runStage6Character(config, signal) {
         if (state.character) return;
-        const connectToWorld = config.connectToWorld === true;
+        const connectToWorld = config.connectToWorld !== false;
         let openingLoreEntries = [];
         if (connectToWorld && state.scenario?.referenceIds?.length) {
             setOperation('Stage 6/7 — Loading opening lore for character creation…');
@@ -573,7 +573,7 @@ export function createAdventureWizardCoordinator(deps) {
             targetChatId: state.chatId,
             scenario: state.scenario,
             character: state.character,
-            connectToWorld: config.connectToWorld === true,
+            connectToWorld: config.connectToWorld !== false,
             openingLoreEntries,
             openingInstructions: config.openingInstructions || '',
             signal,

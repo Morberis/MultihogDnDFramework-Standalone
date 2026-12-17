@@ -364,7 +364,14 @@ export function buildWizardOpeningInstruction({
     if (connectToWorld) {
         narratorDirections.push(
             `- The character is a local, but the player is seeing this setting for the first time. On first mention of any faction, landmark, or local custom tied to the PC's background, briefly clarify what it actually is in plain language instead of using unexplained insider shorthand.`,
-            `- Right at the start (before the opening scene), emit a crisp, zero-fluff **What You Know** cheat sheet of up to 5 bullets covering the PC's actual background ties to the world in plain \`Name = what it is\` form (e.g., a landmark, faction, or local contact tied to the PC), so the player starts with the exact same baseline context their character has without spoiling hidden motives or secrets.`,
+            `- Before the opening scene, output two brief plain-English briefing blocks (without spoiling hidden motives or secrets):
+**Who You Are** (3 bullets max):
+- **Role:** The character's concrete job, trade, or function in this setting.
+- **Standing:** How local factions and ordinary people treat them (ally, hired hand, outsider, tolerated nuisance, etc.).
+- **Current Hook:** The specific reason they are at the starting location right now.
+
+**What You Know** (3–5 bullets max):
+- Plain-English definitions of the factions, landmarks, and NPCs referenced in the opening scene.`,
         );
     }
 

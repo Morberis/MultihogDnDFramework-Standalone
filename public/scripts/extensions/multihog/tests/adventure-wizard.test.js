@@ -512,6 +512,7 @@ describe('Create Adventure routing, call estimates, and world-context isolation'
         expect(opening).toContain('[LOC:1]');
         expect(opening).toContain('preserve hidden motives, secrets');
         expect(opening).toContain('Start at dusk.');
+        expect(opening).not.toContain('Who You Are');
         expect(opening).not.toContain('What You Know');
         expect(opening).not.toContain('unexplained insider shorthand');
         expect(new TextEncoder().encode(opening).length).toBeLessThanOrEqual(24 * 1024);
@@ -526,8 +527,11 @@ describe('Create Adventure routing, call estimates, and world-context isolation'
         });
         expect(connectedOpening).toContain('The character is a local, but the player is seeing this setting for the first time.');
         expect(connectedOpening).toContain('unexplained insider shorthand');
-        expect(connectedOpening).toContain('What You Know');
-        expect(connectedOpening).toContain('up to 5 bullets');
+        expect(connectedOpening).toContain('**Who You Are** (3 bullets max):');
+        expect(connectedOpening).toContain('**Role:**');
+        expect(connectedOpening).toContain('**Standing:**');
+        expect(connectedOpening).toContain('**Current Hook:**');
+        expect(connectedOpening).toContain('**What You Know** (3–5 bullets max):');
     });
 
     it('supports world-only runs when createCharacter is false, skipping scenario, character, and opening while injecting [TIME]', async () => {
