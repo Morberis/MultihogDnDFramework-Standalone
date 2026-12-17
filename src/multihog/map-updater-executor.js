@@ -21,6 +21,7 @@ import {
     composeMapAgentClassifierUserPrompt,
     extractTurnFootersAndMessages,
     findDuplicateMappedSite,
+    locationTitleBaseName,
     parseMapAgentClassification,
     resolveClassifierBuildingTarget,
 } from '../../public/scripts/extensions/multihog/map-agent-classifier.js';
@@ -538,6 +539,7 @@ export async function executeMapUpdaterJob({
             scopeId,
             catalog,
             currentLocation: turnInfo.currentFooter,
+            mappedSites: loadedSites.sites,
         });
         const mappedSitesManifest = buildMappedSitesInjection(loadedSites.sites, { forMapAgent: true });
         const activeDungeonReality = currentContext.skipped
@@ -642,17 +644,48 @@ export async function executeMapUpdaterJob({
 
         if (classification.action === MAP_AGENT_ACTIONS.CREATE_MAP) {
             const createArgs = classification.create;
+            const enclosingParent = stageALocTree?.enclosingParent || null;
+            const isParentPromotedMatch = Boolean(
+                enclosingParent
+                && enclosingParent.mapStatus === 'UNMAPPED'
+                && !createArgs.attachTo
+                && (
+                    createArgs.parentPromoted === true
+                    || (createArgs.targetEntryId && createArgs.targetEntryId === enclosingParent.id)
+                    || dungeonSiteRootsMatch(createArgs.site, enclosingParent.label)
+                    || (locationTitleBaseName(enclosingParent.label)
+                        && dungeonSiteRootsMatch(createArgs.site, locationTitleBaseName(enclosingParent.label)))
+                ),
+            );
+            const effectiveCreateArgs = isParentPromotedMatch
+                ? {
+                    ...createArgs,
+                    site: enclosingParent.label,
+                    targetEntryId: enclosingParent.id,
+                    parentPromoted: true,
+                }
+                : createArgs;
+            const parentPromotion = isParentPromotedMatch
+                ? {
+                    entryId: enclosingParent.id,
+                    label: enclosingParent.label,
+                    currentSubLocation: enclosingParent.currentSubLocation,
+                    leafSegment: enclosingParent.leafSegment,
+                    childLocations: (enclosingParent.children || []).map(child => child.label).filter(Boolean),
+                }
+                : null;
+
             let hostPreview = null;
             try {
                 hostPreview = resolveHostedCreationContext(loadedSites, turnInfo.currentFooter, {
-                    ...createArgs,
-                    briefDescription: createArgs.brief_description,
-                    attachTo: normalizeMapAttachment(createArgs.attachTo),
+                    ...effectiveCreateArgs,
+                    briefDescription: effectiveCreateArgs.brief_description,
+                    attachTo: normalizeMapAttachment(effectiveCreateArgs.attachTo),
                 });
             } catch {
                 hostPreview = null;
             }
-            const duplicate = findDuplicateMappedSite(loadedSites.sites, createArgs, hostPreview);
+            const duplicate = findDuplicateMappedSite(loadedSites.sites, effectiveCreateArgs, hostPreview);
             if (duplicate) {
                 return repository.completeJob({
                     jobId: job.id,
@@ -678,21 +711,23 @@ export async function executeMapUpdaterJob({
                 messages,
                 scopeId,
                 action: MAP_AGENT_ACTIONS.CREATE_MAP,
-                targetSite: createArgs.site,
-                parentSite: createArgs.attachTo?.site || currentRoot,
-                attachTo: createArgs.attachTo,
-                include: createArgs.include,
+                targetSite: effectiveCreateArgs.site,
+                parentSite: effectiveCreateArgs.attachTo?.site || currentRoot,
+                attachTo: effectiveCreateArgs.attachTo,
+                include: effectiveCreateArgs.include,
                 loadedSites,
                 currentLocation: turnInfo.currentFooter,
                 stageALocTree,
+                parentPromotion,
             });
 
             reportProgress('updater-create');
-            const resolvedCreateArgs = createArgs.needsBrief
+            const resolvedCreateArgs = effectiveCreateArgs.needsBrief
                 ? await synthesizePostTurnCreateBrief({
-                    createSpec: createArgs,
+                    createSpec: effectiveCreateArgs,
                     hydrated,
                     turnInfo,
+                    parentPromotion,
                     manualInstruction: manual?.instruction || '',
                     provider,
                     directories,
@@ -701,19 +736,21 @@ export async function executeMapUpdaterJob({
                     job,
                     signal,
                 })
-                : createArgs;
+                : effectiveCreateArgs;
 
-            const basePrompt = manual?.instruction && !createArgs.needsBrief
+            const basePrompt = manual?.instruction && !effectiveCreateArgs.needsBrief
                 ? `${resolvedCreateArgs.prompt}\n\nDirect user instruction: ${manual.instruction}`
                 : resolvedCreateArgs.prompt;
             const groundedArgs = {
                 ...resolvedCreateArgs,
+                ...(effectiveCreateArgs.targetEntryId ? { targetEntryId: effectiveCreateArgs.targetEntryId } : {}),
                 prompt: buildLockedTurn1CanonPrompt(basePrompt, {
                     playerMessage: turnInfo.playerMessage,
                     narratorMessage: turnInfo.narratorMessage,
                     currentFooter: turnInfo.currentFooter,
                     site: resolvedCreateArgs.site,
                     entrance: resolvedCreateArgs.entrance,
+                    parentPromotion,
                 }),
             };
             const plan = await preparePostTurnAreaMap(groundedArgs, {
@@ -732,6 +769,8 @@ export async function executeMapUpdaterJob({
                 narratorMessage: turnInfo.narratorMessage,
                 hydratedStory: hydrated?.recentHistory || '',
                 referenceContext: hydrated?.formattedReferenceContext || '',
+                targetEntryId: effectiveCreateArgs.targetEntryId || '',
+                parentPromotion,
             });
             if (!plan?.loreWrite) {
                 return repository.completeJob({

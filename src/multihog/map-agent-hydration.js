@@ -14,6 +14,7 @@ import {
     compactLocationSnippet,
     findDirectChildLocations,
     formatStageALocationLoreTree,
+    resolveEnclosingLocationParent,
     resolveLocationLoreEntry,
 } from '../../public/scripts/extensions/multihog/map-agent-classifier.js';
 
@@ -79,38 +80,44 @@ function readEntriesSafe(lore, ids) {
 
 /**
  * Stage A helper: resolve the current Location footer against LOC catalog entries
- * (deepest segment first, with breadcrumb fallback), reading only the matched LOC
- * and its capped direct children.
+ * (deepest segment first, with breadcrumb fallback), plus the enclosing top-level
+ * parent LOC and its map status (MAPPED vs UNMAPPED), reading only bounded entries.
  */
 export function resolveStageALocationLoreTree({
     lore = null,
     scopeId = '',
     catalog = null,
     currentLocation = '',
+    mappedSites = null,
     limits = {},
 } = {}) {
     const rows = Array.isArray(catalog)
         ? catalog
         : (lore && typeof lore.catalog === 'function' ? lore.catalog({ scopeId }) : []);
     const match = resolveLocationLoreEntry(rows, currentLocation);
-    if (!match) return null;
+    const parentResolution = resolveEnclosingLocationParent(rows, currentLocation, mappedSites);
+    if (!match && !parentResolution) return null;
 
     const maxChildren = Math.max(0, Number(limits.maxChildren ?? DEFAULT_STAGE_A_LIMITS.maxChildren));
     const maxChildSnippetChars = Math.max(40, Number(limits.maxChildSnippetChars ?? DEFAULT_STAGE_A_LIMITS.maxChildSnippetChars));
     const maxCurrentLocChars = Math.max(200, Number(limits.maxCurrentLocChars ?? DEFAULT_STAGE_A_LIMITS.maxCurrentLocChars));
 
-    const allChildren = findDirectChildLocations(rows, match.row);
-    const cappedChildRows = maxChildren > 0 ? allChildren.slice(0, maxChildren) : [];
-    const targetIds = [match.row.id, ...cappedChildRows.map(child => child.id)];
+    const matchedChildrenAll = match ? findDirectChildLocations(rows, match.row) : [];
+    const cappedMatchedRows = maxChildren > 0 ? matchedChildrenAll.slice(0, maxChildren) : [];
+
+    const parentRow = parentResolution?.enclosingParent || null;
+    const parentChildrenAll = parentResolution?.childRows || [];
+    const cappedParentRows = maxChildren > 0 ? parentChildrenAll.slice(0, maxChildren) : [];
+
+    const targetIds = [...new Set([
+        ...(match ? [match.row.id] : []),
+        ...(parentRow ? [parentRow.id] : []),
+        ...cappedMatchedRows.map(child => child.id),
+        ...cappedParentRows.map(child => child.id),
+    ])];
     const entriesById = readEntriesSafe(lore, targetIds);
 
-    const matchedRead = entriesById.get(match.row.id);
-    const matchedRawBody = matchedRead
-        ? formatEntityBody(matchedRead.fields, matchedRead.entry?.content || '')
-        : '';
-    const matchedBody = boundText(matchedRawBody, maxCurrentLocChars);
-
-    const children = cappedChildRows.map((childRow) => {
+    const toChildSummary = (childRow) => {
         const read = entriesById.get(childRow.id);
         const childBody = read ? formatEntityBody(read.fields, read.entry?.content || '') : '';
         return {
@@ -120,24 +127,64 @@ export function resolveStageALocationLoreTree({
             hasMap: Boolean(childRow.hasMap),
             snippet: compactLocationSnippet(childBody, maxChildSnippetChars),
         };
-    });
+    };
 
-    const totalChildCount = allChildren.length;
+    const matchedRead = match ? entriesById.get(match.row.id) : null;
+    const matchedRawBody = matchedRead
+        ? formatEntityBody(matchedRead.fields, matchedRead.entry?.content || '')
+        : '';
+    const matchedBody = boundText(matchedRawBody, maxCurrentLocChars);
+    const children = cappedMatchedRows.map(toChildSummary);
+    const totalChildCount = matchedChildrenAll.length;
     const omittedChildCount = Math.max(0, totalChildCount - children.length);
+
+    let enclosingParent = null;
+    if (parentResolution && parentRow) {
+        const parentRead = entriesById.get(parentRow.id);
+        const parentRawBody = parentRead
+            ? formatEntityBody(parentRead.fields, parentRead.entry?.content || '')
+            : '';
+        const parentBody = boundText(parentRawBody, maxCurrentLocChars);
+        const parentChildren = cappedParentRows.map(toChildSummary);
+        const parentTotalChildCount = parentChildrenAll.length;
+        const parentOmittedChildCount = Math.max(0, parentTotalChildCount - parentChildren.length);
+        enclosingParent = {
+            id: parentRow.id,
+            label: parentRow.label || parentRow.path || parentRow.id,
+            path: parentRow.path || '',
+            hasMap: parentResolution.mapStatus === 'MAPPED',
+            body: parentBody,
+            mapStatus: parentResolution.mapStatus,
+            mappedSite: parentResolution.mappedSite,
+            walkedUp: parentResolution.walkedUp,
+            currentSubLocation: parentResolution.currentSubLocation,
+            leafSegment: parentResolution.leafSegment,
+            children: parentChildren,
+            totalChildCount: parentTotalChildCount,
+            omittedChildCount: parentOmittedChildCount,
+        };
+    }
+
+    const matchedHasMap = Boolean(
+        match?.row?.hasMap
+        || (enclosingParent && match?.row?.id === enclosingParent.id && enclosingParent.mapStatus === 'MAPPED'),
+    );
+
     const tree = {
         requestedLocation: text(currentLocation),
-        matched: {
+        matched: match ? {
             id: match.row.id,
             label: match.row.label || match.row.path || match.row.id,
             path: match.row.path || '',
-            hasMap: Boolean(match.row.hasMap),
+            hasMap: matchedHasMap,
             body: matchedBody,
-        },
-        matchedSegment: match.matchedSegment,
-        fellBack: match.fellBack,
+        } : null,
+        matchedSegment: match?.matchedSegment || '',
+        fellBack: Boolean(match?.fellBack),
         children,
         totalChildCount,
         omittedChildCount,
+        enclosingParent,
         formatted: '',
     };
     tree.formatted = formatStageALocationLoreTree(tree);
@@ -531,6 +578,7 @@ export function hydrateMapCreationContext({
     loadedSites = null,
     currentLocation = '',
     stageALocTree = null,
+    parentPromotion = null,
     limits = {},
 } = {}) {
     const mergedLimits = { ...DEFAULT_STAGE_B_LIMITS, ...limits };
@@ -546,8 +594,12 @@ export function hydrateMapCreationContext({
         ['activeRouterKeys', 'keywordActivatedKeys', 'pinnedRouterKeys'].flatMap(key => scopeState[key] || []),
     );
 
-    // 1. Collect target, current, and parent LOC entries + relevant direct children.
+    // 1. Collect target, promoted parent, current, and enclosing LOC entries + relevant direct children.
     const locMatches = [];
+    if (parentPromotion?.entryId) {
+        const promotedRow = catalog.find(row => row.id === parentPromotion.entryId);
+        if (promotedRow) locMatches.push(promotedRow);
+    }
     for (const candidateLocation of [targetSite, currentLocation, attachTo?.site, parentSite]) {
         const matched = resolveLocationLoreEntry(catalog, candidateLocation);
         if (matched?.row && !locMatches.some(row => row.id === matched.row.id)) {
@@ -557,7 +609,7 @@ export function hydrateMapCreationContext({
     if (stageALocTree?.matched?.id) {
         const stageARow = catalog.find(row => row.id === stageALocTree.matched.id);
         if (stageARow && !locMatches.some(row => row.id === stageARow.id)) {
-            locMatches.unshift(stageARow);
+            locMatches.splice(parentPromotion?.entryId ? 1 : 0, 0, stageARow);
         }
     }
 
@@ -565,6 +617,9 @@ export function hydrateMapCreationContext({
     const directChildren = primaryLoc ? findDirectChildLocations(catalog, primaryLoc) : [];
     const historyNorm = normalizeDungeonLabel(recentHistory.text);
     const targetBuildingNorm = normalizeDungeonLabel(buildingTarget?.building?.name || buildingTarget?.untrackedName || '');
+    const effectiveChildCap = parentPromotion
+        ? Math.max(mergedLimits.maxChildLocs, STAGE_A_MAX_CHILD_LOCS)
+        : mergedLimits.maxChildLocs;
     const prioritizedChildren = [...directChildren].sort((a, b) => {
         const aNorm = normalizeDungeonLabel(a.label);
         const bNorm = normalizeDungeonLabel(b.label);
@@ -573,7 +628,7 @@ export function hydrateMapCreationContext({
         const bScore = (targetBuildingNorm && bNorm && bNorm.includes(targetBuildingNorm) ? 2 : 0)
             + (historyNorm && bNorm && historyNorm.includes(bNorm) ? 1 : 0);
         return bScore - aScore;
-    }).slice(0, mergedLimits.maxChildLocs);
+    }).slice(0, effectiveChildCap);
 
     const locRowsToRead = [...locMatches];
     for (const child of prioritizedChildren) {
@@ -609,6 +664,10 @@ export function hydrateMapCreationContext({
         attachTo?.site,
         attachTo?.cell,
         currentLocation,
+        parentPromotion?.label,
+        parentPromotion?.currentSubLocation,
+        parentPromotion?.leafSegment,
+        ...(Array.isArray(parentPromotion?.childLocations) ? parentPromotion.childLocations : []),
         buildingTarget?.building?.name,
         buildingTarget?.untrackedName,
         ...locBodyFragments,
@@ -650,6 +709,9 @@ export function hydrateMapCreationContext({
         targetSite,
         parentSite,
         attachTo?.site,
+        parentPromotion?.label,
+        parentPromotion?.currentSubLocation,
+        parentPromotion?.leafSegment,
         buildingTarget?.building?.name,
         buildingTarget?.untrackedName,
         ...loreEntries.map(entry => entry.label),

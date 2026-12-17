@@ -496,6 +496,7 @@ async function runCreateAreaMap(rawArgs, context) {
             currentFooter: currentLocation,
             site: args.site,
             entrance: args.entrance,
+            parentPromotion: context.parentPromotion || null,
         });
     }
     const existing = findExistingArchitectSite(loaded.sites, args.site, hostContext)
@@ -648,6 +649,7 @@ async function runCreateAreaMap(rawArgs, context) {
         settings,
         inspected: loaded,
         includeManifest,
+        targetEntryId: text(rawArgs?.targetEntryId || context.targetEntryId),
     });
     return commitPreparedMap(context, plan, args, hostContext);
 }

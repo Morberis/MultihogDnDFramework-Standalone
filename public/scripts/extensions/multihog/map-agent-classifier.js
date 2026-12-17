@@ -39,14 +39,14 @@ OUTPUT CONTRACT
 ACTIONS
 1. NO_OP
 {"action":"NO_OP","reason":"..."}
-Choose NO_OP when:
-- The party remained in unmapped wilderness or road/travel transition space (the design is like a world map with unmapped transition space between granularly mapped areas of interest), or at an open clearing/trail/landmark whose LOC entry indicates no interior rooms.
-- The party visited a non-qualifying single-room stop (e.g., a wilderness outhouse, tiny one-room shack, or a quick purchase at a counter with no multi-room exploration).
-- Pure static dialogue or action with no map-relevant spatial, asset, or rumor changes.
+Choose NO_OP ONLY when the current location AND any enclosing parent qualify for NO map:
+- The party remained in unmapped wilderness or road/travel transition space (the design is like a world map with unmapped transition space between granularly mapped areas of interest), or at an open clearing/trail/landmark with NO unmapped qualifying parent settlement/site in ## ENCLOSING PARENT LOCATION.
+- The party visited a non-qualifying single-room stop (e.g., an isolated roadside shack, outhouse, or quick counter stop) AND there is NO unmapped qualifying enclosing parent settlement/site above them.
+- Pure static dialogue or action with no map-relevant spatial, asset, or rumor changes AND no unmapped enclosing parent triggered by entry.
 
 2. UPDATE_EXISTING
 {"action":"UPDATE_EXISTING","site":"Exact Mapped Site Root","reason":"..."}
-Choose UPDATE_EXISTING when inside or referencing an already-mapped site in [MAPPED_SITES — INTERNAL] and the turn established:
+Choose UPDATE_EXISTING when inside or referencing an already-mapped site in [MAPPED_SITES — INTERNAL] (or ## ENCLOSING PARENT LOCATION shows Map Status: MAPPED) and the turn established:
 - Movement between areas/rooms/districts, or discovery of existing/new rooms within the mapped site.
 - Altered, destroyed, looted, disarmed, triggered, or newly observed assets (including streetscape observation of landmarks).
 - Rumors established in narration about what exists inside a BUILDING or site (canonized as SUSPECTED).
@@ -54,15 +54,24 @@ Choose UPDATE_EXISTING when inside or referencing an already-mapped site in [MAP
 
 3. FILL_BUILDING
 {"action":"FILL_BUILDING","site":"Exact Settlement Site Root","building":"Exact Building ID or Name","reason":"..."}
-Choose FILL_BUILDING when the party entered (or clearly moved into) an unpopulated BUILDING asset inside a mapped SETTLEMENT (a BUILDING with notEntered=true or an untracked ordinary settlement shop/inn/chapel/house entered for the first time without expanding across multiple connected rooms). Return only the escalation target metadata (site, building, reason) for Stage B hydration.
+Choose FILL_BUILDING when the party entered (or clearly moved into) an unpopulated BUILDING asset inside an already-mapped SETTLEMENT (a BUILDING with notEntered=true or an untracked ordinary settlement shop/inn/chapel/house entered for the first time without expanding across multiple connected rooms). Return only the escalation target metadata (site, building, reason) for Stage B hydration.
 
 4. CREATE_MAP
-{"action":"CREATE_MAP","site":"Exact Canonical Site Name","kind":"DUNGEON|INTERIOR|SETTLEMENT","attachTo":null,"include":[],"reason":"..."}
+{"action":"CREATE_MAP","site":"Exact Canonical Site Name","targetEntryId":"LOC:N (optional existing Lorebook entry ID)","parentPromoted":false,"kind":"DUNGEON|INTERIOR|SETTLEMENT","attachTo":null,"include":[],"reason":"..."}
 (You may also optionally supply scale/threat/entrance/prompt/brief_description when already settled, or omit them for Stage B brief synthesis.)
-Choose CREATE_MAP (at most ONE map per turn) ONLY when the site does NOT already exist in [MAPPED_SITES — INTERNAL] (check even if casing, whitespace, articles, or formatting vary slightly) AND the finished turn establishes one of:
+Choose CREATE_MAP (at most ONE map per turn) when the target site does NOT already exist in [MAPPED_SITES — INTERNAL] (check even if casing, whitespace, articles, or formatting vary slightly) AND the finished turn establishes ANY of:
 - Entering or operating inside an unmapped qualifying multi-room DUNGEON, INTERIOR, or SETTLEMENT (even without combat, danger, or a roll).
+- PARENT PROMOTION: The party entered a single-room interior, loft, street, alley, shop, or minor sub-location that does not warrant its own standalone interior map, AND ## ENCLOSING PARENT LOCATION shows an UNMAPPED qualifying parent settlement/site (such as a town, city, village, or complex). Promote to CREATE_MAP targeting that exact parent entry's title and ID (site: Exact Parent Title, targetEntryId: "LOC:N", parentPromoted: true, kind: "SETTLEMENT", attachTo: null). Never return NO_OP in this case.
 - Promoting an existing BUILDING (or attaching a new nested map directly to a parent AREA) with attachTo: {"site":"Exact Existing Parent Map","cell":"Exact Existing Parent AREA"} because play expanded across multiple connected rooms.
 - Exiting a standalone child DUNGEON/INTERIOR into a previously unmapped host SETTLEMENT, creating the host SETTLEMENT with attachTo: null and include: ["Exact Current SUB* Name"]. (If exiting into wilderness/road, leave the child standalone and choose NO_OP or UPDATE_EXISTING as appropriate.)
+
+<enclosing_parent_rubric>
+ALWAYS evaluate ## ENCLOSING PARENT LOCATION (when present) BEFORE returning NO_OP:
+1. Mapped parent exists (Map Status: MAPPED): Evaluate UPDATE_EXISTING or FILL_BUILDING against that existing mapped site as normal.
+2. Standalone mappable leaf: If the current leaf site itself is a multi-room interior, dungeon, or complex warranting its own map, return CREATE_MAP for that leaf site (nesting via attachTo if inside a mapped parent).
+3. Parent promotion (Map Status: UNMAPPED): If the leaf location is a single-room interior, street, loft, shed, or minor sub-location that does NOT warrant its own standalone map, AND ## ENCLOSING PARENT LOCATION provides an UNMAPPED qualifying parent settlement/site -> do NOT return NO_OP. Emit CREATE_MAP targeting the parent Lorebook entry (copying its exact Parent Entry title as "site", setting "targetEntryId" to its LOC ID, and setting "parentPromoted": true). Once created, future turns in other single-room buildings in that town will resolve cleanly to UPDATE_EXISTING / FILL_BUILDING.
+4. True NO_OP: Only return NO_OP when the leaf location is non-mappable AND there is no unmapped qualifying enclosing parent settlement/site (for example, an isolated roadside shack, open wilderness highway, or a vast country/region with no town/site).
+</enclosing_parent_rubric>
 
 <location_lore_scale_rules>
 - When ## CURRENT LOCATION LORE is supplied, use the matched LOC entry and its Direct Child Locations list to determine true structural scale:
@@ -124,9 +133,37 @@ function siteDocument(record) {
     return record?.document || null;
 }
 
+export function locationTitleBaseName(label) {
+    const raw = text(label);
+    if (!raw || raw.includes('::')) return '';
+    const commaIdx = raw.indexOf(',');
+    if (commaIdx <= 0) return '';
+    return raw.slice(0, commaIdx).trim();
+}
+
+function splitLoreHierarchyPath(rowPath) {
+    return String(rowPath || '')
+        .split(/\s*::\s*/)
+        .map(part => part.trim())
+        .filter(Boolean);
+}
+
+function duplicateMatchesTarget(root, target) {
+    if (!root || !target) return false;
+    if (dungeonSiteRootsMatch(root, target)) return true;
+    const rootKey = canonicalDuplicateKey(root);
+    const targetKey = canonicalDuplicateKey(target);
+    if (rootKey && targetKey && rootKey === targetKey) return true;
+    const rootBaseKey = canonicalDuplicateKey(locationTitleBaseName(root));
+    const targetBaseKey = canonicalDuplicateKey(locationTitleBaseName(target));
+    if (rootBaseKey && rootBaseKey.length >= 3 && rootBaseKey === targetKey) return true;
+    if (targetBaseKey && targetBaseKey.length >= 3 && targetBaseKey === rootKey) return true;
+    return false;
+}
+
 /**
  * Check whether a requested site already exists in MAPPED_SITES (even with minor
- * casing, spacing, punctuation, or leading-article differences).
+ * casing, spacing, punctuation, comma-suffix, or leading-article differences).
  */
 export function findDuplicateMappedSite(sites, createArgs, hostContext = null) {
     const records = Object.values(sites || {});
@@ -143,9 +180,8 @@ export function findDuplicateMappedSite(sites, createArgs, hostContext = null) {
         return records.find((record) => {
             const doc = siteDocument(record);
             if (!doc) return false;
-            const sameName = dungeonSiteRootsMatch(record.siteRoot, requestedSite)
-                || canonicalDuplicateKey(record.siteRoot) === requestedKey
-                || canonicalDuplicateKey(getLocationLeaf(record.siteRoot)) === requestedKey;
+            const sameName = duplicateMatchesTarget(record.siteRoot, requestedSite)
+                || duplicateMatchesTarget(getLocationLeaf(record.siteRoot), requestedSite);
             if (!sameName) return false;
             return !doc.hostSite || dungeonSiteRootsMatch(doc.hostSite, hostContext.hostSite);
         }) || null;
@@ -155,9 +191,8 @@ export function findDuplicateMappedSite(sites, createArgs, hostContext = null) {
         const doc = siteDocument(record);
         const root = text(record?.siteRoot);
         if (!root) return false;
-        if (dungeonSiteRootsMatch(root, requestedSite)) return true;
-        if (canonicalDuplicateKey(root) === requestedKey) return true;
-        if (!doc?.hostSite && canonicalDuplicateKey(getLocationLeaf(root)) === requestedKey) return true;
+        if (duplicateMatchesTarget(root, requestedSite)) return true;
+        if (!doc?.hostSite && duplicateMatchesTarget(getLocationLeaf(root), requestedSite)) return true;
         return false;
     }) || null;
 }
@@ -176,7 +211,10 @@ function normalizedSegmentsEqual(a, b) {
 
 function ancestorMatchCount(rowPath, ancestors) {
     if (!ancestors.length || !rowPath) return 0;
-    const rowSegs = splitLocationSegments(rowPath).map(normalizeDungeonLabel).filter(Boolean);
+    const rowSegs = splitLoreHierarchyPath(rowPath).flatMap((seg) => {
+        const base = locationTitleBaseName(seg);
+        return [normalizeDungeonLabel(seg), ...(base ? [normalizeDungeonLabel(base)] : [])];
+    }).filter(Boolean);
     return ancestors.reduce((count, seg) => (
         rowSegs.includes(normalizeDungeonLabel(seg)) ? count + 1 : count
     ), 0);
@@ -204,7 +242,7 @@ export function resolveLocationLoreEntry(catalog, locationString) {
         let bestAncestors = -1;
 
         for (const row of locRows) {
-            const pathSegs = splitLocationSegments(row.path);
+            const pathSegs = splitLoreHierarchyPath(row.path);
             let rank = -1;
 
             if (pathSegs.length && normalizedSegmentsEqual(pathSegs, prefixSegments)) {
@@ -219,14 +257,23 @@ export function resolveLocationLoreEntry(catalog, locationString) {
             } else {
                 const labelNorm = normalizeDungeonLabel(row.label);
                 const labelArticleKey = canonicalDuplicateKey(row.label);
-                const leafFromPath = splitLocationSegments(row.path).slice(-1)[0] || '';
+                const leafFromPath = pathSegs.slice(-1)[0] || '';
                 const pathLeafNorm = normalizeDungeonLabel(leafFromPath);
+                const labelBaseNorm = normalizeDungeonLabel(locationTitleBaseName(row.label));
+                const labelBaseArticle = canonicalDuplicateKey(locationTitleBaseName(row.label));
+                const pathBaseNorm = normalizeDungeonLabel(locationTitleBaseName(leafFromPath));
                 if (
                     labelNorm === leafNorm
                     || (leafArticleKey && labelArticleKey === leafArticleKey)
                     || pathLeafNorm === leafNorm
                 ) {
                     rank = 200;
+                } else if (
+                    (labelBaseNorm && labelBaseNorm.length >= 3 && labelBaseNorm === leafNorm)
+                    || (labelBaseArticle && labelBaseArticle.length >= 3 && labelBaseArticle === leafArticleKey)
+                    || (pathBaseNorm && pathBaseNorm.length >= 3 && pathBaseNorm === leafNorm)
+                ) {
+                    rank = 180;
                 } else {
                     const keys = Array.isArray(row.keys) ? row.keys : [];
                     if (keys.some(key => normalizeDungeonLabel(key) === leafNorm)) {
@@ -265,7 +312,7 @@ export function findDirectChildLocations(catalog, parentRow) {
     if (!parentRow) return [];
     const locRows = (Array.isArray(catalog) ? catalog : []).filter(isActiveLocRow);
     const parentId = text(parentRow.id);
-    const parentPathSegs = splitLocationSegments(parentRow.path);
+    const parentPathSegs = splitLoreHierarchyPath(parentRow.path);
     const seen = new Set();
     const children = [];
 
@@ -275,7 +322,7 @@ export function findDirectChildLocations(catalog, parentRow) {
         if (parentId && text(row.parentId) === parentId) {
             isDirectChild = true;
         } else if (!text(row.parentId) && parentPathSegs.length) {
-            const rowSegs = splitLocationSegments(row.path);
+            const rowSegs = splitLoreHierarchyPath(row.path);
             if (
                 rowSegs.length === parentPathSegs.length + 1
                 && normalizedSegmentsEqual(rowSegs.slice(0, parentPathSegs.length), parentPathSegs)
@@ -293,6 +340,121 @@ export function findDirectChildLocations(catalog, parentRow) {
         const labelCmp = text(a.label).localeCompare(text(b.label));
         return labelCmp !== 0 ? labelCmp : text(a.id).localeCompare(text(b.id));
     });
+}
+
+function rowMatchesSegment(row, segment) {
+    const segNorm = normalizeDungeonLabel(segment);
+    const segArticle = canonicalDuplicateKey(segment);
+    if (!segNorm) return false;
+    const candidates = [
+        row.label,
+        locationTitleBaseName(row.label),
+        splitLoreHierarchyPath(row.path).slice(-1)[0] || '',
+        locationTitleBaseName(splitLoreHierarchyPath(row.path).slice(-1)[0] || ''),
+        ...(Array.isArray(row.keys) ? row.keys : []),
+    ].filter(Boolean);
+    return candidates.some((candidate) => {
+        const norm = normalizeDungeonLabel(candidate);
+        const article = canonicalDuplicateKey(candidate);
+        return norm === segNorm || (segArticle && article && article === segArticle);
+    });
+}
+
+/**
+ * Deterministically resolve the enclosing top-level Lorebook location and its map
+ * status (MAPPED vs UNMAPPED) from a Location footer breadcrumb and Lorebook hierarchy.
+ */
+export function resolveEnclosingLocationParent(catalog, locationString, mappedSites = null) {
+    const locRows = (Array.isArray(catalog) ? catalog : []).filter(isActiveLocRow);
+    const segments = splitLocationSegments(locationString);
+    if (!locRows.length || !segments.length) return null;
+
+    const byId = new Map(locRows.map(row => [row.id, row]));
+    const walkToTop = (startRow) => {
+        let cursor = startRow;
+        const seen = new Set();
+        while (cursor?.parentId && byId.has(cursor.parentId) && !seen.has(cursor.id)) {
+            seen.add(cursor.id);
+            cursor = byId.get(cursor.parentId);
+        }
+        return cursor;
+    };
+
+    const directMatch = resolveLocationLoreEntry(locRows, locationString);
+    let topRow = directMatch ? walkToTop(directMatch.row) : null;
+
+    // If the matched node has no parentId link, check earlier breadcrumb segments
+    // for an enclosing top-level Lorebook entry (e.g. street matched without parentId).
+    if (!topRow || (!topRow.parentId && directMatch && directMatch.row.id === topRow.id && directMatch.matchedDepth > 0)) {
+        const maxBroadIdx = directMatch ? directMatch.matchedDepth - 1 : segments.length - 1;
+        for (let i = maxBroadIdx; i >= 0; i--) {
+            const broader = resolveLocationLoreEntry(locRows, segments.slice(0, i + 1).join(', '));
+            if (broader?.row && broader.row.id !== topRow?.id) {
+                topRow = walkToTop(broader.row);
+                break;
+            }
+        }
+    }
+
+    if (!topRow) return null;
+
+    const mappedList = Array.isArray(mappedSites) ? mappedSites : Object.values(mappedSites || {});
+    const matchedSite = mappedList.find((site) => {
+        if (!site) return false;
+        if (site.entryId && site.entryId === topRow.id) return true;
+        return duplicateMatchesTarget(site.siteRoot, topRow.label)
+            || (topRow.path && duplicateMatchesTarget(site.siteRoot, topRow.path));
+    }) || null;
+    const isMapped = Boolean(topRow.hasMap || matchedSite);
+    const mapStatus = isMapped ? 'MAPPED' : 'UNMAPPED';
+    const mappedSite = matchedSite
+        ? {
+            entryId: matchedSite.entryId || topRow.id,
+            siteRoot: matchedSite.siteRoot || topRow.label || topRow.path,
+            kind: normalizeMapSiteKind(matchedSite.kind || matchedSite.document?.kind),
+        }
+        : (topRow.hasMap
+            ? {
+                entryId: topRow.id,
+                siteRoot: topRow.label || topRow.path,
+                kind: 'SETTLEMENT',
+            }
+            : null);
+
+    // Find which breadcrumb segment span belongs to the enclosing parent so trailing
+    // segments capture the party's current sub-location inside it.
+    let parentEndIdx = -1;
+    for (let i = 0; i < segments.length - 1; i++) {
+        if (rowMatchesSegment(topRow, `${segments[i]}, ${segments[i + 1]}`)) {
+            parentEndIdx = i + 1;
+            break;
+        }
+    }
+    if (parentEndIdx < 0) {
+        for (let i = 0; i < segments.length; i++) {
+            if (rowMatchesSegment(topRow, segments[i])) {
+                parentEndIdx = i;
+                break;
+            }
+        }
+    }
+
+    const currentSubLocation = parentEndIdx >= 0
+        ? segments.slice(parentEndIdx + 1).join(', ')
+        : (directMatch && topRow.id !== directMatch.row.id ? segments.slice(directMatch.matchedDepth).join(', ') : '');
+
+    return {
+        requestedLocation: text(locationString),
+        segments,
+        directMatch,
+        enclosingParent: topRow,
+        walkedUp: Boolean(directMatch && topRow.id !== directMatch.row.id),
+        mapStatus,
+        mappedSite,
+        childRows: findDirectChildLocations(locRows, topRow),
+        currentSubLocation,
+        leafSegment: segments.at(-1) || '',
+    };
 }
 
 /**
@@ -316,34 +478,76 @@ export function compactLocationSnippet(body, maxChars = STAGE_A_MAX_CHILD_SNIPPE
 }
 
 /**
- * Format the matched LOC and capped direct child LOC summaries for Stage A.
+ * Format the matched LOC, its capped direct child LOC summaries, and the resolved
+ * enclosing parent (MAPPED vs UNMAPPED) for Stage A classification.
  */
 export function formatStageALocationLoreTree(locTree) {
-    if (!locTree?.matched) return '';
-    const matched = locTree.matched;
-    const header = `Matched LOC: ${matched.label || matched.path || matched.id} (${matched.id})${matched.path ? ` | Path: ${matched.path}` : ''}${matched.hasMap ? ' [MAPPED]' : ''}`;
-    const lines = ['## CURRENT LOCATION LORE', header];
-    if (locTree.fellBack) {
-        lines.push(`Matched via breadcrumb fallback from "${text(locTree.requestedLocation)}" to parent segment "${text(locTree.matchedSegment)}".`);
-    }
-    if (text(matched.body)) {
-        lines.push(text(matched.body));
-    }
-    const children = Array.isArray(locTree.children) ? locTree.children : [];
-    const totalCount = Number.isFinite(locTree.totalChildCount) ? locTree.totalChildCount : children.length;
-    if (children.length) {
-        lines.push('', `### Direct Child Locations (${children.length} of ${totalCount})`);
-        for (const child of children) {
-            const snippet = text(child.snippet) || '(no summary)';
-            lines.push(`- ${child.label || child.id} (${child.id})${child.hasMap ? ' [MAPPED]' : ''}: ${snippet}`);
+    if (!locTree?.matched && !locTree?.enclosingParent) return '';
+    const lines = [];
+
+    if (locTree.matched) {
+        const matched = locTree.matched;
+        const statusTag = matched.hasMap ? 'MAPPED' : 'UNMAPPED';
+        const header = `Matched LOC: ${matched.label || matched.path || matched.id} (${matched.id})${matched.path ? ` | Path: ${matched.path}` : ''} | Map Status: ${statusTag}`;
+        lines.push('## CURRENT LOCATION LORE', header);
+        if (locTree.fellBack) {
+            lines.push(`Matched via breadcrumb fallback from "${text(locTree.requestedLocation)}" to segment "${text(locTree.matchedSegment)}".`);
         }
-        if ((locTree.omittedChildCount || 0) > 0) {
-            lines.push(`(+${locTree.omittedChildCount} more child locations omitted)`);
+        if (text(matched.body)) {
+            lines.push(text(matched.body));
         }
-    } else {
-        lines.push('', '### Direct Child Locations', '- None recorded in lorebook.');
+        const children = Array.isArray(locTree.children) ? locTree.children : [];
+        const totalCount = Number.isFinite(locTree.totalChildCount) ? locTree.totalChildCount : children.length;
+        if (children.length) {
+            lines.push('', `### Direct Child Locations (${children.length} of ${totalCount})`);
+            for (const child of children) {
+                const snippet = text(child.snippet) || '(no summary)';
+                lines.push(`- ${child.label || child.id} (${child.id})${child.hasMap ? ' [MAPPED]' : ''}: ${snippet}`);
+            }
+            if ((locTree.omittedChildCount || 0) > 0) {
+                lines.push(`(+${locTree.omittedChildCount} more child locations omitted)`);
+            }
+        } else {
+            lines.push('', '### Direct Child Locations', '- None recorded in lorebook.');
+        }
     }
-    return lines.join('\n');
+
+    const parent = locTree.enclosingParent;
+    if (parent) {
+        const sameAsMatched = Boolean(locTree.matched && locTree.matched.id === parent.id);
+        lines.push(
+            '',
+            '## ENCLOSING PARENT LOCATION',
+            `Parent Entry: ${parent.label || parent.path || parent.id} (${parent.id})`,
+            `Map Status: ${parent.mapStatus}${parent.mapStatus === 'MAPPED' && parent.mappedSite ? ` | Existing Mapped Site: "${parent.mappedSite.siteRoot}" (${parent.mappedSite.kind})` : ' — NO MAP ATTACHED YET'}`,
+            `Current Sub-Location Inside Parent: ${text(parent.currentSubLocation) || '(at parent level)'}`,
+        );
+        if (!sameAsMatched && text(parent.body)) {
+            lines.push('', text(parent.body));
+        }
+        if (!sameAsMatched) {
+            const pChildren = Array.isArray(parent.children) ? parent.children : [];
+            const pTotal = Number.isFinite(parent.totalChildCount) ? parent.totalChildCount : pChildren.length;
+            if (pChildren.length) {
+                lines.push('', `### Parent Child Locations (${pChildren.length} of ${pTotal})`);
+                for (const child of pChildren) {
+                    const snippet = text(child.snippet) || '(no summary)';
+                    lines.push(`- ${child.label || child.id} (${child.id})${child.hasMap ? ' [MAPPED]' : ''}: ${snippet}`);
+                }
+                if ((parent.omittedChildCount || 0) > 0) {
+                    lines.push(`(+${parent.omittedChildCount} more child locations omitted)`);
+                }
+            }
+        }
+        if (parent.mapStatus === 'UNMAPPED') {
+            lines.push(
+                '',
+                `PARENT PROMOTION RULE: "${parent.label}" (${parent.id}) is currently UNMAPPED. If the leaf ("${text(parent.leafSegment) || 'current stop'}") is a minor/single-room sub-location inside this qualifying parent settlement/site rather than a standalone multi-room complex, do NOT return NO_OP — emit CREATE_MAP targeting site "${parent.label}" with targetEntryId "${parent.id}" and parentPromoted: true.`,
+            );
+        }
+    }
+
+    return lines.join('\n').trim();
 }
 
 /**
@@ -529,7 +733,7 @@ export function composeMapAgentClassifierUserPrompt({
     return sections.join('\n');
 }
 
-function normalizeCreateSpec(raw) {
+function normalizeCreateSpec(raw, envelope = {}) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const kind = normalizeMapSiteKind(raw.kind);
     const scaleRaw = text(raw.scale || 'MEDIUM').toUpperCase();
@@ -541,6 +745,8 @@ function normalizeCreateSpec(raw) {
     const include = kind === 'SETTLEMENT' && Array.isArray(raw.include)
         ? [...new Set(raw.include.map(item => text(item)).filter(Boolean))]
         : [];
+    const targetEntryId = text(raw.targetEntryId || raw.target_entry_id || envelope.targetEntryId);
+    const parentPromoted = Boolean(raw.parentPromoted || raw.parent_promoted || envelope.parentPromoted);
     return {
         site: text(raw.site),
         entrance: text(raw.entrance),
@@ -551,6 +757,8 @@ function normalizeCreateSpec(raw) {
         brief_description: text(raw.brief_description || raw.briefDescription),
         attachTo: attach && attach.site && attach.cell ? attach : null,
         include,
+        ...(targetEntryId ? { targetEntryId } : {}),
+        ...(parentPromoted ? { parentPromoted: true } : {}),
     };
 }
 
@@ -590,7 +798,7 @@ export function parseMapAgentClassification(rawText) {
         : (Array.isArray(obj.creates)
             ? obj.creates[0]
             : (Array.isArray(obj.targets) ? obj.targets[0] : (obj.create || obj.target || obj)));
-    const create = normalizeCreateSpec(rawCreate);
+    const create = normalizeCreateSpec(rawCreate, obj);
     if (!create || !create.site) {
         return {
             ok: false,
@@ -673,6 +881,7 @@ export function buildLockedTurn1CanonPrompt(basePrompt, {
     currentFooter = '',
     site = '',
     entrance = '',
+    parentPromotion = null,
 } = {}) {
     const base = text(basePrompt);
     if (base.includes('LOCKED TURN 1 CANON')) return base;
@@ -684,6 +893,17 @@ export function buildLockedTurn1CanonPrompt(basePrompt, {
         '- Treat every room, entrance, exit, NPC/creature, object, and the player\'s current position already narrated in Turn 1 below as LOCKED ROOM 1 CANON. Do not contradict, rename, or omit them.',
         '- Mark already-entered Turn-1 room(s) as VISITED and already-perceived entities/objects as KNOWN; generate the unexplored rooms, passages, secrets, and threats behind them as UNREVEALED.',
     ];
+    if (parentPromotion) {
+        const subLoc = text(parentPromotion.currentSubLocation);
+        const leaf = text(parentPromotion.leafSegment);
+        const childList = Array.isArray(parentPromotion.childLocations) && parentPromotion.childLocations.length
+            ? parentPromotion.childLocations.join(', ')
+            : '(none)';
+        parts.push(
+            `- PARENT-PROMOTED SETTLEMENT SEEDING: Generate the full settlement map for "${text(parentPromotion.label)}" incorporating its established child locations (${childList}).`,
+            `- Keep "${text(entrance)}" VISITED as the current district/street, and seat the party's current sub-location (${subLoc || leaf || 'current stop'}${leaf ? `; leaf BUILDING "${leaf}" with notEntered:false` : ''}) with Turn-1 perceived fixtures marked KNOWN.`,
+        );
+    }
     if (text(playerMessage)) {
         parts.push(`- Turn 1 Player Action: ${text(playerMessage).slice(0, 600)}`);
     }

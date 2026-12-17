@@ -1628,6 +1628,17 @@ function locationPathMatchScore(location, siteRoot) {
         const score = { depth: siteSegments.length, endIndex: start + siteSegments.length - 1 };
         if (!best || score.depth > best.depth || (score.depth === best.depth && score.endIndex > best.endIndex)) best = score;
     }
+    const rawSiteRoot = String(siteRoot || '');
+    if (!best && !rawSiteRoot.includes('::') && rawSiteRoot.includes(',') && siteSegments.length === 2) {
+        const baseName = siteSegments[0];
+        if (normalizeDungeonLabel(baseName).length >= 3) {
+            for (let start = 0; start < locationSegments.length; start++) {
+                if (!dungeonSiteRootsMatch(locationSegments[start], baseName)) continue;
+                const score = { depth: 1, endIndex: start };
+                if (!best || score.endIndex > best.endIndex) best = score;
+            }
+        }
+    }
     return best;
 }
 

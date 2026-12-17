@@ -184,6 +184,7 @@ export function prepareArchitectMap({
     settings = {},
     inspected,
     includeManifest = [],
+    targetEntryId = '',
 }) {
     const requestedSite = text(siteRoot);
     const site = text(hostContext?.peerSite || requestedSite);
@@ -194,7 +195,12 @@ export function prepareArchitectMap({
     if (matchingRoots.length > 1) throw new MultihogStateError('The requested map name is ambiguous.', 'MAP_SITE_AMBIGUOUS', 409);
     const hostBook = hostContext ? Object.entries(allBooks).find(([name, book]) =>
         findEntryByReference(name, book.entries, hostContext.hostEntryId))?.[0] : null;
-    const bookName = matchingRoots[0]?.bookName || hostBook || snapshot.bookName;
+    const explicitTargetMatch = !hostContext && text(targetEntryId)
+        ? Object.entries(allBooks)
+            .map(([name, book]) => ({ name, hit: findEntryByReference(name, book.entries, text(targetEntryId)) }))
+            .find(item => item.hit)
+        : null;
+    const bookName = matchingRoots[0]?.bookName || explicitTargetMatch?.name || hostBook || snapshot.bookName;
     if (!requestedSite || !site) throw new Error('Map Architect requires an exact site root.');
     if (hostContext && Number(hostContext.peerDepth) > MAX_HOSTED_MAP_DEPTH) {
         throw new Error(`Nested maps are limited to ${MAX_HOSTED_MAP_DEPTH} mapped levels.`);
@@ -216,7 +222,8 @@ export function prepareArchitectMap({
         }
     }
 
-    let rootEntry = findArchitectMapEntry(bookName, bookData.entries, site, requestedSite, hostContext, mapsByEntryId, snapshot.parentIdsByEntryId);
+    let rootEntry = explicitTargetMatch?.hit?.entry
+        || findArchitectMapEntry(bookName, bookData.entries, site, requestedSite, hostContext, mapsByEntryId, snapshot.parentIdsByEntryId);
     const existingSite = rootEntry ? mapsByEntryId.get(getEntryReference(bookName, rootEntry.uid, rootEntry)) : null;
     if (existingSite && !hostContext) {
         if (includeManifest.length) throw new Error('include[] cannot modify an existing settlement map.');

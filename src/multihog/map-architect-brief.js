@@ -130,6 +130,7 @@ export async function synthesizePostTurnCreateBrief({
     createSpec,
     hydrated,
     turnInfo,
+    parentPromotion = null,
     manualInstruction = '',
     provider,
     directories,
@@ -165,6 +166,14 @@ export async function synthesizePostTurnCreateBrief({
         'TRIGGERING TURN (LOCKED TURN 1 CANON SOURCE)',
         `PLAYER: ${briefText(turnInfo?.playerMessage) || '(none)'}`,
         `NARRATOR: ${briefText(turnInfo?.narratorMessage) || '(none)'}`,
+        ...(parentPromotion ? [
+            '',
+            'PARENT-PROMOTED SETTLEMENT SEEDING',
+            `Promoted Parent Entry: ${briefText(parentPromotion.label)} (${briefText(parentPromotion.entryId)})`,
+            `Known Child Locations: ${Array.isArray(parentPromotion.childLocations) && parentPromotion.childLocations.length ? parentPromotion.childLocations.join(', ') : '(none)'}`,
+            `Party Current Sub-Location: ${briefText(parentPromotion.currentSubLocation) || briefText(parentPromotion.leafSegment) || '(at parent level)'}`,
+            'Use the party\'s current street/district (not a single room) as "entrance", incorporate established child locations as districts/landmarks, and instruct seating the party\'s current sub-location/building as KNOWN with notEntered:false.',
+        ] : []),
         ...(briefText(manualInstruction)
             ? ['', 'DIRECT USER INSTRUCTION', briefText(manualInstruction)]
             : []),

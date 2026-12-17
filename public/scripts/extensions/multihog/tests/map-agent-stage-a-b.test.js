@@ -395,9 +395,9 @@ describe('Map Agent Stage A LOC tree and Stage B lazy context hydration', () => 
         expect(fallbackTree.formatted).toContain('Matched via breadcrumb fallback');
         expect(fallbackTree.formatted).toContain('Multi-chamber flooded aqueduct vault');
         expect(fallbackTree.formatted).not.toContain('Skeleton Annex');
-        // Never reads the whole catalog (25+ entries); reads only Riverton + 1 visible child.
+        // Never reads the whole catalog (25+ entries); reads only Riverton, enclosing parent, and 1 visible child.
         expect(readSpy).toHaveBeenCalledWith(expect.arrayContaining([fallbackTree.matched.id]));
-        expect(readSpy.mock.calls[0][0].length).toBe(2);
+        expect(readSpy.mock.calls[0][0].length).toBeLessThanOrEqual(3);
 
         readSpy.mockClear();
 
