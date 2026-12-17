@@ -14,7 +14,7 @@ import { testExtensionSettings } from './setup.js';
 import { DEFAULT_STOCK_PROMPTS } from '../constants.js';
 import { rendererSettings } from './renderer-fixture-state.js';
 import { hydrateRuntimeView } from '../src/state/state-hydration.js';
-import { buildDefaultSettings } from '../src/state/defaults.js';
+import { buildDefaultSettings, FULL_REVIEW_STATE_SYSTEM_PROMPT } from '../src/state/defaults.js';
 import { readFileSync } from 'node:fs';
 
 beforeEach(() => {
@@ -80,6 +80,13 @@ describe('module instruction builders', () => {
             'Dual Strike (When both a primary-hand and offhand attack hit the same target in one turn, deal +1d6 Piercing damage; 2/2)',
         );
         expect(DEFAULT_STOCK_PROMPTS.combat).not.toContain('2/2 per combat');
+    });
+
+    it('forbids bundling multiple enemies or allies into one COMBAT entry', () => {
+        expect(DEFAULT_STOCK_PROMPTS.combat).toContain('ONE ENTRY PER COMBATANT (NEVER BUNDLE)');
+        expect(DEFAULT_STOCK_PROMPTS.combat).toContain('Info: each');
+        expect(buildDefaultSettings().systemPromptTemplate).toContain('never bundle multiple creatures into one entry');
+        expect(FULL_REVIEW_STATE_SYSTEM_PROMPT).toContain('never bundle multiple creatures into one entry');
     });
 
     it('buildNpcInstruction includes CORE_FORMAT and {{user}} rules', () => {

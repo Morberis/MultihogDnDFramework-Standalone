@@ -220,12 +220,14 @@ Status: Dead
         expect(instructions).toContain(customCombatPrompt);
         expect(instructions).toContain('DEFEATED COMBATANTS: Mark defeated enemies as Status: Defeated. Do not omit them from the memo.');
         expect(instructions).toContain('COMBAT SIDES: Group combatants under ENEMIES: and NON-PARTY ALLIES: headers');
+        expect(instructions).toContain('ONE ENTRY PER COMBATANT (NEVER BUNDLE)');
         expect(instructions).toContain('Never put any [PARTY] member in [COMBAT].');
 
         settings.stockPrompts.combat = 'Group combatants under ENEMIES: and ALLIES:.';
         const migratedInstructions = buildModulesInstructionText(settings);
         expect(migratedInstructions).toContain('Group combatants under ENEMIES: and ALLIES:.');
         expect(migratedInstructions).toContain('COMBAT SIDES: Group combatants under ENEMIES: and NON-PARTY ALLIES: headers');
+        expect(migratedInstructions).toContain('ONE ENTRY PER COMBATANT (NEVER BUNDLE)');
     });
 
     it('keeps the UI archive across rounds, removes revived names, and clears it at END_COMBAT', () => {

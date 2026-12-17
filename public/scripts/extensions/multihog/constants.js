@@ -121,7 +121,7 @@ Track turn order on a single Initiative/Turn Order: line directly beneath COMBAT
 
 Group combatant stat blocks under ENEMIES: and NON-PARTY ALLIES: headers, with ENEMIES first. NON-PARTY ALLIES means exactly that: allied combatants who are NOT listed in [PARTY]. Always include both headers when non-party allies are present. If there are no non-party allies, include ENEMIES: only.
 
-Output fields in this exact order for every combatant. Choose MARTIAL or CASTER Att/def + Spells rules below — never mix styles on the same combatant.
+Output one separate stat block per individual combatant (never bundle multiple enemies or allies into a single block) using the fields in this exact order. Choose MARTIAL or CASTER Att/def + Spells rules below — never mix styles on the same combatant.
 
 COMBAT ROUND X
 Initiative/Turn Order: CombatantA (20) -> CombatantB (14) -> PartyMember (9) -> CombatantC (4)
@@ -179,6 +179,7 @@ Other: Elite Tier, Dual-Wielder
 Status: Healthy
 
 Rules:
+- ONE ENTRY PER COMBATANT (NEVER BUNDLE): Output a separate, individual stat block for every single enemy and non-party ally — NEVER bundle, group, or summarize multiple creatures into one block (e.g., NEVER write "Goblin Raiders Three–Six (4)", "Goblins (x3)", "Bandits 1–4", or "Info: each"). Give each individual creature its own named/numbered block (e.g., "Goblin Raider Three", "Goblin Raider Four") with its own HP, status, and stats, and list each one individually on the Initiative/Turn Order: line.
 - Initiative/Turn Order: When combat begins, record all active combatants (including [PARTY] members) on the Initiative/Turn Order: line in strict descending order (highest roll first). Do NOT put Initiative values inside Other:. When a combatant is defeated or leaves combat, remove them from the turn order. If reinforcements join mid-fight, insert them in descending order.
 - Pre-calculate Spell Atk, Spell DC, and weapon bonuses when the enemy is first declared; use listed values directly — do not invent or re-derive mid-fight.
 - Martial: weapon Attack is the primary threat. Never output Spells:.
