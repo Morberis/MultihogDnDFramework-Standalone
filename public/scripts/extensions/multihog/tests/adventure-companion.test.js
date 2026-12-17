@@ -253,6 +253,7 @@ describe('Companion message edit and delete controls', () => {
             ['#rt-header-face-tracker', new StubHtmlElement('div', { id: 'rt-header-face-tracker' })],
             ['#rt-header-face-agent', new StubHtmlElement('div', { id: 'rt-header-face-agent' })],
             ['#companion-stream-controls', new StubHtmlElement('div', { id: 'companion-stream-controls', classes: ['companion-stream-controls', 'hidden'] })],
+            ['#companion-thinking-container', new StubHtmlElement('div', { id: 'companion-thinking-container', classes: ['companion-thinking-indicator', 'hidden'] })],
             ['#companion-cancel-btn', new StubButtonElement({ id: 'companion-cancel-btn', classes: ['companion-cancel-btn'] })],
             ['#companion-error-container', new StubHtmlElement('div', { id: 'companion-error-container', classes: ['companion-thinking-indicator', 'is-error', 'hidden'] })],
             ['#rt-tutorial-messages', messagesBox],
@@ -574,6 +575,14 @@ describe('Companion message edit and delete controls', () => {
         const dom = createCompanionDomFixture();
         const controls = dom.panel.querySelector('#companion-stream-controls');
         const cancelBtn = dom.panel.querySelector('#companion-cancel-btn');
+        const thinking = dom.panel.querySelector('#companion-thinking-container');
+        let receive, paint;
+        vi.stubGlobal('EventSource', class {
+            addEventListener(_type, listener) { receive = listener; }
+            close() {}
+        });
+        vi.stubGlobal('requestAnimationFrame', callback => { paint = callback; return 1; });
+        vi.stubGlobal('cancelAnimationFrame', vi.fn());
         let aborted = false;
         vi.stubGlobal('fetch', vi.fn(async (url) => {
             if (url === '/csrf-token') return Response.json({ token: 'companion-token' });
@@ -595,6 +604,13 @@ describe('Companion message edit and delete controls', () => {
 
         await vi.waitFor(() => expect(controls.classList.contains('hidden')).toBe(false));
         expect(dom.panel.querySelector('#companion-stream-controls')).toBe(controls);
+        expect(thinking.classList.contains('hidden')).toBe(true);
+        receive({ data: JSON.stringify({ reasoning: true, content: '' }) });
+        paint();
+        expect(thinking.classList.contains('hidden')).toBe(false);
+        receive({ data: JSON.stringify({ reasoning: false, content: 'Hello' }) });
+        paint();
+        expect(thinking.classList.contains('hidden')).toBe(true);
 
         cancelBtn.dispatch('click');
         await vi.waitFor(() => expect(aborted).toBe(true));

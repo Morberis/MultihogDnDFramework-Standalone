@@ -68,6 +68,9 @@ export async function executeCompanionStep({ repository, chats, run, provider, r
         output = redactSecrets(await collectUtilityOutput(provider, {
             ...request,
             messages: [...run.messages, ...conversation, ...correction],
+            onReasoningStart: () => repository.publishCompanionStream({
+                runId: run.id, leaseToken: run.leaseToken, reasoning: true,
+            }),
             onTextDelta: (_delta, content) => repository.publishCompanionStream({
                 runId: run.id, leaseToken: run.leaseToken, content: redactSecrets(content, secrets),
             }),

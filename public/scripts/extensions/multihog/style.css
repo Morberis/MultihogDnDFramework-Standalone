@@ -1264,6 +1264,55 @@
     margin: 0 0 4px;
 }
 
+.companion-thinking-indicator {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 14px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 24px;
+    background: rgba(24, 25, 32, 0.75);
+    color: #b0b3c0;
+    font-size: 13px;
+    user-select: none;
+}
+
+.companion-thinking-indicator.hidden {
+    display: none;
+}
+
+.companion-thinking-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.companion-thinking-dots .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #10b981;
+    box-shadow: 0 0 4px rgba(16, 185, 129, 0.4);
+    animation: mhCompanionDotPulse 1.4s infinite ease-in-out both;
+}
+
+.companion-thinking-dots .dot:nth-child(1) { animation-delay: -0.32s; }
+.companion-thinking-dots .dot:nth-child(2) { animation-delay: -0.16s; }
+
+@keyframes mhCompanionDotPulse {
+    0%, 80%, 100% { transform: scale(0.6); opacity: 0.4; }
+    40% { transform: scale(1.1); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .companion-thinking-dots .dot { animation: none; }
+}
+
+.companion-thinking-text {
+    font-weight: 500;
+    letter-spacing: 0.2px;
+}
+
 .companion-stream-controls.hidden,
 .companion-status-indicator.hidden {
     display: none;

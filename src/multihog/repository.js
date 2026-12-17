@@ -2151,26 +2151,26 @@ export class MultihogRepository {
         if (!row) throw new MultihogStateError('Utility generation run not found.', 'UTILITY_RUN_NOT_FOUND', 404);
         const run = { ...utilityRow(row), providerAccounting: readProviderAccounting(this.database, 'utility', row.id) };
         if (row.caller_id === 'companion-turn' && ['queued', 'running'].includes(row.status)) {
-            const content = this.readCompanionStream(row.id);
-            if (content) run.stream = { content };
+            const stream = this.readCompanionStream(row.id);
+            if (stream) run.stream = stream;
         } else {
             this.companionStreams.delete(row.id);
         }
         return run;
     }
 
-    publishCompanionStream({ runId, leaseToken, content }) {
+    publishCompanionStream({ runId, leaseToken, content, reasoning = false }) {
         const row = this.database.prepare('SELECT caller_id, status, lease_token FROM multihog_utility_runs WHERE id = ?')
             .get(String(runId || ''));
         if (row?.caller_id !== 'companion-turn' || row.status !== 'running' || row.lease_token !== leaseToken) return;
         const text = String(content || '');
-        this.companionStreams.set(String(runId), Buffer.byteLength(text) <= 256 * 1024
-            ? text : text.slice(-256 * 1024));
+        this.companionStreams.set(String(runId), { reasoning: Boolean(reasoning && !text),
+            content: Buffer.byteLength(text) <= 256 * 1024 ? text : text.slice(-256 * 1024) });
         while (this.companionStreams.size > 32) this.companionStreams.delete(this.companionStreams.keys().next().value);
     }
 
     readCompanionStream(runId) {
-        return this.companionStreams.get(runId) || '';
+        return this.companionStreams.get(runId) || null;
     }
 
     recordProviderAccounting(context, event) {

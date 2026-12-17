@@ -15,7 +15,7 @@ import { readStateComponent, commitGlobalValues, commitCampaignValues, refreshDa
 const MAX_TRANSCRIPT_MESSAGES = 100;
 const MAX_TRANSCRIPT_BYTES = 512 * 1024;
 
-const SHELL_VERSION = '10';
+const SHELL_VERSION = '11';
 const DETACHED_CHAT_KEY = 'rpg_tracker_adventure_companion_detached';
 const DETACHED_CHAT_GEO_KEY = 'rpg_tracker_geometry_adventure_companion';
 const CHAT_OPEN_KEY = 'rpg_tracker_adventure_companion_open';
@@ -561,6 +561,10 @@ function ensureChatShell(panel) {
         <div class="rt-tutorial-messages" id="rt-tutorial-messages" role="log" aria-live="polite">
             <div class="rt-tutorial-transcript" id="rt-tutorial-transcript"></div>
             <div class="companion-stream-controls hidden" id="companion-stream-controls">
+                <div class="companion-thinking-indicator hidden" id="companion-thinking-container" role="status" aria-live="polite">
+                    <div class="companion-thinking-dots" aria-hidden="true"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+                    <span class="companion-thinking-text">Adventure Companion is thinking...</span>
+                </div>
                 <button type="button" class="companion-cancel-btn" id="companion-cancel-btn" title="Cancel generation">
                     <svg class="cancel-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -681,6 +685,13 @@ function renderStreamingReply(text) {
     body.dataset.streamedText = content;
     body.innerHTML = formatBotHtml(content);
     box.scrollTop = box.scrollHeight;
+}
+
+function renderCompanionPreview(stream) {
+    const content = stream?.content || '';
+    const thinking = chatUiRoot()?.querySelector('#companion-thinking-container');
+    thinking?.classList?.toggle('hidden', !(stream?.reasoning && !content));
+    renderStreamingReply(content);
 }
 
 /** Mobile keyboards obscure most of the CHAT panel, so only autofocus on desktop. */
@@ -1177,7 +1188,7 @@ function session() {
             renderTranscript();
         },
         adoptGeneration: observeQueuedGeneration,
-        view: { onPreview: renderStreamingReply, onStatus(run, error, preview) {
+        view: { onPreview: renderCompanionPreview, onStatus(run, error, preview) {
             const pending = !!(run && !['succeeded', 'cancelled'].includes(run.status));
             const isFailed = !error && run?.status === 'failed';
             const isWorking = pending && !isFailed && !error;
@@ -1187,7 +1198,7 @@ function session() {
             const controls = root.querySelector('#companion-stream-controls');
             const errorBox = root.querySelector('#companion-error-container');
             controls?.classList?.toggle('hidden', !isWorking);
-            renderStreamingReply(isWorking ? preview ?? run?.stream?.content : '');
+            renderCompanionPreview(isWorking ? preview ?? run?.stream : null);
             if (!errorBox) return;
             if (!error && !isFailed) {
                 errorBox.classList?.add('hidden');

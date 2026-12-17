@@ -6,6 +6,19 @@ const tool = { type: 'tool_call', id: 'call-1', name: 'lookup', arguments: '{"id
 const declared = { tools: [{ type: 'function', function: { name: 'lookup' } }] };
 
 describe('bounded completed utility output', () => {
+    test('signals initial reasoning once without sending its text to the preview', async () => {
+        const events = [];
+        await collectUtilityOutput(provider([
+            { type: 'reasoning', text: 'private' }, { type: 'reasoning', text: ' thought' },
+            { type: 'delta', text: 'Hello' }, { type: 'reasoning', text: ' later' },
+            { type: 'delta', text: ' world' }, { type: 'done' },
+        ]), {
+            onReasoningStart: () => events.push('thinking'),
+            onTextDelta: (_delta, content) => events.push(content),
+        });
+        expect(events).toEqual(['thinking', 'Hello', 'Hello world']);
+    });
+
     test('retains completed prose and reasoning verbatim', async () => {
         expect(await collectUtilityOutput(provider([
             { type: 'delta', text: '{{user}}' }, { type: 'reasoning', text: 'thinking' }, { type: 'done' },
