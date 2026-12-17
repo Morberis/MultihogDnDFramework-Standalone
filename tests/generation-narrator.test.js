@@ -727,24 +727,29 @@ describe('server-owned Narrator execution', () => {
         expect(JSON.stringify(run)).not.toContain(SECRET);
     });
 
-    test('executes first-party tools server-side and continues the Narrator loop', async () => {
+    test('executes first-party tools server-side and excludes CreateAreaMap from Narrator tools', async () => {
         const queued = queue();
         queuedRunId = queued.runId;
         const capture = {};
         const worker = coordinator(scriptedProvider((_request, round) => (
             round === 0
-                ? [{ type: 'tool_call', id: 'map-1', name: 'CreateAreaMap', arguments: '{"name":"Hall"}' }, { type: 'done' }]
-                : [{ type: 'delta', text: 'The hall is mapped.' }, { type: 'done' }]
+                ? [{ type: 'tool_call', id: 'tool-1', name: 'CustomNarratorTool', arguments: '{"name":"Hall"}' }, { type: 'done' }]
+                : [{ type: 'delta', text: 'The hall is noted.' }, { type: 'done' }]
         ), capture), {
             tools: {
                 CreateAreaMap: {
-                    execute: async args => ({ created: args.name }),
+                    execute: async () => { throw new Error('CreateAreaMap must never be bound to Narrator'); },
+                },
+                CustomNarratorTool: {
+                    execute: async args => ({ noted: args.name }),
                 },
             },
         });
         await worker.waitForIdle();
+        expect(capture.requests[0].tools.some(item => item.function?.name === 'CreateAreaMap')).toBe(false);
+        expect(capture.requests[0].tools.some(item => item.function?.name === 'CustomNarratorTool')).toBe(true);
         expect(capture.requests[1].messages.some(message => message.role === 'tool')).toBe(true);
-        expect(chats.getChat(chat.chatId).messages.at(-1).mes).toBe('The hall is mapped.');
+        expect(chats.getChat(chat.chatId).messages.at(-1).mes).toBe('The hall is noted.');
         expect(serializedAuthority()).not.toContain(SECRET);
     });
 

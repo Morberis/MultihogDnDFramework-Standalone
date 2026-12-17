@@ -482,6 +482,8 @@ describe('Create Adventure routing, call estimates, and world-context isolation'
         });
 
         expect(prompt).toContain('STARTING LEVEL: 1 (mandatory — the character MUST be exactly Level 1');
+        expect(prompt).toContain('HD = character level');
+        expect(prompt).toContain('dX (1/1)');
         expect(prompt).toContain('WORLD & SCENARIO CONTEXT');
         expect(prompt).toContain('never override the starting level'.toLowerCase().replace('never', 'NEVER'));
 
@@ -495,6 +497,16 @@ describe('Create Adventure routing, call estimates, and world-context isolation'
             worldContext: 'Level 18 dragon citadel.',
         });
         expect(explicit.prompt).toContain('STARTING LEVEL: 5');
+        expect(explicit.prompt).toContain('HD = character level');
+        expect(explicit.prompt).toContain('dX (5/5)');
+
+        const noLevelPrompt = buildCharacterGenerationPrompt({
+            genre: 'fantasy',
+            classRaw: 'Ranger',
+            level: null,
+            gearTier: 'auto',
+        }).prompt;
+        expect(noLevelPrompt).not.toContain('HD = character level');
     });
 
     it('builds bounded character world context and one-time opening instructions', () => {

@@ -908,7 +908,7 @@ export function getServerArchitectReferences({ identity = getChatIdentity(), hea
         loadToken: identity.loadToken, mutationId: generateUuid() }, { headers, fetchImpl });
 }
 
-async function startServerManualTask(queueUrl, { profileId, expectedProfileRevision, options = {},
+async function startServerManualTask(queueUrl, { profileId, expectedProfileRevision, agentProfileIds = {}, options = {},
     mutationId = generateUuid(), headers = {}, fetchImpl = globalThis.fetch,
     eventSourceFactory = defaultEventSourceFactory, pollIntervalMs = 250, barrierPollIntervalMs = 500,
     signal = getChatViewSignal() } = {}) {
@@ -916,7 +916,9 @@ async function startServerManualTask(queueUrl, { profileId, expectedProfileRevis
     if (!canStartServerGeneration(identity)) throw Object.assign(new Error('A loaded chat is required to run the agent.'),
         { code: 'LOAD_TOKEN_REQUIRED' });
     const body = { chatId: identity.chatId, expectedRevision: identity.revision, loadToken: identity.loadToken,
-        mutationId, profileId, expectedProfileRevision, options: structuredClone(options) };
+        mutationId, profileId, expectedProfileRevision,
+        ...(Object.keys(asObject(agentProfileIds)).length ? { agentProfileIds: structuredClone(agentProfileIds) } : {}),
+        options: structuredClone(options) };
     await flushNativeSettingsSource();
     assertBarrierTarget(body, signal);
     let queued;

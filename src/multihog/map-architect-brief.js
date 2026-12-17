@@ -1,6 +1,11 @@
 import { DEFAULT_MAP_ARCHITECT_BRIEF_SYSTEM_PROMPT } from '../../public/scripts/extensions/multihog/map-architect-prompt.js';
 import { parseMapArchitectResponse } from '../../public/scripts/extensions/multihog/map-architect-parser.js';
-import { splitLocationSegments } from '../../public/scripts/extensions/multihog/dungeon-reality.js';
+import {
+    defaultMapSiteThreat,
+    normalizeMapSiteKind,
+    normalizeMapSiteThreat,
+    splitLocationSegments,
+} from '../../public/scripts/extensions/multihog/dungeon-reality.js';
 import { collectModelText } from './model-text.js';
 import { generationProfileFor } from './generation-profile-selection.js';
 import { resolveProviderEndpoint, resolveGenerationSecrets, redactSecrets } from './provider-dispatch.js';
@@ -111,4 +116,130 @@ Do not include the site name in keywords. Output only the JSON object.`;
             error.code === 'INVALID_AGENT_OPTIONS' ? 'MAP_ARCHITECT_BRIEF_INVALID' : error.code || 'MAP_ARCHITECT_BRIEF_FAILED',
             error.code === 'INVALID_AGENT_OPTIONS' ? 502 : error.status || 502);
     }
+}
+
+function briefText(value) {
+    return String(value || '').trim();
+}
+
+/**
+ * Stage B brief synthesis: invoked ONLY when Stage A returns lean CREATE_MAP escalation
+ * metadata (without full entrance/prompt/brief_description), using the hydrated dossier.
+ */
+export async function synthesizePostTurnCreateBrief({
+    createSpec,
+    hydrated,
+    turnInfo,
+    manualInstruction = '',
+    provider,
+    directories,
+    readSecret,
+    run,
+    job,
+    signal,
+}) {
+    const profile = generationProfileFor(run, 'map-architect');
+    resolveProviderEndpoint(profile);
+    const secrets = resolveGenerationSecrets(directories, profile.secretRefs, { readSecret });
+
+    const lockedKind = normalizeMapSiteKind(createSpec?.kind);
+    const lockedSite = briefText(createSpec?.site);
+    const attachText = createSpec?.attachTo
+        ? JSON.stringify(createSpec.attachTo)
+        : 'null';
+    const includeText = Array.isArray(createSpec?.include) && createSpec.include.length
+        ? JSON.stringify(createSpec.include)
+        : '[]';
+
+    const userPrompt = [
+        'FILL CREATE_AREA_MAP FIELDS FOR POST-TURN MAP GENERATION',
+        `Exact site root (locked, copy character-for-character): ${lockedSite}`,
+        `Locked kind: ${lockedKind}`,
+        `Attachment target: ${attachText}`,
+        `Absorbed peers (include[]): ${includeText}`,
+        '',
+        'LOCATION FOOTERS',
+        `Previous footer: ${briefText(turnInfo?.previousFooter) || '(none)'}`,
+        `Current footer: ${briefText(turnInfo?.currentFooter) || '(none)'}`,
+        '',
+        'TRIGGERING TURN (LOCKED TURN 1 CANON SOURCE)',
+        `PLAYER: ${briefText(turnInfo?.playerMessage) || '(none)'}`,
+        `NARRATOR: ${briefText(turnInfo?.narratorMessage) || '(none)'}`,
+        ...(briefText(manualInstruction)
+            ? ['', 'DIRECT USER INSTRUCTION', briefText(manualInstruction)]
+            : []),
+        '',
+        hydrated?.formattedDossier || 'HYDRATED CAMPAIGN DOSSIER (STAGE B)\n(No additional campaign context.)',
+        '',
+        'Infer entrance, scale, threat, prompt, brief_description, and optional keywords matching the locked site and kind.',
+        'LOCKED TURN 1 CANON: In prompt, explicitly preserve every room, entrance, exit, NPC/creature, object, and the player\'s current position narrated in the triggering turn as locked Room 1 canon, while guiding unexplored areas and hidden threats behind it.',
+        'Do not retitle the locked site root. Output only the JSON object.',
+    ].join('\n');
+
+    let raw = '';
+    try {
+        raw = await collectModelText(provider, {
+            purpose: 'map-architect:brief',
+            runId: run.id,
+            jobId: job.id,
+            signal,
+            profile: {
+                ...profile,
+                config: {
+                    ...profile.config,
+                    stream: true,
+                    max_tokens: Math.min(4000, Math.max(1000, Number(profile.config?.max_tokens) || 4000)),
+                },
+            },
+            secrets,
+            messages: [
+                { role: 'system', content: DEFAULT_MAP_ARCHITECT_BRIEF_SYSTEM_PROMPT },
+                { role: 'user', content: userPrompt },
+            ],
+        }, { errorPrefix: 'MAP_ARCHITECT_BRIEF', maxOutputBytes: 64 * 1024 });
+    } catch (error) {
+        signal?.throwIfAborted();
+        throw new MultihogStateError(
+            redactSecrets(error.message, secrets),
+            error.code || 'MAP_ARCHITECT_BRIEF_FAILED',
+            error.status || 502,
+        );
+    }
+
+    const parsed = parseMapArchitectResponse(raw).value;
+    const entrance = briefText(parsed?.entrance || createSpec?.entrance);
+    const prompt = briefText(parsed?.prompt || createSpec?.prompt);
+    const briefDescription = briefText(
+        parsed?.brief_description || parsed?.briefDescription || createSpec?.brief_description,
+    );
+    if (!parsed || !entrance || !prompt || !briefDescription) {
+        throw new MultihogStateError(
+            'Stage B brief synthesis returned an invalid brief (entrance, prompt, and brief_description are required).',
+            'MAP_ARCHITECT_BRIEF_INVALID',
+            502,
+        );
+    }
+
+    const scaleRaw = briefText(parsed?.scale || createSpec?.scale || 'MEDIUM').toUpperCase();
+    const scale = ['SMALL', 'MEDIUM', 'LARGE'].includes(scaleRaw) ? scaleRaw : 'MEDIUM';
+    const threat = normalizeMapSiteThreat(
+        parsed?.threat || createSpec?.threat,
+        defaultMapSiteThreat(lockedKind),
+    );
+    const locationKeys = Array.isArray(parsed?.keywords)
+        ? [...new Set(parsed.keywords.map(k => briefText(k)).filter(k => k && k !== lockedSite))].slice(0, 6)
+        : [];
+
+    return {
+        site: lockedSite,
+        entrance,
+        kind: lockedKind,
+        scale,
+        threat,
+        prompt,
+        brief_description: briefDescription,
+        attachTo: createSpec?.attachTo || null,
+        include: lockedKind === 'SETTLEMENT' ? (createSpec?.include || []) : [],
+        locationKeys,
+    };
 }

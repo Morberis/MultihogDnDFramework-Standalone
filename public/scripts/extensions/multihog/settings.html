@@ -1380,7 +1380,7 @@
                                     <div style="font-size: 0.8em; opacity: 0.72; line-height: 1.4;">
                                         When the narrator first enters an unmapped site, Map Architect first generates and locks its room/district topology, then runs a separate content-placement pass against those exact area IDs. Nothing is stored until both passes validate.
                                     </div>
-                                    <p>New maps use the server-owned CreateAreaMap tool. Choose a Narrator model and preset with function calling enabled.</p>
+                                    <p>New maps are handled post-turn by the Map Agent via the server-owned CreateAreaMap tool workflow (no Narrator function calling required).</p>
                                     <div class="flex-container gap-1" style="align-items:end; flex-wrap:wrap;">
                                         <label style="flex:1; min-width:140px;">Story Lookback
                                             <input id="rpg_map_architect_lookback" type="text" inputmode="numeric" pattern="[0-9]*" min="0" max="100" class="text_pole" title="Recent chat messages supplied to Map Architect as established context." />

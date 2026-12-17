@@ -3,6 +3,7 @@ import { MultihogStateError } from './errors.js';
 import { resolvePromptMedia } from './prompt-attachments.js';
 import { resolveNarratorName } from './prompt-sources.js';
 import { commitNarratorTool, readNarratorToolResults } from './narrator-tool-store.js';
+import { CREATE_AREA_MAP_TOOL_NAME } from './map-architect-executor.js';
 import { createNarratorDiceTools, DICE_TOOL_NAMES } from './dice-tools.js';
 import { BENCH_TOOL_NAME } from '../../public/scripts/multihog/bench-contract.js';
 import { normalizeBenchRequest } from './bench-timers.js';
@@ -178,16 +179,9 @@ export async function executeNarratorJob({
         resolveMedia: references => resolvePromptMedia(directories.root, references),
         includeReasoningContinuity: true,
     });
-    // Include replayed calls so a resumed job retains the same single correction.
-    const attachmentFailures = new Set();
-    const recordAttachmentFailure = (call, result) => {
-        if (call.name === 'CreateAreaMap' && String(result).startsWith('[MAP_ARCHITECT_ATTACHMENT_ERROR')) {
-            attachmentFailures.add(call.id);
-        }
-    };
+    // Replay any stored tool calls from a resumed run.
     const missingStoredInvocations = [];
     for (const stored of readNarratorToolResults(repository.database, run.id)) {
-        recordAttachmentFailure(stored.call, stored.result);
         messages = appendToolMessages(messages, stored.call, stored.result);
         if (!seenInvocationIds.has(stored.call.id)) {
             missingStoredInvocations.push(toInvocation({
@@ -235,6 +229,7 @@ export async function executeNarratorJob({
         }
     }
     const activeTools = { ...tools };
+    delete activeTools[CREATE_AREA_MAP_TOOL_NAME];
     for (const name of DICE_TOOL_NAMES) delete activeTools[name];
     delete activeTools[BENCH_TOOL_NAME];
     Object.assign(activeTools, createNarratorDiceTools(run.promptSnapshot));
@@ -335,9 +330,7 @@ export async function executeNarratorJob({
             profile: run.profile,
             secrets,
             messages,
-            tools: attachmentFailures.size >= 2
-                ? registeredTools.filter(tool => tool.function?.name !== 'CreateAreaMap')
-                : registeredTools,
+            tools: registeredTools,
             signal,
         };
         const pendingTools = [];
@@ -453,34 +446,23 @@ export async function executeNarratorJob({
                     },
                 });
             }
-            const source = call.name === 'CreateAreaMap' ? 'map-architect'
-                : DICE_TOOL_NAMES.includes(call.name) ? 'dice' : 'narrator-tool';
+            const source = DICE_TOOL_NAMES.includes(call.name) ? 'dice' : 'narrator-tool';
             const reportProgress = stage => repository.recordGenerationActivity({ job, source, stage });
             reportProgress('tool-start');
             try {
-                // Also guard parallel calls already queued in the same response.
-                const returned = source === 'map-architect' && attachmentFailures.size >= 2
-                    ? '[MAP_ARCHITECT_ERROR - PRIVATE] Attachment retry exhausted. Continue without a new map. [/MAP_ARCHITECT_ERROR]'
-                    : await handler.execute(parseToolArguments(call.arguments), {
-                        run, job, chats, repository, lore, provider, directories, readSecret, signal, toolCall: call, reportProgress,
-                    });
+                const returned = await handler.execute(parseToolArguments(call.arguments), {
+                    run, job, chats, repository, lore, provider, directories, readSecret, signal, toolCall: call, reportProgress,
+                });
                 signal?.throwIfAborted();
-                const result = commitNarratorTool(repository, { job, call, lore, renderResult: () => {
-                    if (source === 'map-architect' && attachmentFailures.size && String(returned).startsWith('[MAP_ARCHITECT_ATTACHMENT_ERROR')) {
-                        return returned.replace(/\n[^\n]*retry CreateAreaMap once[^\n]*/, '\nDo not retry CreateAreaMap. Continue without a new map or changing the Location footer.');
-                    }
-                    return returned;
-                } });
+                const result = commitNarratorTool(repository, { job, call, lore, renderResult: () => returned });
                 signal?.throwIfAborted();
-                recordAttachmentFailure(call, result);
-                const mapFailed = source === 'map-architect' && /^\[MAP_ARCHITECT_(?:ATTACHMENT_)?ERROR\b/.test(result);
-                logNarratorToolResult({ runId: run.id, jobId: job.id, call, result, failed: mapFailed, secrets });
-                reportProgress(mapFailed ? 'tool-failed' : 'tool-finished');
+                logNarratorToolResult({ runId: run.id, jobId: job.id, call, result, secrets });
+                reportProgress('tool-finished');
                 messages = appendToolMessages(messages, call, result);
                 roundInvocations.push(toInvocation({
                     call,
                     result,
-                    error: mapFailed,
+                    error: false,
                     reasoning: roundReasoning,
                     promptSnapshot: run.promptSnapshot,
                 }));

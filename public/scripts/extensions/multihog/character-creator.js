@@ -262,8 +262,8 @@ ${nameVal ? `• Use the provided name "${nameVal}" exactly; do not alter or rep
 ${noLevel
     ? `• There is no numeric level for this character. All stats, gear, and saves must be internally consistent and appropriately balanced for the setting.${magicGearHint}`
     : instantActionLevelFallback
-        ? `• Treat Level ${level} as a fallback. If the Initial Setup specifies or clearly implies a different level, follow the Initial Setup instead. All stats, gear, and saves${hasXp ? ', and XP' : ''} must be consistent with the chosen level.${magicGearHint}`
-        : `• All stats, gear, and saves${hasXp ? ', and XP' : ''} must be consistent with Level ${level}.${magicGearHint}`}
+        ? `• Treat Level ${level} as a fallback. If the Initial Setup specifies or clearly implies a different level, follow the Initial Setup instead. All stats, gear, and saves${hasXp ? ', and XP' : ''} must be consistent with the chosen level.\n• Hit Dice (HD): HD = character level (if the [CHARACTER] schema includes HD, start at \`dX (N/N)\` where N is the character's level).${magicGearHint}`
+        : `• All stats, gear, and saves${hasXp ? ', and XP' : ''} must be consistent with Level ${level}.\n• Hit Dice (HD): HD = character level (if the [CHARACTER] schema includes HD, start at \`dX (${level}/${level})\`).${magicGearHint}`}
 ${combatSkillHint}
 ${CHARACTER_FORMAT_HINT}${xpHint}${TIME_FORMAT_HINT}${settingHint}${economyAnchorSection}`;
 

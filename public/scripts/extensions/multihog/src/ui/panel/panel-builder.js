@@ -1954,8 +1954,11 @@ export function createPanel(dependencies) {
                 else if (skipped === 'busy') toastr.warning('An agent is already running.', 'Map Updater');
                 else if (skipped === 'stopped') toastr['info']('Stopped.', 'Map Updater');
                 else if (result?.ok && result?.noop) toastr['info']('Nothing durable changed.', 'Map Updater');
+                else if (result?.ok && (result?.action === 'CREATE_MAP' || result?.createdMap)) {
+                    toastr['success'](result.siteRoot ? `Area map created (${result.siteRoot}).` : 'Area map created.', 'Map Updater');
+                }
                 else if (result?.ok) toastr['success']('Occupancy update applied.', 'Map Updater');
-                else toastr.error('Could not apply a valid occupancy update.', 'Map Updater');
+                else if (!(result?.status === 'failed' && result?.message)) toastr.error('Could not apply a valid occupancy update.', 'Map Updater');
             };
             const runManualMapEvolution = async () => {
                 if (agentsBusy()) {

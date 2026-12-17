@@ -124,6 +124,45 @@ function linearArchitectMap(site, kind, count, asset = null) {
 }
 
 describe('Map Architect validation', () => {
+    it.each([1, 2, 3])('accepts %i connected visited areas starting at the entrance', count => {
+        const map = linearArchitectMap('Undercroft', 'DUNGEON', 5);
+        for (const area of map.areas.slice(0, count)) area.knowledge = 'VISITED';
+        map.areas[count].knowledge = 'DISCOVERED';
+
+        expect(validateDungeonMapArchitecture(map).valid).toBe(true);
+    });
+
+    it.each(['UNREVEALED', 'DISCOVERED'])('rejects a visit reached only through a %s area', knowledge => {
+        const map = linearArchitectMap('Undercroft', 'DUNGEON', 5);
+        map.areas[1].knowledge = knowledge;
+        map.areas[2].knowledge = 'VISITED';
+
+        const result = validateDungeonMapArchitecture(map);
+        expect(result.valid).toBe(false);
+        expect(result.errors).toEqual([
+            expect.objectContaining({ code: 'PREMATURELY_VISITED', path: '$.areas[2].knowledge' }),
+        ]);
+    });
+
+    it('flags only the excess visited rooms on a partially visited initial map', () => {
+        const map = linearArchitectMap('Undercroft', 'DUNGEON', 6);
+        for (const area of map.areas.slice(0, 5)) area.knowledge = 'VISITED';
+
+        const result = validateDungeonMapArchitecture(map);
+        expect(result.valid).toBe(false);
+        expect(result.errors).toEqual([
+            expect.objectContaining({ code: 'PREMATURELY_VISITED', path: '$.areas[3].knowledge' }),
+            expect.objectContaining({ code: 'PREMATURELY_VISITED', path: '$.areas[4].knowledge' }),
+        ]);
+    });
+
+    it('accepts a fully visited familiar site with more than three areas', () => {
+        const map = linearArchitectMap('Undercroft', 'DUNGEON', 5);
+        for (const area of map.areas) area.knowledge = 'VISITED';
+
+        expect(validateDungeonMapArchitecture(map).valid).toBe(true);
+    });
+
     it('accepts a connected graph even when its entrance route is locked', () => {
         const result = validateDungeonMapArchitecture(connectedArchitectMap, {
             site: 'Abbey Undercroft',
@@ -1726,11 +1765,12 @@ The last guard falls and a loose stone reveals a niche.
         expect(extractDungeonMapSection(storedEntry.content)).toContain('"site":"Ember Mine"');
     });
 
-    it('lists existing maps for the narrator without requiring a matching footer', () => {
+    it('lists existing maps for the narrator as read-only and includes CreateAreaMap details for the Map Agent', () => {
         expect(buildMappedSitesInjection({})).toContain('[MAPPED_SITES — INTERNAL]');
         expect(buildMappedSitesInjection({})).toContain('- None.');
-        expect(buildMappedSitesInjection({})).toContain('LOC IDs are lore references, never proof of a map');
-        expect(buildMappedSitesInjection({})).toContain('CreateAreaMap is allowed');
+        expect(buildMappedSitesInjection({})).not.toContain('CreateAreaMap');
+        expect(buildMappedSitesInjection({}, { forMapAgent: true })).toContain('LOC IDs are lore references, never proof of a map');
+        expect(buildMappedSitesInjection({}, { forMapAgent: true })).toContain('CreateAreaMap is allowed');
 
         const sites = {
             thornbrook: {
@@ -1747,14 +1787,20 @@ The last guard falls and a loose stone reveals a niche.
             { siteRoot: 'Ember Mine', kind: 'DUNGEON', cells: ['Site Overview'] },
             { siteRoot: 'Thornbrook', kind: 'SETTLEMENT', cells: ['Site Overview'] },
         ]);
-        const index = buildMappedSitesInjection(sites);
-        expect(index).toContain('- Ember Mine (DUNGEON)');
-        expect(index).toContain('Only the site entries below have maps');
-        expect(index).toContain('- Thornbrook (SETTLEMENT)');
-        expect(index).toContain('attachTo.site');
-        expect(index).toContain('attachTo.cell choices: Site Overview');
-        expect(index).not.toContain('Ghost Site');
-        expect(index).not.toContain('"version"');
+        const narratorIndex = buildMappedSitesInjection(sites);
+        expect(narratorIndex).toContain('- Ember Mine (DUNGEON)');
+        expect(narratorIndex).toContain('- Thornbrook (SETTLEMENT)');
+        expect(narratorIndex).not.toContain('attachTo.site');
+        expect(narratorIndex).not.toContain('Ghost Site');
+
+        const agentIndex = buildMappedSitesInjection(sites, { forMapAgent: true });
+        expect(agentIndex).toContain('- Ember Mine (DUNGEON)');
+        expect(agentIndex).toContain('Only the site entries below have maps');
+        expect(agentIndex).toContain('- Thornbrook (SETTLEMENT)');
+        expect(agentIndex).toContain('attachTo.site');
+        expect(agentIndex).toContain('attachTo.cell choices: Site Overview');
+        expect(agentIndex).not.toContain('Ghost Site');
+        expect(agentIndex).not.toContain('"version"');
     });
 
     it('annotates hosted peers and injects their deterministic exit context', () => {

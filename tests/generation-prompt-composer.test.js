@@ -125,7 +125,7 @@ describe('first-party prompt composer', () => {
         expect(prompt).toContain('Workshop [MAPPED = NO');
         expect(prompt).toContain('Workshop :: Office [MAPPED = NO');
         expect(prompt).not.toContain('Owner [MAPPED');
-        expect(prompt).toContain('call CreateAreaMap before narration');
+        expect(prompt).not.toContain('CreateAreaMap');
     });
 
     test('orders named contributions and prepends the user-core block', () => {

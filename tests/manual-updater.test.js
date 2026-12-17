@@ -132,7 +132,7 @@ describe('durable manual Map Updater', () => {
     test('foreign, missing, non-ID, oversized and stale-profile requests create no jobs', () => {
         const foreign = seed('Foreign atlas', 'other-campaign');
         for (const options of [{ siteId: foreign }, { siteId: 'LOC:999999' }, { siteId: 'Old Ward' },
-            { siteId: null }, { instruction: 'x'.repeat(65537) }, { lookback: -1 }, { lookback: 101 },
+            { instruction: 'x'.repeat(65537) }, { lookback: -1 }, { lookback: 101 },
             { prompt: 'Untrusted browser prompt' }, { messages: [] }]) expect(() => chats.queueUpdaterTask(request(options))).toThrow();
         expect(() => chats.queueUpdaterTask({ ...request(), expectedProfileRevision: 99 }))
             .toThrow(expect.objectContaining({ code: 'REVISION_CONFLICT' }));
@@ -192,5 +192,265 @@ describe('durable manual Map Updater', () => {
         expect(lore.listHistory(chat.chatId)).toHaveLength(1);
         expect(chats.database.prepare('PRAGMA quick_check').get().quick_check).toBe('ok');
         expect(chats.database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    });
+
+    test('manual Map Updater can fire with no existing map and routes through Stage A and CREATE_MAP without stamping automatic scheduler watermarks', async () => {
+        const cisternTopology = {
+            version: 3,
+            site: 'Ashen Cistern',
+            kind: 'DUNGEON',
+            threat: 'HIGH',
+            areas: [
+                {
+                    id: 'gate-landing',
+                    name: 'Gate Landing',
+                    knowledge: 'VISITED',
+                    geometry: ['Damp stone landing beside an iron grate.'],
+                    connections: [{ to: 'outer-hall', state: 'OPEN', detail: 'Worn limestone stair.' }],
+                },
+                {
+                    id: 'outer-hall',
+                    name: 'Outer Hall',
+                    knowledge: 'UNREVEALED',
+                    geometry: ['Flooded pillared gallery.'],
+                    connections: [
+                        { to: 'gate-landing', state: 'OPEN', detail: 'Worn limestone stair.' },
+                        { to: 'side-alcove', state: 'OPEN', detail: 'Low stone arch.' },
+                        { to: 'rear-vault', state: 'OPEN', detail: 'Rusted bronze door.' },
+                    ],
+                },
+                {
+                    id: 'side-alcove',
+                    name: 'Side Alcove',
+                    knowledge: 'UNREVEALED',
+                    geometry: ['Damp alcove cut into slate.'],
+                    connections: [{ to: 'outer-hall', state: 'OPEN', detail: 'Low stone arch.' }],
+                },
+                {
+                    id: 'rear-vault',
+                    name: 'Rear Vault',
+                    knowledge: 'UNREVEALED',
+                    geometry: ['Smuggler coffer room.'],
+                    connections: [{ to: 'outer-hall', state: 'OPEN', detail: 'Rusted bronze door.' }],
+                },
+            ],
+        };
+
+        const emptyChat = chats.createChat({
+            kind: 'character',
+            ownerKey: 'fixture-unmapped',
+            name: 'Unmapped Manual Run',
+            mutationId: 'create-unmapped',
+            messages: [
+                { is_user: true, mes: 'Climb into the cistern.' },
+                { is_user: false, mes: 'You drop onto a damp landing inside the cistern.\n\n(Location: Ashen Cistern, Gate Landing)' },
+            ],
+        });
+
+        // Verify NO_OP manual run succeeds cleanly without an existing map.
+        const noopQueued = chats.queueUpdaterTask({
+            chatId: emptyChat.chatId,
+            expectedRevision: emptyChat.revision,
+            loadToken: emptyChat.loadToken,
+            profileId: profile.id,
+            expectedProfileRevision: profile.revision,
+            mutationId: 'manual-unmapped-noop',
+            options: { siteId: null },
+        });
+        expect(state.getGenerationRun(noopQueued.runId).promptSnapshot.manualUpdater.siteId).toBeNull();
+        await new GenerationCoordinator(state, {
+            chats,
+            lore,
+            directories,
+            readSecret: () => 'fixture-secret',
+            provider: {
+                async *dispatch() {
+                    yield { type: 'delta', text: JSON.stringify({ action: 'NO_OP', reason: 'Wait for instruction.' }) };
+                    yield { type: 'done', finishReason: 'stop' };
+                },
+            },
+        }).waitForIdle();
+        expect(state.getGenerationRun(noopQueued.runId).jobs[0].output).toMatchObject({
+            ok: true,
+            noop: true,
+            action: 'NO_OP',
+        });
+
+        // Verify manual run with direct instruction creates the map via Stage A + Stage B.
+        const schedulerBefore = state.getComponent('campaign', emptyChat.chatId, 'scheduler');
+        const createQueued = chats.queueUpdaterTask({
+            chatId: emptyChat.chatId,
+            expectedRevision: emptyChat.revision,
+            loadToken: emptyChat.loadToken,
+            profileId: profile.id,
+            expectedProfileRevision: profile.revision,
+            mutationId: 'manual-unmapped-create',
+            options: { siteId: null, instruction: 'Map Ashen Cistern around the Gate Landing.' },
+        });
+        const captured = [];
+        await new GenerationCoordinator(state, {
+            chats,
+            lore,
+            directories,
+            readSecret: () => 'fixture-secret',
+            provider: {
+                async *dispatch(input) {
+                    captured.push(input);
+                    const promptText = input.messages.map(m => String(m.content || '')).join('\n');
+                    if (input.purpose === 'map-updater:classify') {
+                        yield {
+                            type: 'delta',
+                            text: JSON.stringify({
+                                action: 'CREATE_MAP',
+                                site: 'Ashen Cistern',
+                                kind: 'DUNGEON',
+                                attachTo: null,
+                                include: [],
+                                reason: 'Manual creation requested for Ashen Cistern.',
+                            }),
+                        };
+                    } else if (input.purpose === 'map-architect:brief') {
+                        yield {
+                            type: 'delta',
+                            text: JSON.stringify({
+                                entrance: 'Gate Landing',
+                                kind: 'DUNGEON',
+                                scale: 'SMALL',
+                                threat: 'HIGH',
+                                prompt: 'Flooded smuggler cistern entered at Gate Landing.',
+                                brief_description: 'Flooded smuggler cistern beneath the wharf.',
+                            }),
+                        };
+                    } else if (promptText.includes('CREATE ONE PRIVATE TOPOLOGY')) {
+                        yield { type: 'delta', text: JSON.stringify(cisternTopology) };
+                    } else if (promptText.includes('POPULATE ONE LOCKED PRIVATE MAP')) {
+                        yield { type: 'delta', text: JSON.stringify({ assets: [] }) };
+                    }
+                    yield { type: 'done', finishReason: 'stop' };
+                },
+            },
+        }).waitForIdle();
+
+        expect(state.getGenerationRun(createQueued.runId).status).toBe('finalized');
+        expect(state.getGenerationRun(createQueued.runId).jobs[0].output).toMatchObject({
+            ok: true,
+            changed: true,
+            action: 'CREATE_MAP',
+            createdMap: true,
+            siteRoot: 'Ashen Cistern',
+        });
+        expect(captured.find(r => r.purpose === 'map-updater:classify').messages[1].content)
+            .toContain('Map Ashen Cistern around the Gate Landing.');
+        expect(captured.find(r => r.purpose === 'map-architect:brief').messages[1].content)
+            .toContain('Map Ashen Cistern around the Gate Landing.');
+        expect(lore.listMaps({ scopeId: emptyChat.chatId })).toHaveLength(1);
+        expect(state.getComponent('campaign', emptyChat.chatId, 'scheduler')).toEqual(schedulerBefore);
+    });
+
+    test('manual Map Updater routes CREATE_MAP brief/topology/placement to Map Architect profile (via agentProfileIds and global-config fallback)', async () => {
+        const architectProfile = state.saveGenerationProfile({
+            name: 'Luna Architect',
+            provider: 'openai',
+            config: { model: 'gpt-6-luna' },
+            secretRefs: { apiKey: 'api_key_openai' },
+            mutationId: 'save-arch-profile',
+            expectedRevision: 0,
+        });
+        const topology = siteName => ({
+            version: 3,
+            site: siteName,
+            kind: 'DUNGEON',
+            threat: 'HIGH',
+            areas: [
+                { id: 'entry', name: 'Entry Hall', knowledge: 'VISITED', geometry: ['Entry'], connections: [{ to: 'hall', state: 'OPEN', detail: 'Door' }] },
+                { id: 'hall', name: 'Main Hall', knowledge: 'UNREVEALED', geometry: ['Main'], connections: [{ to: 'entry', state: 'OPEN', detail: 'Door' }, { to: 'east', state: 'OPEN', detail: 'Arch' }, { to: 'west', state: 'OPEN', detail: 'Stair' }] },
+                { id: 'east', name: 'East Vault', knowledge: 'UNREVEALED', geometry: ['East'], connections: [{ to: 'hall', state: 'OPEN', detail: 'Arch' }] },
+                { id: 'west', name: 'West Crypt', knowledge: 'UNREVEALED', geometry: ['West'], connections: [{ to: 'hall', state: 'OPEN', detail: 'Stair' }] },
+            ],
+        });
+
+        const dispatchForChat = (targetChat, siteName, seen) => new GenerationCoordinator(state, {
+            chats,
+            lore,
+            directories,
+            readSecret: () => 'fixture-secret',
+            provider: {
+                async *dispatch(input) {
+                    seen.push({
+                        purpose: input.purpose,
+                        provider: input.profile?.provider,
+                        model: input.profile?.config?.model,
+                    });
+                    const promptText = input.messages.map(m => String(m.content || '')).join('\n');
+                    if (input.purpose === 'map-updater:classify') {
+                        yield {
+                            type: 'delta',
+                            text: JSON.stringify({ action: 'CREATE_MAP', site: siteName, kind: 'DUNGEON', attachTo: null, include: [] }),
+                        };
+                    } else if (input.purpose === 'map-architect:brief') {
+                        yield {
+                            type: 'delta',
+                            text: JSON.stringify({ entrance: 'Entry Hall', kind: 'DUNGEON', scale: 'SMALL', threat: 'HIGH', prompt: 'Private.', brief_description: 'Public.' }),
+                        };
+                    } else if (promptText.includes('CREATE ONE PRIVATE TOPOLOGY')) {
+                        yield { type: 'delta', text: JSON.stringify(topology(siteName)) };
+                    } else {
+                        yield { type: 'delta', text: JSON.stringify({ assets: [] }) };
+                    }
+                    yield { type: 'done', finishReason: 'stop' };
+                },
+            },
+        }).waitForIdle();
+
+        // 1. Explicit agentProfileIds['map-architect']
+        const chat1 = chats.createChat({
+            kind: 'character',
+            ownerKey: 'arch-explicit',
+            name: 'Explicit Architect',
+            mutationId: 'create-arch-1',
+            messages: [{ is_user: false, mes: 'You enter Sunken Vault.\n\n(Location: Sunken Vault, Entry Hall)' }],
+        });
+        chats.queueUpdaterTask({
+            chatId: chat1.chatId,
+            expectedRevision: chat1.revision,
+            loadToken: chat1.loadToken,
+            profileId: profile.id,
+            expectedProfileRevision: profile.revision,
+            agentProfileIds: { 'map-architect': architectProfile.id },
+            mutationId: 'queue-explicit-arch',
+            options: { siteId: null },
+        });
+        const seenExplicit = [];
+        await dispatchForChat(chat1, 'Sunken Vault', seenExplicit);
+        expect(seenExplicit.find(s => s.purpose === 'map-updater:classify')).toMatchObject({ provider: 'openai', model: 'frozen-model' });
+        for (const p of ['map-architect:brief', 'map-architect:topology', 'map-architect:placement']) {
+            expect(seenExplicit.find(s => s.purpose === p)).toMatchObject({ provider: 'openai', model: 'gpt-6-luna' });
+        }
+
+        // 2. Fallback to global-config.mapArchitectConnectionProfileId when caller omits agentProfileIds
+        field('global-config', 'mapArchitectConnectionSource', 'profile');
+        field('global-config', 'mapArchitectConnectionProfileId', architectProfile.id);
+        const chat2 = chats.createChat({
+            kind: 'character',
+            ownerKey: 'arch-fallback',
+            name: 'Fallback Architect',
+            mutationId: 'create-arch-2',
+            messages: [{ is_user: false, mes: 'You enter Iron Depths.\n\n(Location: Iron Depths, Entry Hall)' }],
+        });
+        chats.queueUpdaterTask({
+            chatId: chat2.chatId,
+            expectedRevision: chat2.revision,
+            loadToken: chat2.loadToken,
+            profileId: profile.id,
+            expectedProfileRevision: profile.revision,
+            mutationId: 'queue-fallback-arch',
+            options: { siteId: null },
+        });
+        const seenFallback = [];
+        await dispatchForChat(chat2, 'Iron Depths', seenFallback);
+        expect(seenFallback.find(s => s.purpose === 'map-updater:classify')).toMatchObject({ provider: 'openai', model: 'frozen-model' });
+        for (const p of ['map-architect:brief', 'map-architect:topology', 'map-architect:placement']) {
+            expect(seenFallback.find(s => s.purpose === p)).toMatchObject({ provider: 'openai', model: 'gpt-6-luna' });
+        }
     });
 });

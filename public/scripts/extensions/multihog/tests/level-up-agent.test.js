@@ -401,6 +401,8 @@ describe('managed main prompt & reference doc isolation', () => {
         });
         const system = payload.messages[0].content;
         const user = payload.messages[1].content;
+        expect(system).toContain('HD = character level');
+        expect(system).toContain('max HD to 3');
         expect(system).toContain('<level_up_reference_documents>');
         expect(system).toContain('Homebrew Fighter');
         expect(system).toContain('Grant Weapon Mastery at Level 3.');

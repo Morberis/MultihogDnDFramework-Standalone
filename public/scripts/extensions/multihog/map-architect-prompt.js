@@ -17,7 +17,8 @@ LANGUAGE
 
 KNOWLEDGE
 - The first area is the exact requested entrance with the exact requested entrance knowledge: normally VISITED, but UNREVEALED for explicit offsite structural creation.
-- Every other area defaults to UNREVEALED. Use DISCOVERED only when player-facing recent story explicitly establishes that the player perceived or learned of that exact place.
+- For on-site creation, also mark distinct areas the party physically entered or traversed in the triggering turn VISITED, up to three areas total including the entrance. Every VISITED area must be reachable from the entrance through VISITED areas only. Preserve distinct spaces as separate areas.
+- Unexplored areas, including those beyond the party's current position, default to UNREVEALED. Use DISCOVERED only when player-facing recent story explicitly establishes that the party saw the area from afar or learned of that exact place.
 - Prompt details, proximity, connectivity, and invented lines of sight never grant DISCOVERED knowledge.
 - Familiar-site exception: when player-facing story establishes thorough familiarity with the whole site — a home, daily workplace, headquarters, monastery, recurring base, or similar — mark every area VISITED. Explicit offsite creation overrides this exception; no area may be VISITED.
 

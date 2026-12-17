@@ -29,12 +29,17 @@ const OCCUPANCY = {
     }],
 };
 
-function scriptedProvider(events, capture = {}) {
+function scriptedProvider(events, capture = {}, { classify = { action: 'UPDATE_EXISTING', site: SITE, reason: 'Occupancy update.' } } = {}) {
     return {
         async *dispatch(request) {
             capture.last = request;
             capture.requests = capture.requests || [];
             capture.requests.push(request);
+            if (request.purpose === 'map-updater:classify') {
+                yield { type: 'delta', text: JSON.stringify(classify) };
+                yield { type: 'done', finishReason: 'stop' };
+                return;
+            }
             for (const event of events) yield event;
         },
     };
@@ -212,7 +217,7 @@ describe('server-owned Map Updater execution', () => {
             repository: multihog, chats, lore, job, directories, readSecret,
             provider: scriptedProvider([{ type: 'delta', text: JSON.stringify(transaction) }], capture),
         });
-        expect(capture.requests).toHaveLength(1);
+        expect(capture.requests.filter(request => request.purpose === 'map-updater')).toHaveLength(1);
         expect(mapDocument().assets).toEqual([expect.objectContaining({ name: 'Aline\'s House', notEntered: true })]);
     });
 
@@ -261,7 +266,12 @@ describe('server-owned Map Updater execution', () => {
         seedLocationsBook();
         const job = claimUpdater();
         let edited;
-        const provider = { async *dispatch() {
+        const provider = { async *dispatch(request) {
+            if (request.purpose === 'map-updater:classify') {
+                yield { type: 'delta', text: JSON.stringify({ action: 'UPDATE_EXISTING', site: SITE, reason: 'Update.' }) };
+                yield { type: 'done', finishReason: 'stop' };
+                return;
+            }
             const book = lore.getBook(`${PREFIX}_Locations`);
             book.entries[0].content += '\nA manual lore edit must survive.';
             lore.replaceBook(`${PREFIX}_Locations`, book, { expectedRevision: lore.getBookRevision(`${PREFIX}_Locations`) });
@@ -280,7 +290,12 @@ describe('server-owned Map Updater execution', () => {
         const job = claimUpdater();
         const before = lore.getBook(`${PREFIX}_Locations`);
         let changed;
-        const provider = { async *dispatch() {
+        const provider = { async *dispatch(request) {
+            if (request.purpose === 'map-updater:classify') {
+                yield { type: 'delta', text: JSON.stringify({ action: 'UPDATE_EXISTING', site: SITE, reason: 'Update.' }) };
+                yield { type: 'done', finishReason: 'stop' };
+                return;
+            }
             const scope = lore.getScopeState(chat.chatId);
             const id = lore.catalog({ scopeId: chat.chatId })[0].id;
             lore.saveScopeState({ scopeId: chat.chatId, mutationId: 'manual-pin', expectedRevision: scope.revision,
@@ -301,7 +316,12 @@ describe('server-owned Map Updater execution', () => {
         seedLocationsBook();
         const job = claimUpdater();
         let edited;
-        const provider = { async *dispatch() {
+        const provider = { async *dispatch(request) {
+            if (request.purpose === 'map-updater:classify') {
+                yield { type: 'delta', text: JSON.stringify({ action: 'UPDATE_EXISTING', site: SITE, reason: 'Update.' }) };
+                yield { type: 'done', finishReason: 'stop' };
+                return;
+            }
             const book = lore.getBook(`${PREFIX}_Locations`);
             book.entries[0].content += '\nA concurrent hand edit.';
             lore.replaceBook(`${PREFIX}_Locations`, book, { expectedRevision: lore.getBookRevision(`${PREFIX}_Locations`) });
@@ -318,7 +338,12 @@ describe('server-owned Map Updater execution', () => {
         seedLocationsBook();
         const job = claimUpdater();
         let tracker;
-        const provider = { async *dispatch() {
+        const provider = { async *dispatch(request) {
+            if (request.purpose === 'map-updater:classify') {
+                yield { type: 'delta', text: JSON.stringify({ action: 'UPDATE_EXISTING', site: SITE, reason: 'Update.' }) };
+                yield { type: 'done', finishReason: 'stop' };
+                return;
+            }
             commit(MULTIHOG_COMPONENTS.TRACKER, [{ type: 'set', path: 'currentMemo', value: '[PARTY]\nNew party member\n[/PARTY]' }], 'roster-edit');
             tracker = multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER);
             yield { type: 'delta', text: JSON.stringify(OCCUPANCY) };
@@ -329,19 +354,22 @@ describe('server-owned Map Updater execution', () => {
         const run = multihog.completeJob({ jobId: job.id, leaseToken: job.leaseToken,
             error: { code: error.code, message: error.message } });
         expect(run.jobs.find(item => item.id === job.id).status).toBe('waiting_retry');
-        expect(run.activity.map(item => item.stage)).toEqual(['updater-review', 'updater-save', 'revision-retry']);
+        expect(run.activity.map(item => item.stage)).toEqual(['updater-classify', 'updater-review', 'updater-save', 'revision-retry']);
         expect(multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER)).toEqual(tracker);
         expect(mapDocument().areas[0].knowledge).toBe('UNREVEALED');
         expect(lore.listHistory(chat.chatId)).toEqual([]);
         expect(multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.SCHEDULER).revision).toBe(0);
     });
 
-    test('oversized UTF-8 output fails before committing any map or watermark', async () => {
+    test('oversized UTF-8 output is isolated without committing any map or watermark or blocking future turns', async () => {
         seedLocationsBook();
         const job = claimUpdater();
         const provider = scriptedProvider([{ type: 'delta', text: '界'.repeat(700_000) }]);
-        await expect(executeMapUpdaterJob({ repository: multihog, chats, lore, job, directories, readSecret, provider }))
-            .rejects.toMatchObject({ code: 'MAP_UPDATER_RESPONSE_TOO_LARGE' });
+        const result = await executeMapUpdaterJob({ repository: multihog, chats, lore, job, directories, readSecret, provider });
+        expect(result.jobs.find(item => item.id === job.id)).toMatchObject({
+            status: 'succeeded',
+            output: expect.objectContaining({ ok: false, changed: false, action: 'ERROR', error: expect.objectContaining({ code: 'MAP_UPDATER_RESPONSE_TOO_LARGE' }) }),
+        });
         expect(mapDocument().areas[0].knowledge).toBe('UNREVEALED');
         expect(lore.listHistory(chat.chatId)).toEqual([]);
         expect(multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.SCHEDULER).revision).toBe(0);
@@ -363,6 +391,11 @@ describe('server-owned Map Updater execution', () => {
         const prompts = [];
         let edited;
         const provider = { async *dispatch(request) {
+            if (request.purpose === 'map-updater:classify') {
+                yield { type: 'delta', text: JSON.stringify({ action: 'UPDATE_EXISTING', site: SITE, reason: 'Moved.' }) };
+                yield { type: 'done', finishReason: 'stop' };
+                return;
+            }
             prompts.push(request.messages[1].content);
             if (prompts.length === 1) {
                 const updatedDoc = structuredClone(arrivalDoc);
@@ -398,8 +431,8 @@ describe('server-owned Map Updater execution', () => {
         const capture = {};
         await executeMapUpdaterJob({ repository: multihog, chats, lore, job, directories, readSecret,
             provider: scriptedProvider([{ type: 'delta', text: JSON.stringify(OCCUPANCY) }], capture) });
-        expect(capture.requests).toHaveLength(1);
-        expect(capture.requests[0].messages[1].content).not.toContain('SITE EXIT CLEANUP');
+        expect(capture.requests.filter(request => request.purpose === 'map-updater')).toHaveLength(1);
+        expect(capture.requests.find(request => request.purpose === 'map-updater').messages[1].content).not.toContain('SITE EXIT CLEANUP');
         expect(mapDocument().areas[0].knowledge).toBe('VISITED');
         expect(multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.MAP).value)
             .toMatchObject({ mapUpdaterPendingExitRoot: '', mapUpdaterLastSiteRoot: SITE });
@@ -513,6 +546,11 @@ describe('server-owned Map Updater execution', () => {
         const queued = finalizeTurn();
         let changed = false;
         const provider = { async *dispatch(request) {
+            if (request.purpose === 'map-updater:classify') {
+                yield { type: 'delta', text: JSON.stringify({ action: 'UPDATE_EXISTING', site: SITE, reason: 'Update.' }) };
+                yield { type: 'done', finishReason: 'stop' };
+                return;
+            }
             const occupancy = request.messages.some(message => String(message.content).includes('UPDATE THE ATTACHED MAP'));
             if (occupancy && !changed) {
                 changed = true;
@@ -551,25 +589,26 @@ describe('server-owned Map Updater execution', () => {
             .toMatchObject({ mapUpdaterLastRunChatLength: 2 });
     });
 
-    test('four empty responses fail the required barrier and never advance the watermark', async () => {
+    test('empty occupancy responses are isolated cleanly without advancing the watermark or blocking future turns', async () => {
         seedLocationsBook();
         const initial = claimUpdater();
         const coordinator = worker([{ type: 'done', finishReason: 'stop' }]);
         // Release the explicitly claimed fixture job for the coordinator.
         multihog.database.prepare("UPDATE multihog_generation_jobs SET status = 'queued', attempt_count = 0 WHERE id = ?").run(initial.id);
-        for (let attempt = 0; attempt < 4; attempt++) {
-            await coordinator.waitForIdle();
-            if (attempt < 3) multihog.database.prepare('UPDATE multihog_generation_jobs SET next_attempt_at = 0 WHERE id = ?').run(initial.id);
-        }
+        await coordinator.waitForIdle();
         const run = multihog.getGenerationRun(initial.runId);
         const job = run.jobs.find(item => item.kind === 'map-updater');
-        expect(job.required).toBe(true);
         expect(job).toMatchObject({
-            status: 'failed', attempts: 4,
-            error: expect.objectContaining({ code: 'MAP_UPDATER_EMPTY_RESPONSE' }),
+            status: 'succeeded',
+            output: expect.objectContaining({
+                ok: false,
+                changed: false,
+                action: 'ERROR',
+                error: expect.objectContaining({ code: 'MAP_UPDATER_EMPTY_RESPONSE' }),
+            }),
         });
-        expect(run.status).toBe('barrier_failed');
-        expect(multihog.getJobsStatus({ chatId: chat.chatId }).generationReady).toBe(false);
+        expect(run.status).toBe('finalized');
+        expect(multihog.getJobsStatus({ chatId: chat.chatId }).generationReady).toBe(true);
         expect(mapDocument().areas[0].knowledge).toBe('UNREVEALED');
         expect(multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.SCHEDULER).revision).toBe(0);
         expect(lore.listHistory(chat.chatId)).toEqual([]);

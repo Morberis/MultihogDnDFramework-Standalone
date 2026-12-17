@@ -1319,9 +1319,9 @@ export class ChatStateRepository {
             kind: 'lorebook-agent', intent: validateManualLorebookOptions(options) });
     }
 
-    queueUpdaterTask({ chatId, expectedRevision, mutationId, loadToken, profileId, expectedProfileRevision, options = {} }) {
+    queueUpdaterTask({ chatId, expectedRevision, mutationId, loadToken, profileId, expectedProfileRevision, agentProfileIds = {}, options = {} }) {
         return this.#queueManualTask({ chatId, expectedRevision, mutationId, loadToken, profileId, expectedProfileRevision,
-            kind: 'map-updater', intent: validateManualUpdaterOptions(options) });
+            agentProfileIds, kind: 'map-updater', intent: validateManualUpdaterOptions(options) });
     }
 
     queueWorldTask({ chatId, expectedRevision, mutationId, loadToken, profileId, expectedProfileRevision, options = {} }) {
@@ -1472,15 +1472,23 @@ export class ChatStateRepository {
         { runId, leaseToken, profile, progress });
     }
 
-    #queueManualTask({ chatId, expectedRevision, mutationId, loadToken, profileId, expectedProfileRevision, kind, intent }, companion = null) {
+    #queueManualTask({ chatId, expectedRevision, mutationId, loadToken, profileId, expectedProfileRevision, agentProfileIds = {}, kind, intent }, companion = null) {
         const id = String(chatId || '');
         if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1 || !profileId
             || !Number.isSafeInteger(expectedProfileRevision) || expectedProfileRevision < 1) {
             throw new ChatStateError('Loaded chat and profile revisions are required.', 'REVISION_CONTRACT_REQUIRED', 428);
         }
+        const requestedAgentProfiles = agentProfileIds === undefined ? {} : agentProfileIds;
+        if (!requestedAgentProfiles || typeof requestedAgentProfiles !== 'object' || Array.isArray(requestedAgentProfiles)
+            || Object.keys(requestedAgentProfiles).some(agentKind => !isGenerationAgentKind(agentKind))) {
+            throw new ChatStateError('Agent generation profile bindings are invalid.', 'INVALID_AGENT_PROFILES', 400);
+        }
+        const hasRequestedAgentProfiles = Object.keys(requestedAgentProfiles).length > 0;
         return this.#mutation({ mutationId, chatId: id,
             payload: { action: kind === 'state-tracker' ? 'tracker.queue' : `${kind}.queue`,
-                chatId: id, expectedRevision, profileId, expectedProfileRevision, options: intent },
+                chatId: id, expectedRevision, profileId, expectedProfileRevision,
+                ...(hasRequestedAgentProfiles ? { agentProfileIds: requestedAgentProfiles } : {}),
+                options: intent },
             apply: () => {
                 if (companion) owningCompanionRun(this.database, companion.runId, companion.leaseToken);
                 this.#verifyLoadToken(loadToken, id, expectedRevision);
@@ -1493,8 +1501,24 @@ export class ChatStateRepository {
                 if (Number(profile.revision) !== expectedProfileRevision) {
                     throw new ChatStateError('The selected generation profile changed. Reload before running the agent.', 'REVISION_CONFLICT', 409);
                 }
-                const snapshot = { id: profile.id, name: profile.name, provider: profile.provider,
-                    revision: Number(profile.revision), config: parse(profile.config_json, {}), secretRefs: parse(profile.secret_refs_json, {}) };
+                const snapshotProfile = row => ({
+                    id: row.id, name: row.name, provider: row.provider, revision: Number(row.revision),
+                    config: parse(row.config_json, {}), secretRefs: parse(row.secret_refs_json, {}),
+                });
+                const snapshot = snapshotProfile(profile);
+                const resolvedAgentProfiles = companion?.profile?.agentProfiles && typeof companion.profile.agentProfiles === 'object'
+                    ? structuredClone(companion.profile.agentProfiles)
+                    : {};
+                for (const [agentKind, boundProfileId] of Object.entries(requestedAgentProfiles)) {
+                    const boundId = String(boundProfileId || '').trim();
+                    if (!boundId) continue;
+                    const row = this.database.prepare('SELECT * FROM multihog_generation_profiles WHERE id = ?').get(boundId);
+                    if (!row) {
+                        throw new ChatStateError(`Generation profile not found for ${agentKind}.`,
+                            'GENERATION_PROFILE_NOT_FOUND', 404, { kind: agentKind, profileId: boundId });
+                    }
+                    resolvedAgentProfiles[agentKind] = snapshotProfile(row);
+                }
                 const plan = kind === 'state-tracker' ? composeManualTrackerPlan(this.database, id, intent)
                     : kind === 'map-evolution' ? composeManualEvolutionPlan(this.database, id, intent)
                         : kind === 'map-updater' ? composeManualUpdaterPlan(this.database, id, intent)
@@ -1510,6 +1534,17 @@ export class ChatStateRepository {
                     WHERE (scope_type = 'global' AND scope_id = 'current' AND component_name = 'global-config')
                     OR (scope_type = 'campaign' AND scope_id = ? AND component_name = 'campaign-config')`).all(id)
                     .map(row => [row.component_name, { revision: Number(row.revision), value: parse(row.payload, {}) }]));
+                if (kind === 'map-updater' && !resolvedAgentProfiles['map-architect']) {
+                    const globalConfig = components['global-config']?.value;
+                    if (globalConfig?.mapArchitectConnectionSource === 'profile'
+                        && typeof globalConfig.mapArchitectConnectionProfileId === 'string'
+                        && globalConfig.mapArchitectConnectionProfileId.trim()) {
+                        const fallbackRow = this.database.prepare('SELECT * FROM multihog_generation_profiles WHERE id = ?')
+                            .get(globalConfig.mapArchitectConnectionProfileId.trim());
+                        if (fallbackRow) resolvedAgentProfiles['map-architect'] = snapshotProfile(fallbackRow);
+                    }
+                }
+                if (Object.keys(resolvedAgentProfiles).length) snapshot.agentProfiles = resolvedAgentProfiles;
                 const runId = crypto.randomUUID();
                 const now = Date.now();
                 // Character setup belongs to the campaign even when a greeting already exists.

@@ -709,9 +709,6 @@ export function validateDungeonMapArchitecture(raw, { site = '', entrance = '', 
         else areaNames.add(nameKey);
         if (!AREA_KNOWLEDGE.includes(area.knowledge)) errors.push(architectureError('INVALID_AREA_KNOWLEDGE', `${path}.knowledge`, area.knowledge, `Use one of: ${AREA_KNOWLEDGE.join(', ')}.`));
         if (index === 0 && area.knowledge !== entranceKnowledge) errors.push(architectureError('ENTRANCE_KNOWLEDGE_MISMATCH', `${path}.knowledge`, area.knowledge, `The first/entrance area must use requested knowledge ${entranceKnowledge}.`));
-        if (index > 0 && area.knowledge === 'VISITED' && !allAreasVisited) {
-            errors.push(architectureError('PREMATURELY_VISITED', `${path}.knowledge`, area.knowledge, 'Only the entrance is VISITED on initial creation unless every area is VISITED for a story-established familiar site; otherwise use DISCOVERED or UNREVEALED.'));
-        }
         if (entranceKnowledge !== 'VISITED' && area.knowledge === 'VISITED') {
             errors.push(architectureError('OFFSITE_AREA_VISITED', `${path}.knowledge`, area.knowledge, 'Explicit offsite structural creation does not establish that the party visited any child-map area.'));
         }
@@ -785,6 +782,30 @@ export function validateDungeonMapArchitecture(raw, { site = '', entrance = '', 
         for (const area of areas) {
             if (area?.id && !reached.has(area.id)) errors.push(architectureError('UNREACHABLE_AREA', '$.areas', area.id, 'Connect this area to the entrance graph. Use a LOCKED/BLOCKED route when access is initially prevented.'));
         }
+    }
+
+    if (!allAreasVisited && entranceKnowledge === 'VISITED') {
+        const visitedIds = new Set(areas.filter(area => area?.knowledge === 'VISITED').map(area => area.id));
+        const reached = new Set();
+        if (areas[0]?.knowledge === 'VISITED') reached.add(areas[0].id);
+        // Set iteration visits newly added neighbors in breadth-first order.
+        // Keeping the first three preserves a connected prefix of the traversal.
+        for (const id of reached) {
+            for (const target of graph.get(id) || []) {
+                if (visitedIds.has(target)) reached.add(target);
+            }
+        }
+        const allowedVisited = new Set([...reached].slice(0, 3));
+        areas.forEach((area, index) => {
+            if (area?.knowledge === 'VISITED' && !allowedVisited.has(area.id)) {
+                errors.push(architectureError(
+                    'PREMATURELY_VISITED',
+                    `$.areas[${index}].knowledge`,
+                    area.knowledge,
+                    'On initial creation, mark the entrance and up to two additional areas actually traversed in the triggering turn VISITED. Each must be reachable from the entrance through VISITED areas only. Mark other areas UNREVEALED or DISCOVERED if explicitly seen or learned about. A story-established familiar site may mark every area VISITED.',
+                ));
+            }
+        });
     }
 
     const assetIds = new Set();
@@ -2829,18 +2850,27 @@ export function listMappedSiteSummaries(sites) {
 }
 
 /**
- * Always-on index of existing maps. Independent of the live footer and lore keys,
- * so the narrator can skip CreateAreaMap while still approaching a mapped site.
+ * Index of existing maps. Defaults to a compact read-only manifest for the Narrator,
+ * and includes attachment cell choices and CreateAreaMap details when requested by the Map Agent.
  */
-export function buildMappedSitesInjection(sites) {
+export function buildMappedSitesInjection(sites, { forMapAgent = false } = {}) {
     const rows = listMappedSiteSummaries(sites);
+    if (forMapAgent) {
+        const lines = rows.length
+            ? rows.map(row => `- ${row.siteRoot} (${row.kind}${row.hostSite ? `; inside ${row.hostSite}` : ''})${row.cells?.length ? `\n  attachTo.cell choices: ${row.cells.join(' | ')}` : ''}`)
+            : ['- None.'];
+        const guidance = rows.length
+            ? 'Every site below already has a private map. Do not recreate one. To attach a new DUNGEON/INTERIOR from anywhere, use attachTo.site = the exact listed map path and attachTo.cell = one exact cell choice printed beneath it. No BUILDING or player movement is required; the runtime creates the SUB* gateway. SETTLEMENT, DUNGEON, and INTERIOR may host children up to three mapped levels; SETTLEMENT itself cannot be nested.'
+            : 'No private maps exist yet. CreateAreaMap is allowed for a new unmapped dungeon, settlement, or significant interior.';
+        return `[MAPPED_SITES — INTERNAL]\nOnly the site entries below have maps. LOC IDs are lore references, never proof of a map. A listed cell or BUILDING has no separate map unless listed as its own site.\n${guidance}\n\n${lines.join('\n')}\n[/MAPPED_SITES]\n`;
+    }
     const lines = rows.length
-        ? rows.map(row => `- ${row.siteRoot} (${row.kind}${row.hostSite ? `; inside ${row.hostSite}` : ''})${row.cells?.length ? `\n  attachTo.cell choices: ${row.cells.join(' | ')}` : ''}`)
+        ? rows.map(row => `- ${row.siteRoot} (${row.kind}${row.hostSite ? `; inside ${row.hostSite}` : ''})`)
         : ['- None.'];
     const guidance = rows.length
-        ? 'Every site below already has a private map. Do not recreate one. To attach a new DUNGEON/INTERIOR from anywhere, use attachTo.site = the exact listed map path and attachTo.cell = one exact cell choice printed beneath it. No BUILDING or player movement is required; the runtime creates the SUB* gateway. SETTLEMENT, DUNGEON, and INTERIOR may host children up to three mapped levels; SETTLEMENT itself cannot be nested. DUNGEON_REALITY is attached while the footer matches a mapped site, or for one turn when player input names it exactly.'
-        : 'No private maps exist yet. CreateAreaMap is allowed for a new unmapped dungeon, settlement, or significant interior.';
-    return `[MAPPED_SITES — INTERNAL]\nOnly the site entries below have maps. LOC IDs are lore references, never proof of a map. A listed cell or BUILDING has no separate map unless listed as its own site.\n${guidance}\n\n${lines.join('\n')}\n[/MAPPED_SITES]\n`;
+        ? 'Existing mapped sites (read-only reference). Use exact mapped site names in Location footers when inside one. DUNGEON_REALITY is attached when inside a mapped site.'
+        : 'No private maps exist yet. Narrate locations naturally; the external post-turn Map Agent manages map creation.';
+    return `[MAPPED_SITES — INTERNAL]\n${guidance}\n\n${lines.join('\n')}\n[/MAPPED_SITES]\n`;
 }
 
 /**

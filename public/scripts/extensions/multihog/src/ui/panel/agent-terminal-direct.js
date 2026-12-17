@@ -121,6 +121,9 @@ export function wireAgentTerminalDirectPrompts({
         if (skipped === 'busy') return { kind: 'warning', message: 'Another agent is already running.' };
         if (skipped === 'stopped') return { kind: 'info', message: 'Stopped.' };
         if (result?.ok && result?.noop) return { kind: 'info', message: 'Nothing durable changed.' };
+        if (result?.ok && (result?.action === 'CREATE_MAP' || result?.createdMap)) {
+            return { kind: 'success', message: result.siteRoot ? `Area map created (${result.siteRoot}).` : 'Area map created.' };
+        }
         if (result?.ok) return { kind: 'success', message: 'Occupancy update applied.' };
         return { kind: 'error', message: 'Could not apply a valid occupancy update.' };
     };

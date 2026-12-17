@@ -203,7 +203,6 @@ function formatLore(snapshot, settings) {
     // Only the owning LOC has a map. Descendant lore and matching labels cannot establish ownership.
     const mappedIds = new Set(Object.values(snapshot.lore?.maps || {})
         .filter(site => site?.document && site.entryId).map(site => site.entryId));
-    const mappingEnabled = isLocationMappingEnabled(settings);
     const keywordIds = new Set((settings.keywordActivatedKeys || []).map(String));
     const worldIds = new Set((settings.activeWorldKeys || []).map(String));
     const keyword = [];
@@ -213,14 +212,12 @@ function formatLore(snapshot, settings) {
         const id = String(entry.id || '');
         const location = entry.category === 'LOC' || id.startsWith('LOC:');
         const mapped = mappedIds.has(id);
-        const marker = location ? (mapped ? '[MAPPED = YES | Existing site map. Do not recreate.]'
+        const marker = location ? (mapped ? '[MAPPED = YES | Existing site map.]'
             : '[MAPPED = NO | No map of its own. Child locations are lore only.]') : '';
         const body = [
             [text(entry.label || entry.id), marker].filter(Boolean).join(' '),
             text(entry.content),
             entry.childLocations?.length ? 'Child locations (lore only): ' + entry.childLocations.join(' | ') : '',
-            location && !mapped && mappingEnabled && entry.childLocations?.length > 1
-                ? 'If this is the current multi-room site, call CreateAreaMap before narration. Do not map ordinary rooms separately.' : '',
         ].filter(Boolean).join('\n');
         if (!body) continue;
         if (worldIds.has(id) || id.startsWith('WORLD:')) world.push(body);

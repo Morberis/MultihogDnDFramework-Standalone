@@ -1,4 +1,4 @@
-import { createCreateAreaMapTool, executeManualArchitectJob } from './map-architect-executor.js';
+import { executeManualArchitectJob } from './map-architect-executor.js';
 import { chatReaderForRebuild, getJobGenerationRun } from './derived-rebuild.js';
 import { MultihogStateError } from './errors.js';
 import { executeNarratorJob, NARRATOR_LEASE_MS } from './narrator-executor.js';
@@ -37,7 +37,7 @@ export class GenerationCoordinator {
         this.lore = options.lore || null;
         this.provider = options.provider || null;
         this.directories = options.directories || null;
-        this.tools = { CreateAreaMap: createCreateAreaMapTool(), ...options.tools };
+        this.tools = { ...options.tools };
         this.readSecret = options.readSecret;
         this.imageFetch = options.imageFetch;
         this.invokeNativeEndpoint = options.invokeNativeEndpoint;

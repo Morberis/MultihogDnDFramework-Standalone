@@ -32,9 +32,12 @@ export function composeManualUpdaterPlan(database, chatId, intent) {
         return intent.siteId || (location && locationContainsSiteRoot(location, root)) ? [{ id: row.public_id, root }] : [];
     });
     candidates.sort((a, b) => normalizeDungeonLabel(b.root).length - normalizeDungeonLabel(a.root).length);
-    if (!candidates.length) throw new ChatStateError(intent.siteId
-        ? 'The requested map is missing or outside this campaign.' : 'The current narrator footer does not select a mapped site.',
-    intent.siteId ? 'MAP_SCOPE_CONFLICT' : 'MAP_SITE_REQUIRED', 409);
+    if (!candidates.length) {
+        if (intent.siteId) {
+            throw new ChatStateError('The requested map is missing or outside this campaign.', 'MAP_SCOPE_CONFLICT', 409);
+        }
+        return { ...intent, siteId: null, scopeId };
+    }
     if (!intent.siteId && candidates.some((candidate, index) => index > 0
         && normalizeDungeonLabel(candidate.root) === normalizeDungeonLabel(candidates[0].root))) {
         throw new ChatStateError('More than one scoped map has this canonical site name.', 'MAP_SITE_AMBIGUOUS', 409);

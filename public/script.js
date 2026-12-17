@@ -2395,6 +2395,11 @@ registerUpdaterTaskController(createManualTaskController({
     flush: flushFirstPartyMultihogState,
     readConnection: () => readFirstPartyAgentConnection('map-updater'),
     resolveProfile: settings => resolveNativeUtilityProfile({ settings, profileKey: 'manual-map-updater' }),
+    resolveAgentProfiles: async () => {
+        const architectSettings = await readFirstPartyAgentConnection('map-architect');
+        const architectProfile = await resolveNativeUtilityProfile({ settings: architectSettings, profileKey: 'manual-map-architect' });
+        return architectProfile?.id ? { 'map-architect': architectProfile.id } : {};
+    },
     refresh: refreshFirstPartyCampaign,
 }));
 

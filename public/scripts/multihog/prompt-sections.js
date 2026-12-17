@@ -114,6 +114,10 @@ export function transformBaseSectionContent(tag, innerContent, settings) {
         return '';
     }
 
+    if (tag === 'dungeon_reality_and_hidden_mapping') {
+        return `<dungeon_reality>\n${innerContent.trim()}\n</dungeon_reality>`;
+    }
+
     if (tag === 'end_of_output_footer') {
         let footerContent = `<end_of_output_footer>\n${innerContent.trim()}\n</end_of_output_footer>`;
         if (settings.use24hTime) {

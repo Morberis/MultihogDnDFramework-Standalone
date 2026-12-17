@@ -40,6 +40,10 @@ import { collectModelText } from './model-text.js';
 import { MultihogStateError } from './errors.js';
 import { getJobGenerationRun } from './derived-rebuild.js';
 import { architectReferenceContext, inferArchitectBrief } from './map-architect-brief.js';
+import {
+    buildLockedTurn1CanonPrompt,
+    findDuplicateMappedSite,
+} from '../../public/scripts/extensions/multihog/map-agent-classifier.js';
 
 export const CREATE_AREA_MAP_TOOL_NAME = 'CreateAreaMap';
 const MAX_CORRECTION_ATTEMPTS = 1;
@@ -141,7 +145,7 @@ function findExistingArchitectSite(sites, requestedSite, hostContext = null) {
     });
 }
 
-function topologyUserPrompt(args, context, currentLocation = '', hostContext = null, entranceKnowledge = 'VISITED') {
+function topologyUserPrompt(args, context, currentLocation = '', hostContext = null, entranceKnowledge = 'VISITED', { lockedTurn1Canon = false } = {}) {
     return `CREATE ONE PRIVATE TOPOLOGY
 Exact site root: ${args.site}
 Entrance area: ${args.entrance}
@@ -154,6 +158,9 @@ ${args.prompt}
 Attachment: ${args.attachTo ? `Create offsite and attach beneath map "${args.attachTo.site}" in exact cell "${args.attachTo.cell}". This is a structural edit only; do not move the party or infer that they entered.` : 'No explicit offsite attachment; runtime may use the active mapped cell as shorthand.'}
 ${hostContext?.topologyPromptContext || ''}
 Live location footer: ${currentLocation || '(none yet)'}
+${lockedTurn1Canon ? `
+LOCKED TURN 1 CANON
+Preserve the exact areas, connections, and current party position established in Turn 1. For on-site creation, mark the entrance and connected areas the party physically entered or traversed VISITED, up to three total unless the story establishes familiarity with the whole site. Preserve each distinct space. Mark unexplored areas UNREVEALED or DISCOVERED if explicitly seen from afar or learned about.` : ''}
 
 LANGUAGE
 Copy Exact site root and Entrance area character-for-character. Write every human-readable area name, geometry line, and route detail in that same language and script. Do not translate them into English. JSON keys, kebab-case IDs, and enums stay English.
@@ -207,7 +214,7 @@ function lockedTopologyForPrompt(document) {
     };
 }
 
-function assetsUserPrompt(args, topology, context, currentTime = '', hostContext = null, includeManifest = []) {
+function assetsUserPrompt(args, topology, context, currentTime = '', hostContext = null, includeManifest = [], { lockedTurn1Canon = false } = {}) {
     return `POPULATE ONE LOCKED PRIVATE MAP
 Exact site root: ${args.site}
 Kind: ${args.kind} (${kindBrief(args.kind)})
@@ -218,6 +225,9 @@ ${args.prompt}
 ${hostContext?.promptContext || ''}
 ${architectInclusionPrompt(includeManifest)}
 Current in-world time (authoritative): ${currentTime || 'Unknown'}
+${lockedTurn1Canon ? `
+LOCKED TURN 1 CANON
+Preserve every NPC/creature and object already narrated in Turn 1 as KNOWN in their Turn-1 location. Generate unseen threats, loot, and hazards in unexplored areas as UNREVEALED.` : ''}
 
 LOCKED TOPOLOGY — copy area IDs exactly; do not alter or reproduce this structure in the response:
 ${JSON.stringify(lockedTopologyForPrompt(topology), null, 2)}
@@ -327,8 +337,19 @@ function renewLease(context) {
 }
 
 /**
- * Run CreateAreaMap inside the Narrator tool loop. Failures return a private
- * error string; they must not fail the Narrator job.
+ * Prepare a new area map post-turn for atomic commit inside Map Updater.
+ * Returns the prepared map plan without writing directly to SQLite.
+ */
+export async function preparePostTurnAreaMap(rawArgs, context = {}) {
+    return runCreateAreaMap(rawArgs, {
+        ...context,
+        postTurnCreate: true,
+        completeMap: plan => plan,
+    });
+}
+
+/**
+ * Run CreateAreaMap inside a tool context. Failures return a private error string.
  */
 export async function executeCreateAreaMapTool(rawArgs, context = {}) {
     try {
@@ -454,16 +475,36 @@ async function runCreateAreaMap(rawArgs, context) {
             hostLocation = currentLocation;
         }
     }
-    const hostContext = resolveHostedCreationContext(loaded, hostLocation, args);
-    const entranceKnowledge = hostContext?.explicit || (context.manualCreation && !context.mapCurrentLocation
+    const postTurnCreate = Boolean(context.postTurnCreate);
+    let hostContext = resolveHostedCreationContext(loaded, hostLocation, args);
+    let entranceKnowledge = hostContext?.explicit || (context.manualCreation && !context.mapCurrentLocation
         && !locationContainsSiteRoot(currentLocation, args.site))
         ? 'UNREVEALED' : 'VISITED';
-    const existing = findExistingArchitectSite(loaded.sites, args.site, hostContext);
+    if (postTurnCreate) {
+        const activeEntry = Boolean(
+            context.activeEntry
+            || !hostContext?.explicit
+            || (currentLocation && locationContainsSiteRoot(currentLocation, args.site)),
+        );
+        entranceKnowledge = activeEntry ? 'VISITED' : 'UNREVEALED';
+        if (hostContext) {
+            hostContext = { ...hostContext, hidden: !activeEntry };
+        }
+        args.prompt = buildLockedTurn1CanonPrompt(args.prompt, {
+            playerMessage: context.playerMessage || '',
+            narratorMessage: context.narratorMessage || '',
+            currentFooter: currentLocation,
+            site: args.site,
+            entrance: args.entrance,
+        });
+    }
+    const existing = findExistingArchitectSite(loaded.sites, args.site, hostContext)
+        || findDuplicateMappedSite(loaded.sites, args, hostContext);
     const includeManifest = resolveArchitectInclusions(include, loaded.sites, { kind: args.kind, existing, hostContext });
     const existingDoc = existing?.document || (existing?.mapChunks?.length ? parseDungeonMapDocument(existing.mapChunks[0], existing.siteRoot).document : null);
     if (existingDoc) {
         context.reportProgress?.('reuse');
-        if (hostContext) {
+        if (hostContext && (!postTurnCreate || !existingDoc.hostSite || !dungeonSiteRootsMatch(existingDoc.hostSite, hostContext.hostSite))) {
             const plan = prepareArchitectMap({
                 lore,
                 prefix: settings.routerCampaignPrefix,
@@ -490,7 +531,9 @@ async function runCreateAreaMap(rawArgs, context) {
         ...generationProfile,
         config: { ...asObject(generationProfile.config), stream: true },
     };
-    const story = recentStory(messages, rawArgs.lookback ?? lookbackTurns(settings), { sites: loaded.sites });
+    const story = typeof context.hydratedStory === 'string' && context.hydratedStory.trim()
+        ? context.hydratedStory
+        : recentStory(messages, rawArgs.lookback ?? lookbackTurns(settings), { sites: loaded.sites });
     const currentTime = currentTimeFrom(settings);
     const architectureOpts = {
         site: args.site,
@@ -501,7 +544,7 @@ async function runCreateAreaMap(rawArgs, context) {
         threat: args.threat,
     };
 
-    let topologyPrompt = topologyUserPrompt(args, story, currentLocation, hostContext, entranceKnowledge);
+    let topologyPrompt = topologyUserPrompt(args, story, currentLocation, hostContext, entranceKnowledge, { lockedTurn1Canon: postTurnCreate });
     let topology = null;
     let topologyIssues = [];
     for (let attempt = 0; attempt <= MAX_CORRECTION_ATTEMPTS; attempt++) {
@@ -551,7 +594,7 @@ async function runCreateAreaMap(rawArgs, context) {
     }
 
     const placementSystem = text(settings.mapArchitectSystemPrompt) || DEFAULT_MAP_ARCHITECT_SYSTEM_PROMPT;
-    let placementPrompt = assetsUserPrompt(args, topology, story, currentTime, hostContext, includeManifest);
+    let placementPrompt = assetsUserPrompt(args, topology, story, currentTime, hostContext, includeManifest, { lockedTurn1Canon: postTurnCreate });
     let completedMap = null;
     let placementIssues = [];
     for (let attempt = 0; attempt <= MAX_CORRECTION_ATTEMPTS; attempt++) {

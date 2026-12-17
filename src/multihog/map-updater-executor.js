@@ -3,6 +3,8 @@ import { MULTIHOG_COMPONENTS } from '../../public/scripts/multihog/schema-regist
 import { getJobGenerationRun } from './derived-rebuild.js';
 import { isLocationMappingEnabled } from '../../public/scripts/extensions/multihog/src/state/section-enabled.js';
 import {
+    buildMappedSitesInjection,
+    dungeonSiteRootsMatch,
     extractFooterLocation,
     formatDungeonMapForUpdater,
     getDungeonMessageText,
@@ -11,6 +13,21 @@ import {
     normalizeMapSiteKind,
     resolveBuildingPopulationTarget,
 } from '../../public/scripts/extensions/multihog/dungeon-reality.js';
+import {
+    DEFAULT_MAP_AGENT_CLASSIFIER_SYSTEM_PROMPT,
+    MAP_AGENT_ACTIONS,
+    buildLockedTurn1CanonPrompt,
+    composeMapAgentClassifierUserPrompt,
+    extractTurnFootersAndMessages,
+    findDuplicateMappedSite,
+    parseMapAgentClassification,
+    resolveClassifierBuildingTarget,
+} from '../../public/scripts/extensions/multihog/map-agent-classifier.js';
+import { normalizeMapAttachment, resolveHostedCreationContext } from '../../public/scripts/extensions/multihog/map-hosting-context.js';
+import { loadArchitectSites } from './map-architect-persist.js';
+import { preparePostTurnAreaMap } from './map-architect-executor.js';
+import { synthesizePostTurnCreateBrief } from './map-architect-brief.js';
+import { hydrateMapCreationContext, resolveStageALocationLoreTree } from './map-agent-hydration.js';
 import { parseMapArchitectResponse } from '../../public/scripts/extensions/multihog/map-architect-parser.js';
 import { DEFAULT_MAP_UPDATER_SYSTEM_PROMPT } from '../../public/scripts/extensions/multihog/map-updater-prompt.js';
 import { selectMapUpdaterSystemPrompt } from '../../public/scripts/extensions/multihog/map-updater-direct-prompt.js';
@@ -187,6 +204,7 @@ export function composeMapUpdaterUserPrompt(loaded, {
     previousLocation = '',
     inspectorPass = false,
     instruction = '',
+    hydratedContext = '',
 } = {}) {
     const kind = normalizeMapSiteKind(loaded.context.document?.kind);
     if (instruction) return `DIRECT MAP COMMAND
@@ -221,7 +239,7 @@ ${currentTime || 'Unknown'}
 
 ## CURRENT MAP
 ${formatDungeonMapForUpdater(loaded.context.document, inspectorPass ? '' : loaded.currentLocation)}
-${formatBuildingPopulationBundle(populationTarget)}
+${formatBuildingPopulationBundle(populationTarget)}${text(hydratedContext) ? `\n\n## HYDRATED CAMPAIGN CONTEXT\n${text(hydratedContext)}` : ''}
 
 ## RECENT STORY
 ${recentStory || '(No additional recent context.)'}
@@ -252,7 +270,7 @@ ${currentTime || 'Unknown'}
 
 ## CURRENT MAP
 ${formatDungeonMapForUpdater(loaded.context.document, promptOpts.inspectorPass ? '' : loaded.currentLocation)}
-${formatBuildingPopulationBundle(populationTarget)}
+${formatBuildingPopulationBundle(populationTarget)}${text(promptOpts?.hydratedContext) ? `\n\n## HYDRATED CAMPAIGN CONTEXT\n${text(promptOpts.hydratedContext)}` : ''}
 
 ## RECENT STORY
 ${recentStory || '(No additional recent context.)'}
@@ -302,6 +320,7 @@ function watermarkWrites(scheduler, map, chatLength, { stamp = true, mapOps = []
 async function runOccupancyPass({
     lore, job, run, provider, secrets, settings, messages,
     loadedContext, reportProgress, trigger = 'normal', deferWatermark = false, manual = null,
+    forcedPopulationTarget = null, hydratedContext = '', hydratedHistory = '', signal,
 }) {
     if (loadedContext.skipped) return loadedContext;
     const loaded = { context: loadedContext, currentLocation: loadedContext.currentLocation };
@@ -310,9 +329,9 @@ async function runOccupancyPass({
     const inspectorPass = Boolean(manual && !loadedContext.isActiveSite);
     const populationTarget = exitPass || instruction || inspectorPass
         ? null
-        : resolveBuildingPopulationTarget(loadedContext.document, loadedContext.currentLocation);
+        : (forcedPopulationTarget || resolveBuildingPopulationTarget(loadedContext.document, loadedContext.currentLocation));
     const memo = text(settings.currentMemo);
-    const recentStory = recentStoryContext(messages, settings, {
+    const recentStory = text(hydratedHistory) || recentStoryContext(messages, settings, {
         isManual: Boolean(manual), lookback: manual?.lookback ?? null,
         minLookbackTurns: populationTarget ? BUILDING_POPULATION_MIN_LOOKBACK_TURNS : null,
     });
@@ -320,6 +339,7 @@ async function runOccupancyPass({
     const promptOpts = {
         exitPass,
         instruction, inspectorPass,
+        hydratedContext,
         previousLocation: exitPass ? previousFooterForSite(messages, loadedContext.siteRoot) : '',
     };
     const systemPrompt = selectMapUpdaterSystemPrompt(instruction, settings.mapUpdaterSystemPrompt || DEFAULT_MAP_UPDATER_SYSTEM_PROMPT);
@@ -336,7 +356,7 @@ async function runOccupancyPass({
         reportProgress(attempt ? 'updater-correction' : exitPass ? 'updater-exit' : 'updater-review');
         lastOutput = await collectText(provider, {
             purpose: MAP_UPDATER_JOB_KIND, runId: run.id, jobId: job.id,
-            profile, secrets, messages: [
+            profile, secrets, signal, messages: [
                 { role: 'system', content: systemPrompt },
                 { role: 'user', content: prompt },
             ],
@@ -408,8 +428,10 @@ async function runOccupancyPass({
 }
 
 /**
- * Runs a claimed Map Updater job: skip when mapping is off or the cadence is
- * not due, otherwise occupancy (and site-exit) against the Locations book.
+ * Runs a claimed post-turn Map Agent (Map Updater) job:
+ * - Skips when mapping is off, cadence is not due, or the turn was a level-up interception.
+ * - Classifies every normal turn into NO_OP, UPDATE_EXISTING, FILL_BUILDING, or CREATE_MAP.
+ * - Isolates transient post-turn failures so chat state and future turns remain unblocked.
  */
 export async function executeMapUpdaterJob({
     repository,
@@ -419,13 +441,16 @@ export async function executeMapUpdaterJob({
     provider,
     directories,
     readSecret,
+    signal,
+    hydrateContext = hydrateMapCreationContext,
 }) {
     const run = getJobGenerationRun(repository, job);
     if (run.status === 'aborted') return { status: 'aborted' };
     const manual = run.mode === 'manual' ? run.promptSnapshot?.manualUpdater : null;
-    if (run.mode === 'manual' && (!manual?.siteId || !manual.scopeId)) {
+    if (run.mode === 'manual' && !manual?.scopeId) {
         throw new MultihogStateError('The queued manual Map Updater target is unavailable.', 'GENERATION_CONFIGURATION_REQUIRED', 409);
     }
+    const manualTargeted = Boolean(manual?.siteId);
     const settings = mapUpdaterSettings(repository, run);
     const scheduler = repository.getComponent('campaign', run.chatId, MULTIHOG_COMPONENTS.SCHEDULER);
     const map = repository.getComponent('campaign', run.chatId, MULTIHOG_COMPONENTS.MAP);
@@ -433,14 +458,31 @@ export async function executeMapUpdaterJob({
     if (!manual && (settings.enabled === false || settings.mapUpdaterEnabled === false)) return completeSkip(repository, job, 'disabled');
     if (!isLocationMappingEnabled(settings)) return completeSkip(repository, job, 'location_mapping_off');
     if (!lore) return completeSkip(repository, job, 'no_active_map');
+
+    const messages = chats?.getChat?.(run.chatId)?.messages || [];
+    const assistantMsg = messages.find(message => message.message_id === run.assistantMessageId);
+    const userMsg = messages.find(message => message.message_id === run.userMessageId);
+    const isLevelUpInterception = Boolean(
+        (tracker.value?.pendingLevelUp && Number.isInteger(tracker.value.pendingLevelUp.targetLevel))
+        || assistantMsg?.extra?.multihogLevelUp
+        || userMsg?.extra?.multihogLevelUp,
+    );
+    if (!manual && isLevelUpInterception) {
+        return completeSkip(repository, job, 'level_up_intercepted');
+    }
+
     const generationProfile = generationProfileFor(run, MAP_UPDATER_JOB_KIND);
     const agentRun = { ...run, profile: generationProfile };
     resolveProviderEndpoint(generationProfile);
     const secrets = resolveGenerationSecrets(directories, generationProfile.secretRefs, { readSecret });
-    const messages = chats?.getChat?.(run.chatId)?.messages || [];
     const chatLength = messages.length;
+    const scopeId = String(manual?.scopeId || settings.lorebookScopeId || run.chatId);
     const currentContext = loadDungeonMapContext({ lore, chats, run, settings, siteId: manual?.siteId || '' });
-    if (manual && currentContext.skipped) throw new MultihogStateError('The queued map is missing or outside its original scope.', 'MAP_SCOPE_CONFLICT', 409);
+    if (manualTargeted && currentContext.skipped) throw new MultihogStateError('The queued map is missing or outside its original scope.', 'MAP_SCOPE_CONFLICT', 409);
+    const loadedSites = manualTargeted
+        ? null
+        : loadArchitectSites(lore, scopeId, settings.routerCampaignPrefix ? `${settings.routerCampaignPrefix}_Locations` : 'Locations');
+
     const currentRoot = currentContext.skipped ? '' : text(currentContext.siteRoot);
     const previousRoot = text(settings.mapUpdaterLastSiteRoot);
     let pendingExitRoot = manual ? '' : text(settings.mapUpdaterPendingExitRoot);
@@ -454,22 +496,23 @@ export async function executeMapUpdaterJob({
     const due = cadenceDue(settings, chatLength) || forceBuilding || Boolean(pendingExitRoot);
     if (!manual && !due) return completeSkip(repository, job, 'not_due');
 
-    // Inspect both maps before the first provider yield. The second pass must
-    // not silently adopt an edit made while the departure pass was running.
+    // Inspect both maps (and all scoped books in auto mode) before the first provider yield.
     const exitContext = pendingExitRoot ? loadDungeonMapContext({ lore, chats, run, settings, siteRoot: pendingExitRoot }) : null;
     const resumedPendingSite = Boolean(exitContext?.entryId && exitContext.entryId === currentContext.entryId);
     if (resumedPendingSite) mapOps.push({ type: 'set', path: 'mapUpdaterPendingExitRoot', value: '' });
-    const expectedBookRevisions = Object.fromEntries([exitContext, currentContext]
-        .filter(context => context && !context.skipped).map(context => [context.bookName, context.bookRevision]));
-    const expectedScopeRevision = lore.getScopeState(settings.lorebookScopeId || run.chatId).revision;
+    const expectedBookRevisions = manualTargeted
+        ? Object.fromEntries([exitContext, currentContext]
+            .filter(context => context && !context.skipped).map(context => [context.bookName, context.bookRevision]))
+        : Object.fromEntries(Object.entries(loadedSites?.books || {}).map(([name, book]) => [name, book.revision]));
+    const expectedScopeRevision = lore.getScopeState(scopeId).revision;
     const componentChecks = [[MULTIHOG_COMPONENTS.TRACKER, tracker], [MULTIHOG_COMPONENTS.SCHEDULER, scheduler],
         [MULTIHOG_COMPONENTS.MAP, map]].map(([component, inspected]) => ({ component, expectedRevision: inspected.revision }));
     const reportProgress = stage => repository.recordGenerationActivity({ job, source: MAP_UPDATER_JOB_KIND, stage });
 
     try {
-        if (manual) {
+        if (manualTargeted) {
             const result = await runOccupancyPass({ lore, job, run: agentRun, provider, secrets, settings, messages,
-                loadedContext: currentContext, manual, reportProgress });
+                loadedContext: currentContext, manual, reportProgress, signal });
             const operations = result.loreOperations || [];
             if (operations.length) reportProgress('updater-save');
             return repository.completeJob({ jobId: job.id, leaseToken: job.leaseToken,
@@ -481,32 +524,352 @@ export async function executeMapUpdaterJob({
                 loreRepository: lore, output: { ok: true, changed: operations.length > 0, noop: result.noop === true,
                     siteId: manual.siteId, siteRoot: currentContext.siteRoot } });
         }
-        const occupancyDue = cadenceDue(settings, chatLength) || forceBuilding || resumedPendingSite;
+
+        // Step 1: Stage A — Classify the finished turn with targeted LOC lore tree (no Stage B hydration).
+        reportProgress('updater-classify');
+        const turnInfo = extractTurnFootersAndMessages(messages, {
+            userMessageId: run.userMessageId,
+            assistantMessageId: run.assistantMessageId,
+        });
+        const catalog = typeof lore.catalog === 'function' ? lore.catalog({ scopeId }) : [];
+        const stageALocTree = resolveStageALocationLoreTree({
+            lore,
+            scopeId,
+            catalog,
+            currentLocation: turnInfo.currentFooter,
+        });
+        const mappedSitesManifest = buildMappedSitesInjection(loadedSites.sites, { forMapAgent: true });
+        const activeDungeonReality = currentContext.skipped
+            ? ''
+            : formatDungeonMapForUpdater(currentContext.document, currentContext.currentLocation);
+        const detectedBuildingTarget = currentContext.skipped
+            ? null
+            : resolveBuildingPopulationTarget(currentContext.document, currentContext.currentLocation);
+        const classifierPrompt = composeMapAgentClassifierUserPrompt({
+            playerMessage: turnInfo.playerMessage,
+            narratorMessage: turnInfo.narratorMessage,
+            recentTurns: turnInfo.recentTurns,
+            previousFooter: turnInfo.previousFooter,
+            currentFooter: turnInfo.currentFooter,
+            locationLoreContext: stageALocTree?.formatted || '',
+            mappedSitesManifest,
+            activeDungeonReality,
+            buildingPopulationTarget: detectedBuildingTarget,
+            manualInstruction: manual?.instruction || '',
+        });
+        const classifierProfile = {
+            ...asObject(agentRun.profile),
+            config: { ...asObject(agentRun.profile?.config), stream: true },
+        };
+        const classifierRaw = await collectText(provider, {
+            purpose: `${MAP_UPDATER_JOB_KIND}:classify`,
+            runId: run.id,
+            jobId: job.id,
+            profile: classifierProfile,
+            secrets,
+            signal,
+            messages: [
+                { role: 'system', content: DEFAULT_MAP_AGENT_CLASSIFIER_SYSTEM_PROMPT },
+                { role: 'user', content: classifierPrompt },
+            ],
+        });
+        const classification = parseMapAgentClassification(classifierRaw);
+        if (!classification.ok) {
+            throw new MultihogStateError(
+                classification.error || 'Map Agent classifier returned invalid output.',
+                'MAP_AGENT_INVALID_CLASSIFICATION',
+                502,
+            );
+        }
+
+        const hasExistingBooks = Object.keys(expectedBookRevisions).length > 0;
+        const noopLoreChecks = hasExistingBooks ? { expectedScopeRevision, expectedBookRevisions } : null;
+
+        // Step 2: Action routing
+        if (classification.action === MAP_AGENT_ACTIONS.NO_OP) {
+            if (pendingExitRoot && !resumedPendingSite && exitContext && !exitContext.skipped) {
+                const exitResult = await runOccupancyPass({
+                    lore, job, run: agentRun, provider, secrets, settings, messages,
+                    loadedContext: exitContext, trigger: 'site_exit', deferWatermark: false, reportProgress, signal,
+                });
+                const operations = exitResult.loreOperations || [];
+                if (operations.length) {
+                    mapOps.push({ type: 'set', path: 'mapUpdaterPendingExitRoot', value: '' });
+                    if (currentRoot) mapOps.push({ type: 'set', path: 'mapUpdaterLastSiteRoot', value: currentRoot });
+                    if (exitResult.threads?.length) {
+                        mapOps.push({
+                            type: 'set',
+                            path: 'mapEvolutionThreadsBySite',
+                            value: appendEvolutionThreads(map.value.mapEvolutionThreadsBySite, exitResult.siteId, exitResult.threads),
+                        });
+                    }
+                    reportProgress('updater-save');
+                    return repository.completeJob({
+                        jobId: job.id,
+                        leaseToken: job.leaseToken,
+                        componentWrites: watermarkWrites(scheduler, map, chatLength, { stamp: true, mapOps }),
+                        loreWrite: { operations, expectedScopeRevision, expectedBookRevisions: exitResult.expectedBookRevisions || {} },
+                        loreRepository: lore,
+                        componentChecks,
+                        loreChecks: { expectedScopeRevision, expectedBookRevisions },
+                        output: {
+                            ok: true,
+                            changed: true,
+                            noop: false,
+                            action: MAP_AGENT_ACTIONS.NO_OP,
+                            reason: classification.reason,
+                            siteRoot: currentRoot,
+                        },
+                    });
+                }
+            }
+            return repository.completeJob({
+                jobId: job.id,
+                leaseToken: job.leaseToken,
+                componentChecks,
+                loreChecks: noopLoreChecks,
+                output: {
+                    ok: true,
+                    changed: false,
+                    noop: true,
+                    action: MAP_AGENT_ACTIONS.NO_OP,
+                    reason: classification.reason,
+                    siteRoot: currentRoot,
+                },
+            });
+        }
+
+        if (classification.action === MAP_AGENT_ACTIONS.CREATE_MAP) {
+            const createArgs = classification.create;
+            let hostPreview = null;
+            try {
+                hostPreview = resolveHostedCreationContext(loadedSites, turnInfo.currentFooter, {
+                    ...createArgs,
+                    briefDescription: createArgs.brief_description,
+                    attachTo: normalizeMapAttachment(createArgs.attachTo),
+                });
+            } catch {
+                hostPreview = null;
+            }
+            const duplicate = findDuplicateMappedSite(loadedSites.sites, createArgs, hostPreview);
+            if (duplicate) {
+                return repository.completeJob({
+                    jobId: job.id,
+                    leaseToken: job.leaseToken,
+                    componentChecks,
+                    loreChecks: noopLoreChecks,
+                    output: {
+                        ok: true,
+                        changed: false,
+                        noop: true,
+                        action: MAP_AGENT_ACTIONS.NO_OP,
+                        duplicatePrevented: true,
+                        existingSite: duplicate.siteRoot,
+                        reason: classification.reason,
+                    },
+                });
+            }
+
+            reportProgress('updater-hydrate');
+            const hydrated = hydrateContext({
+                lore,
+                settings,
+                messages,
+                scopeId,
+                action: MAP_AGENT_ACTIONS.CREATE_MAP,
+                targetSite: createArgs.site,
+                parentSite: createArgs.attachTo?.site || currentRoot,
+                attachTo: createArgs.attachTo,
+                include: createArgs.include,
+                loadedSites,
+                currentLocation: turnInfo.currentFooter,
+                stageALocTree,
+            });
+
+            reportProgress('updater-create');
+            const resolvedCreateArgs = createArgs.needsBrief
+                ? await synthesizePostTurnCreateBrief({
+                    createSpec: createArgs,
+                    hydrated,
+                    turnInfo,
+                    manualInstruction: manual?.instruction || '',
+                    provider,
+                    directories,
+                    readSecret,
+                    run,
+                    job,
+                    signal,
+                })
+                : createArgs;
+
+            const basePrompt = manual?.instruction && !createArgs.needsBrief
+                ? `${resolvedCreateArgs.prompt}\n\nDirect user instruction: ${manual.instruction}`
+                : resolvedCreateArgs.prompt;
+            const groundedArgs = {
+                ...resolvedCreateArgs,
+                prompt: buildLockedTurn1CanonPrompt(basePrompt, {
+                    playerMessage: turnInfo.playerMessage,
+                    narratorMessage: turnInfo.narratorMessage,
+                    currentFooter: turnInfo.currentFooter,
+                    site: resolvedCreateArgs.site,
+                    entrance: resolvedCreateArgs.entrance,
+                }),
+            };
+            const plan = await preparePostTurnAreaMap(groundedArgs, {
+                repository,
+                chats,
+                lore,
+                provider,
+                directories,
+                readSecret,
+                run,
+                job,
+                signal,
+                reportProgress: stage => repository.recordGenerationActivity({ job, source: 'map-architect', stage }),
+                activeEntry: true,
+                playerMessage: turnInfo.playerMessage,
+                narratorMessage: turnInfo.narratorMessage,
+                hydratedStory: hydrated?.recentHistory || '',
+                referenceContext: hydrated?.formattedReferenceContext || '',
+            });
+            if (!plan?.loreWrite) {
+                return repository.completeJob({
+                    jobId: job.id,
+                    leaseToken: job.leaseToken,
+                    componentChecks,
+                    loreChecks: noopLoreChecks,
+                    output: {
+                        ok: true,
+                        changed: false,
+                        noop: true,
+                        action: MAP_AGENT_ACTIONS.NO_OP,
+                        duplicatePrevented: true,
+                        existingSite: plan?.document?.site || resolvedCreateArgs.site,
+                    },
+                });
+            }
+
+            const absorbedExit = Boolean(exitContext && Array.isArray(resolvedCreateArgs.include)
+                && resolvedCreateArgs.include.some(name => dungeonSiteRootsMatch(name, exitContext.siteRoot)));
+            let exitResult = null;
+            if (pendingExitRoot && !resumedPendingSite && !absorbedExit && exitContext && !exitContext.skipped) {
+                exitResult = await runOccupancyPass({
+                    lore, job, run: agentRun, provider, secrets, settings, messages,
+                    loadedContext: exitContext, trigger: 'site_exit', deferWatermark: true, reportProgress, signal,
+                });
+            }
+
+            const combinedOperations = [
+                ...plan.loreWrite.operations,
+                ...(exitResult?.loreOperations || []),
+            ];
+            const combinedBookRevisions = {
+                ...plan.loreWrite.expectedBookRevisions,
+                ...(exitResult?.expectedBookRevisions || {}),
+            };
+            mapOps.push({ type: 'set', path: 'mapUpdaterPendingExitRoot', value: '' });
+            mapOps.push({ type: 'set', path: 'mapUpdaterLastSiteRoot', value: plan.document.site });
+            if (exitResult?.threads?.length) {
+                mapOps.push({
+                    type: 'set',
+                    path: 'mapEvolutionThreadsBySite',
+                    value: appendEvolutionThreads(map.value.mapEvolutionThreadsBySite, exitResult.siteId, exitResult.threads),
+                });
+            }
+            const componentWrites = watermarkWrites(scheduler, map, chatLength, { stamp: !manual, mapOps });
+            reportProgress('updater-save');
+            return repository.completeJob({
+                jobId: job.id,
+                leaseToken: job.leaseToken,
+                componentWrites,
+                loreWrite: {
+                    operations: combinedOperations,
+                    expectedScopeRevision,
+                    expectedBookRevisions: combinedBookRevisions,
+                    ...(plan.loreWrite.scopeState ? { scopeState: plan.loreWrite.scopeState } : {}),
+                },
+                loreRepository: lore,
+                componentChecks,
+                loreChecks: { expectedScopeRevision, expectedBookRevisions },
+                output: {
+                    ok: true,
+                    changed: true,
+                    noop: false,
+                    action: MAP_AGENT_ACTIONS.CREATE_MAP,
+                    createdMap: plan.created,
+                    siteRoot: plan.document.site,
+                },
+            });
+        }
+
+        // UPDATE_EXISTING or FILL_BUILDING
+        let targetContext = currentContext;
+        if (targetContext.skipped && classification.site) {
+            targetContext = loadDungeonMapContext({ lore, chats, run, settings, siteRoot: classification.site });
+        }
+        if (targetContext.skipped) {
+            return repository.completeJob({
+                jobId: job.id,
+                leaseToken: job.leaseToken,
+                componentChecks,
+                loreChecks: noopLoreChecks,
+                output: {
+                    ok: true,
+                    changed: false,
+                    noop: true,
+                    action: MAP_AGENT_ACTIONS.NO_OP,
+                    skipped: targetContext.skipped,
+                    siteRoot: currentRoot,
+                },
+            });
+        }
+
+        const isFillBuilding = classification.action === MAP_AGENT_ACTIONS.FILL_BUILDING;
+        const forcedPopulationTarget = isFillBuilding
+            ? resolveClassifierBuildingTarget(targetContext.document, targetContext.currentLocation, classification.building)
+            : null;
+        let hydratedBuildingDossier = null;
+        if (isFillBuilding) {
+            reportProgress('updater-hydrate');
+            hydratedBuildingDossier = hydrateContext({
+                lore,
+                settings,
+                messages,
+                scopeId,
+                action: MAP_AGENT_ACTIONS.FILL_BUILDING,
+                targetSite: forcedPopulationTarget?.building?.name
+                    || forcedPopulationTarget?.untrackedName
+                    || classification.building,
+                parentSite: targetContext.siteRoot,
+                buildingTarget: forcedPopulationTarget,
+                loadedSites,
+                currentLocation: targetContext.currentLocation || turnInfo.currentFooter,
+                stageALocTree,
+            });
+        }
+        const targetRoot = text(targetContext.siteRoot);
+        const exitSameAsTarget = Boolean(exitContext?.entryId && exitContext.entryId === targetContext.entryId);
         let exitResult = null;
-        if (pendingExitRoot && !resumedPendingSite) {
+        if (pendingExitRoot && !resumedPendingSite && !exitSameAsTarget && exitContext && !exitContext.skipped) {
             exitResult = await runOccupancyPass({
                 lore, job, run: agentRun, provider, secrets, settings, messages,
-                loadedContext: exitContext, trigger: 'site_exit', deferWatermark: occupancyDue, reportProgress,
+                loadedContext: exitContext, trigger: 'site_exit', deferWatermark: true, reportProgress, signal,
             });
             mapOps.push({ type: 'set', path: 'mapUpdaterPendingExitRoot', value: '' });
-            if (currentRoot) mapOps.push({ type: 'set', path: 'mapUpdaterLastSiteRoot', value: currentRoot });
-        } else if (currentRoot && rootsDiffer) {
-            mapOps.push({ type: 'set', path: 'mapUpdaterLastSiteRoot', value: currentRoot });
+            if (targetRoot) mapOps.push({ type: 'set', path: 'mapUpdaterLastSiteRoot', value: targetRoot });
+        } else if (targetRoot && normalizeDungeonLabel(previousRoot) !== normalizeDungeonLabel(targetRoot)) {
+            mapOps.push({ type: 'set', path: 'mapUpdaterLastSiteRoot', value: targetRoot });
         }
 
-        let occupancy = null;
-        if (occupancyDue) {
-            occupancy = await runOccupancyPass({
-                lore, job, run: agentRun, provider, secrets, settings, messages,
-                loadedContext: currentContext, reportProgress,
-            });
-            if (occupancy.siteRoot) mapOps.push({ type: 'set', path: 'mapUpdaterLastSiteRoot', value: occupancy.siteRoot });
-        }
+        const occupancy = await runOccupancyPass({
+            lore, job, run: agentRun, provider, secrets, settings, messages,
+            loadedContext: targetContext, reportProgress, forcedPopulationTarget,
+            hydratedContext: hydratedBuildingDossier?.formattedReferenceContext || '',
+            hydratedHistory: hydratedBuildingDossier?.recentHistory || '',
+            signal,
+        });
+        if (occupancy.siteRoot) mapOps.push({ type: 'set', path: 'mapUpdaterLastSiteRoot', value: occupancy.siteRoot });
 
-        const skipped = occupancy?.skipped || (!occupancyDue && !exitResult ? 'not_due' : null);
-        const stamp = occupancy
-            ? occupancy.stamp !== false && !NO_STAMP_SKIPS.has(String(occupancy.skipped || ''))
-            : Boolean(exitResult) && !NO_STAMP_SKIPS.has(String(exitResult.skipped || ''));
         const passes = [exitResult, occupancy].filter(Boolean);
         const operations = passes.flatMap(pass => pass.loreOperations || []);
         if (passes.some(pass => pass.threads?.length)) {
@@ -514,6 +877,7 @@ export async function executeMapUpdaterJob({
                 ? appendEvolutionThreads(value, pass.siteId, pass.threads) : value, map.value.mapEvolutionThreadsBySite);
             mapOps.push({ type: 'set', path: 'mapEvolutionThreadsBySite', value: threads });
         }
+        const stamp = !manual && occupancy.stamp !== false && !NO_STAMP_SKIPS.has(String(occupancy.skipped || ''));
         const componentWrites = watermarkWrites(scheduler, map, chatLength, { stamp, mapOps });
         const loreWrite = operations.length ? { operations, expectedScopeRevision,
             expectedBookRevisions: Object.assign({}, ...passes.map(pass => pass.expectedBookRevisions || {})) } : null;
@@ -523,17 +887,41 @@ export async function executeMapUpdaterJob({
             componentChecks, loreChecks: { expectedScopeRevision, expectedBookRevisions },
             output: {
                 changed: operations.length > 0,
-                ok: occupancy ? occupancy.ok !== false : exitResult?.ok !== false,
-                noop: occupancy?.noop === true,
-                skipped: skipped || null,
-                siteRoot: occupancy?.siteRoot || currentRoot,
+                ok: occupancy.ok !== false,
+                noop: occupancy.noop === true,
+                action: classification.action,
+                skipped: occupancy.skipped || null,
+                siteRoot: occupancy.siteRoot || targetRoot,
                 exit: exitResult ? Object.fromEntries(Object.entries(exitResult).filter(([key]) => !['loreOperations', 'expectedBookRevisions', 'threads'].includes(key))) : null,
             },
         });
     } catch (error) {
+        if (signal?.aborted || error?.code === 'REVISION_CONFLICT' || error?.code === 'MAP_SITE_AMBIGUOUS') {
+            throw error;
+        }
+        const safeMessage = redactSecrets(String(error?.message || error || 'Map Agent error'), secrets);
+        const safeCode = (error instanceof MultihogStateError && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code))
+            ? error.code
+            : 'MAP_AGENT_TRANSIENT_FAILURE';
+        if (!manual) {
+            if (process.env.NODE_ENV !== 'test') {
+                console.warn(`[Multihog Map Agent] Transient failure on job ${job.id} (${safeCode}): ${safeMessage}`);
+            }
+            reportProgress('updater-failed');
+            return repository.completeJob({
+                jobId: job.id,
+                leaseToken: job.leaseToken,
+                output: {
+                    ok: false,
+                    changed: false,
+                    action: 'ERROR',
+                    error: { code: safeCode, message: safeMessage },
+                },
+            });
+        }
         if (error.code && error.code !== 'PROVIDER_DISPATCH_FAILED') throw error;
         throw new MultihogStateError(
-            redactSecrets(error.message, secrets),
+            safeMessage,
             error.code || 'PROVIDER_DISPATCH_FAILED',
             error.status || 502,
             redactSecrets(error.details, secrets),

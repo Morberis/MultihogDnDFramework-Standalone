@@ -2596,7 +2596,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                                 <ol class="rt-onboarding-setup-list">
                                     <li><b>Connect Your Narrator:</b> Open <button type="button" class="rt-onboarding-open-chat" id="rt-onboarding-open-api-connections">API Connections</button> (plug icon) and hook up a Chat Completion model. Set context and maximum response limits to values your provider and model support; reserve enough output for a complete State Tracker memo.</li>
                                     <li><b>Connect Background Agents:</b> Open <button type="button" class="rt-onboarding-open-chat" id="rt-onboarding-open-connections">Multihog&apos;s connection settings</button> (boar icon) and assign models to the State Tracker, Lorebook Agent, and map agents. Configure Summaryception under <button type="button" class="rt-onboarding-open-chat rt-onboarding-open-summaryception">Extensions → Summaryception</button>.</li>
-                                    <li><b>Choose Your Preferences in Narrator Configuration Above (Optional):</b> Hybrid RNG tool rolls and Persistent Maps (<code>CreateAreaMap</code>) use function calling by default. Prefer skipping tool calls? Switch the Map Architect opener to <b>Text command</b> under <b>Narrator Configuration</b> and use <b>Pre-Seeded Only</b> RNG—or disable Persistent Maps under <b>Game Systems / Components</b>.</li>
+                                    <li><b>Choose Your Preferences in Narrator Configuration Above (Optional):</b> Hybrid RNG tool rolls use function calling by default, while Persistent Maps (<code>CreateAreaMap</code>) are handled post-turn by the Map Agent. Prefer skipping tool calls? Use <b>Pre-Seeded Only</b> RNG—or disable Persistent Maps under <b>Game Systems / Components</b>.</li>
                                     <li><b>Roll Your Character:</b> Pick one of the starting options above—<b>Character Creator</b> for a full build, <b>Create Adventure</b> to automatically generate a world, scenario, and character, <b>Instant Action</b> to drop straight in, or <b>Other Ways to Begin</b> for a loose sketch.</li>
                                     <li><b>Set Up Image Generation (Optional):</b> Configure image generation under <button type="button" class="rt-onboarding-open-chat" id="rt-onboarding-open-image-settings">Portraits</button> in Multihog Settings.</li>
                                 </ol>
@@ -2721,7 +2721,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                             <span>⛺ Benched Party (Tracks temporarily separated companions)</span>
                         </label>
                         <div>
-                        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;" title="Builds a hidden location map before exploring a dungeon, ruin, town, or city. New maps use the server-owned CreateAreaMap tool and require function calling.">
+                        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;" title="Builds a hidden location map for dungeons, ruins, towns, or cities. New maps are handled post-turn by the Map Agent via the server-owned CreateAreaMap tool.">
                             <input type="checkbox" id="rt_onboarding_mod_dungeon_reality_and_hidden_mapping" />
                             <span>🗺️ Persistent Maps</span>
                         </label>

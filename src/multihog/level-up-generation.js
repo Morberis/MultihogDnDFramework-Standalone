@@ -177,7 +177,7 @@ Target [XP] Line After Rollover: ${targetXpLine}
 Standard ASI/Feat Milestone Levels: ${ASI_FEAT_LEVELS.join(', ')} (is Level ${intent.newLevel} a standard ASI/Feat level: ${standardChoice ? 'YES' : 'NO'}).
 
 Compute rule-accurate progression for Level ${intent.newLevel} (or multi-level progression from ${intent.previousLevel} to ${intent.newLevel} if multiple levels were gained):
-1. Max HP Gain: Roll or take average per class hit die + CON modifier; explicitly state the result (e.g. "+7 Max HP (d10 avg 6 + CON +1)"). Update current HP by the same max HP gain and increment HD count.
+1. Max HP Gain: Roll or take average per class hit die + CON modifier; explicitly state the result (e.g. "+7 Max HP (d10 avg 6 + CON +1)"). Update current HP by the same max HP gain. HD = character level: set max HD to ${intent.newLevel} (\`HD: dX (current/${intent.newLevel})\`) and increase current HD by the number of levels gained.
 2. Class Features: Grant new class features, spells/slots, or resource uses earned at Level ${intent.newLevel}.
 3. BAB / APR & Combat Line: Update BAB per class progression. Recalculate Attacks Per Round (APR) — 2nd attack at BAB +8 (at -5), plus offhand if dual-wielding, max 3 attacks — and update Melee/Ranged attack totals on the Combat line.
 4. Skill Points: Grant +(2 + INT mod, minimum 1) Skill Points per level gained -> distribute +1 each to that many Key Skills, strictly enforcing the cap: skill bonus <= ${intent.newLevel} + 3.
@@ -248,7 +248,7 @@ Target [XP] Line After Rollover: ${targetXpLine}
      - Set all keys in \`updatedMemoSections\` to \`""\`.
    - If the player is making a final build choice (e.g., choosing Option A/B/C, naming a feat, specifying ability scores, or answering a reference-doc choice):
      - Set \`resolved: true\`.
-     - Apply the precomputed deterministic gains (HP, class features, BAB/APR, skill points enforcing cap <= ${pending.targetLevel} + 3, party sync) PLUS the player's chosen ASI/Feat/build pick.
+     - Apply the precomputed deterministic gains (HP, HD = character level so max HD = ${pending.targetLevel}, class features, BAB/APR, skill points enforcing cap <= ${pending.targetLevel} + 3, party sync) PLUS the player's chosen ASI/Feat/build pick.
      - Record any acquired feat(s) under \`Feats: Feat_Name (Effect)\` (comma-separated if multiple) directly below \`Traits:\` in \`CHARACTER\` (and \`PARTY\` if applicable) — NEVER mix feats into \`Traits:\` or \`Gear:\`, and omit \`Feats:\` when a character has no feats.
      - Recompute any derived totals affected by the choice (e.g., STR/DEX/CON modifiers, Melee/Ranged attack totals, AC, Saves, Skill bonuses, HP if CON changed, Spell DC if casting stat changed).
      - Populate \`updatedMemoSections\` with the COMPLETE updated section bodies (without outer [TAG][/TAG] wrappers):

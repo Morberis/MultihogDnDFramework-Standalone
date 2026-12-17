@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { normalizeGmContent, unwrapManagedSectionContent } from '../src/state/sysprompt-content.js';
 import { RT_PROMPTS } from '../constants.js';
+import { DEFAULT_MAP_AGENT_CLASSIFIER_SYSTEM_PROMPT } from '../map-agent-classifier.js';
 
 describe('system-prompt section content normalization', () => {
     const tag = 'homebrew_and_custom_classes';
@@ -90,7 +91,7 @@ If the party is traveling through a dangerous area, you can narrate enemy encoun
         expect(mappingModule(readFileSync(new URL('../sysprompt_legacy.txt', import.meta.url), 'utf8'))).toBe(source);
     });
 
-    it('ships the short Map Architect and external-agent ownership contract in both narrator prompts', () => {
+    it('ships the compact read-only dungeon reality contract in narrator prompts and full schema rules in the Map Agent', () => {
         const sources = [
             RT_PROMPTS['sysprompt.txt'],
             RT_PROMPTS['sysprompt_legacy.txt'],
@@ -99,61 +100,30 @@ If the party is traveling through a dangerous area, you can narrate enemy encoun
         ];
 
         for (const source of sources) {
-            expect(source).toContain('already inside an unmapped qualifying site, call `CreateAreaMap` now');
-            expect(source).toContain('even without combat, danger or a roll');
-            expect(source).toContain('Create one INTERIOR for the workshop');
-            expect(source).toContain('LOC IDs (e.g. LOC:123) identify lore records');
-            expect(source).toContain('Skip single-room stops');
-            expect(source).toContain('Keep the actual current room in the footer');
-            expect(source).not.toContain('Create the map before the party is inside');
-            expect(source).toContain('DUNGEON: high-risk room graph');
-            expect(source).toContain('INTERIOR: significant lower-risk multi-room site');
-            expect(source).toContain('SETTLEMENT: town/city/village as a whole, district-scale');
-            expect(source).toContain('ordinary named shops, inns, chapels, and houses are BUILDING');
-            expect(source).toContain('Only one map can be created at a time');
-            expect(source).toContain('unmapped "transition space" between granularly mapped areas of interest');
-            expect(source).toContain('A map-worthy high-risk child is a SUBDUNGEON');
-            expect(source).toContain('attach a nested map from anywhere without moving the player');
-            expect(source).toContain('No BUILDING, OBJECT, or pre-created SUB* asset is required');
-            expect(source).toContain('limited to three mapped documents');
-            expect(source).toContain('fresh chat may begin inside a standalone DUNGEON/INTERIOR');
-            expect(source).toContain('include: ["Exact Current SUB* Name"]');
-            expect(source).toContain('leave the child standalone');
-            expect(source).toContain('runtime creates the SUBDUNGEON/SUBINTERIOR gateway');
-            expect(source).toContain('Importance alone is not sufficient');
-            expect(source).toContain('BUILDING interiors use lazy asset generation and are empty on initialization');
-            expect(source).toContain('When the player expresses the intent to enter BUILDING');
-            expect(source).toContain('an external Map Updater agent fills it out with its own asset content');
-            expect(source).toContain('the map is not a strict limitation, especially in SETTLEMENT areas');
-            expect(source).toContain('Successful Perception checks do not spawn new enemies');
-            expect(source).toContain('perception checks only reveal them (if they exist.)');
-            expect(source).toContain('rumors are canoninized by the Map Updater');
-            expect(source).not.toContain('A first-entry footer remains a retry fallback');
-            expect(source).not.toContain('establishes its objective hidden contents before your next narration');
-            expect(source).toContain('Use null for every SETTLEMENT');
-            expect(source).toContain('SETTLEMENT absorption at creation. Otherwise use []');
-            expect(source).toContain('BUILDING has no map unless explicitly promoted');
-            expect(source).toContain('Invent `site` only for an unnamed place');
-            expect(source).toContain('Reuse the exact established site name');
-            expect(source).toContain('the exact names this map will use');
-            expect(source).toContain('BUILDING keeps its parent map active');
-            expect(source).toContain('mapped child becomes active at the deepest complete matching footer path');
-            expect(source).toContain('Hosted child reality includes a compact host brief');
-            expect(source).toContain('may be four or more tiers');
-            expect(source).toContain('always append the exact current mapped area after the complete site breadcrumb');
-            expect(source).toContain('Never refer to unmapped BUILDINGs positionally in the footer');
-            expect(source).toContain('Main Street, General Store');
-            expect(source).toContain('private objective canon');
             expect(source).toContain('[DUNGEON_REALITY — INTERNAL GM CANON]');
-            expect(source).toContain('[MAPPED_SITES — INTERNAL]');
+            expect(source).toContain('Successful Perception checks reveal existing hidden assets/creatures in DUNGEON_REALITY—they never spawn new ones.');
+            expect(source).toContain('external post-turn Map Agent handles all map creation');
+            expect(source).toContain('Keep the Location footer coarse-to-fine');
+            expect(source).not.toContain('CreateAreaMap');
+            expect(source).not.toContain('<standalone_parent_maps>');
+            expect(source).not.toContain('<sub_child_maps>');
+            expect(source).not.toContain('<BUILDING_promotion>');
+            expect(source).not.toContain('<map_assets>');
+            expect(source).not.toContain('<field_rules>');
             expect(source).not.toContain('<div hidden data-dungeon-map>');
-            expect(source).not.toContain('one valid JSON object');
             expect(source).not.toContain('CreateDungeonMap');
-            expect(source).not.toContain('Occupancy on the attached map may lag');
-            expect(source).not.toContain('own cadence (often every turn)');
-            expect(source).not.toContain('use the latest DUNGEON_REALITY block and do not invent catch-up facts');
             expect(source).not.toContain('Lorebook Agent');
         }
+
+        expect(DEFAULT_MAP_AGENT_CLASSIFIER_SYSTEM_PROMPT).toContain('<standalone_parent_maps>');
+        expect(DEFAULT_MAP_AGENT_CLASSIFIER_SYSTEM_PROMPT).toContain('<sub_child_maps>');
+        expect(DEFAULT_MAP_AGENT_CLASSIFIER_SYSTEM_PROMPT).toContain('<BUILDING_promotion>');
+        expect(DEFAULT_MAP_AGENT_CLASSIFIER_SYSTEM_PROMPT).toContain('<map_assets>');
+        expect(DEFAULT_MAP_AGENT_CLASSIFIER_SYSTEM_PROMPT).toContain('<field_rules>');
+        expect(DEFAULT_MAP_AGENT_CLASSIFIER_SYSTEM_PROMPT).toContain('nesting depth limit of 3');
+        expect(DEFAULT_MAP_AGENT_CLASSIFIER_SYSTEM_PROMPT).toContain('SETTLEMENT itself can never be nested');
+        expect(DEFAULT_MAP_AGENT_CLASSIFIER_SYSTEM_PROMPT).toContain('include: ["Exact Current SUB* Name"]');
+        expect(DEFAULT_MAP_AGENT_CLASSIFIER_SYSTEM_PROMPT).toContain('LOCKED ROOM 1 CANON');
     });
 
     it('omits model-owned bench ETA rules and level_up_protocol in both stock prompts', () => {

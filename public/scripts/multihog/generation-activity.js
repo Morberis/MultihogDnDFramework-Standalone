@@ -11,10 +11,14 @@ const mapStages = {
     'tool-failed': ['error', 'Map creation failed.'],
 };
 const updaterStages = {
+    'updater-classify': ['progress', 'Classifying map changes for this turn…'],
+    'updater-hydrate': ['progress', 'Hydrating campaign context for map generation…'],
+    'updater-create': ['progress', 'Creating a new area map…'],
     'updater-review': ['progress', 'Reviewing the map against recent events…'],
     'updater-exit': ['progress', 'Checking the site the party just left…'],
     'updater-correction': ['progress', 'Correcting the proposed map changes…'],
     'updater-save': ['progress', 'Saving map updates…'],
+    'updater-failed': ['error', 'Map Agent hit a transient error; skipped without blocking.'],
     'revision-retry': ['error', 'A map input changed during the update. The server will retry with current state.'],
     'revision-failed': ['error', 'A map input changed during the update. The attempted changes were discarded.'],
 };

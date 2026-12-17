@@ -57,7 +57,7 @@ function findEntryByReference(bookName, entries, entryId) {
     return null;
 }
 
-function findArchitectMapEntry(bookName, entries, canonicalSite, requestedSite, hostContext, mapsByEntryId) {
+function findArchitectMapEntry(bookName, entries, canonicalSite, requestedSite, hostContext, mapsByEntryId, parentIdsByEntryId = null) {
     const rows = Object.values(entries || {});
     const mapped = rows.filter(entry => mapsByEntryId.has(getEntryReference(bookName, entry.uid, entry)));
     const canonical = mapped.find(entry => {
@@ -72,7 +72,18 @@ function findArchitectMapEntry(bookName, entries, canonicalSite, requestedSite, 
             return !site.document.hostSite || site.document.hostSite === hostContext.hostSite;
         });
         if (compatibleLegacy) return compatibleLegacy;
-        return rows.find(entry => String(entry?.comment || '').trim() === canonicalSite) || null;
+        const exactUnmapped = rows.find(entry => !mapsByEntryId.has(getEntryReference(bookName, entry.uid, entry))
+            && String(entry?.comment || '').trim() === canonicalSite);
+        if (exactUnmapped) return exactUnmapped;
+        const requestedLeaf = leafLocationName(requestedSite);
+        return rows.find((entry) => {
+            const ref = getEntryReference(bookName, entry.uid, entry);
+            if (mapsByEntryId.has(ref) || entry?.extensions?.rpgSkeleton) return false;
+            const category = String(entry?.extensions?.rpgCategory || 'LOC').toUpperCase();
+            if (category !== 'LOC') return false;
+            const parentMatches = !parentIdsByEntryId || parentIdsByEntryId.get(ref) === hostContext.hostEntryId;
+            return parentMatches && dungeonSiteRootsMatch(String(entry?.comment || '').trim(), requestedLeaf);
+        }) || null;
     }
     return rows.find(entry => {
         const label = String(entry?.comment || '').trim();
@@ -99,6 +110,7 @@ export function loadArchitectSites(lore, scopeId, preferredName = 'Locations') {
     }
     const catalog = lore.catalog({ scopeId });
     const catalogById = new Map(catalog.map(row => [row.id, row]));
+    const parentIdsByEntryId = new Map(catalog.map(row => [row.id, row.parentId || null]));
     const readLocs = lore.readEntries(catalog.filter(row => row.category === 'LOC').map(row => row.id));
     const contentsById = new Map(readLocs.map(row => [row.id, String(row.renderedCore || row.entry?.content || '').trim()]));
     const fieldsById = new Map(readLocs.map(row => [row.id, row.fields || []]));
@@ -153,7 +165,7 @@ export function loadArchitectSites(lore, scopeId, preferredName = 'Locations') {
         let suffix = 2;
         while (names.has(bookName.toLowerCase())) bookName = base + ' (' + suffix++ + ')';
     }
-    return { bookName, sites, books, fieldsById, book: books[bookName] || null };
+    return { bookName, sites, books, fieldsById, parentIdsByEntryId, book: books[bookName] || null };
 }
 
 /**
@@ -204,7 +216,7 @@ export function prepareArchitectMap({
         }
     }
 
-    let rootEntry = findArchitectMapEntry(bookName, bookData.entries, site, requestedSite, hostContext, mapsByEntryId);
+    let rootEntry = findArchitectMapEntry(bookName, bookData.entries, site, requestedSite, hostContext, mapsByEntryId, snapshot.parentIdsByEntryId);
     const existingSite = rootEntry ? mapsByEntryId.get(getEntryReference(bookName, rootEntry.uid, rootEntry)) : null;
     if (existingSite && !hostContext) {
         if (includeManifest.length) throw new Error('include[] cannot modify an existing settlement map.');
@@ -275,7 +287,7 @@ export function prepareArchitectMap({
             hostContext.expectedAssetKind,
             hostContext.hostAreaId,
             hostContext.briefDescription,
-            { hidden: !!hostContext.explicit },
+            { hidden: hostContext.hidden ?? !!hostContext.explicit },
         );
         const areaName = hostDocument.areas.find(area => area.id === hostAsset.location)?.name;
         const livePeerSite = areaName ? `${hostContext.hostSite} :: ${areaName} :: ${hostAsset.name}` : '';

@@ -641,60 +641,99 @@ describe('server-owned CreateAreaMap tool', () => {
         expect(multihog.getGenerationRun(job.runId).jobs[0].status).toBe('running');
     });
 
-    test('creates a scoped map without a campaign prefix in the actual Narrator tool loop', async () => {
+    function postTurnCreateProvider(capture = {}, createOverrides = null, mapTopology = TOPOLOGY, assetsPayload = { assets: [] }) {
+        return {
+            async *dispatch(request) {
+                capture.last = request;
+                capture.requests = capture.requests || [];
+                capture.requests.push(request);
+                const text = blob(request);
+                if (request.purpose === 'narrator') {
+                    yield { type: 'delta', text: `Cormac steps onto the damp landing.\n\n(Location: ${SITE}, ${ENTRANCE})` };
+                    yield { type: 'done', finishReason: 'stop' };
+                    return;
+                }
+                if (request.purpose === 'map-updater:classify') {
+                    const createSpec = { ...TOOL_ARGS, attachTo: null, include: [], ...(createOverrides || {}) };
+                    yield { type: 'delta', text: JSON.stringify({ action: 'CREATE_MAP', create: createSpec, reason: 'New site.' }) };
+                    yield { type: 'done', finishReason: 'stop' };
+                    return;
+                }
+                if (text.includes('CREATE ONE PRIVATE TOPOLOGY') || text.includes('TOPOLOGY CORRECTION PASS')) {
+                    const topology = structuredClone(mapTopology);
+                    if (/[Ee]ntrance knowledge: UNREVEALED/.test(text)) topology.areas[0].knowledge = 'UNREVEALED';
+                    yield { type: 'delta', text: JSON.stringify(topology) };
+                    yield { type: 'done', finishReason: 'stop' };
+                    return;
+                }
+                if (text.includes('POPULATE ONE LOCKED PRIVATE MAP') || text.includes('CONTENT CORRECTION PASS')) {
+                    yield { type: 'delta', text: JSON.stringify(assetsPayload) };
+                    yield { type: 'done', finishReason: 'stop' };
+                    return;
+                }
+                yield { type: 'delta', text: 'NO_CHANGES_DETECTED' };
+                yield { type: 'done', finishReason: 'stop' };
+            },
+        };
+    }
+
+    test('creates a scoped map without a campaign prefix through the post-turn Map Agent', async () => {
+        const capture = {};
         const queued = queue();
-        await worker().waitForIdle();
-        expect(multihog.getGenerationRun(queued.runId).jobs.find(job => job.kind === 'narrator').status).toBe('succeeded');
+        await new GenerationCoordinator(multihog, {
+            chats, lore, directories, readSecret, provider: postTurnCreateProvider(capture),
+        }).waitForIdle();
+        const run = multihog.getGenerationRun(queued.runId);
+        expect(run.jobs.find(job => job.kind === 'narrator').status).toBe('succeeded');
+        expect(capture.requests.find(r => r.purpose === 'narrator').tools.some(t => t.function?.name === 'CreateAreaMap')).toBe(false);
         expect(lore.listScopeBooks(chat.chatId)).toEqual(['Locations']);
         expect(lore.catalog({ scopeId: chat.chatId })).toEqual(expect.arrayContaining([
             expect.objectContaining({ category: 'LOC', label: SITE }),
         ]));
     });
 
-    test('missing public description never falls back to private map-generation guidance', async () => {
+    test('missing public description in post-turn CREATE_MAP is rejected cleanly without saving private guidance', async () => {
         const queued = queue();
         const capture = {};
-        const scripted = scriptedArchitectProvider(capture);
-        const provider = { async *dispatch(request) {
-            for await (const event of scripted.dispatch(request)) {
-                if (event.type === 'tool_call') {
-                    const args = JSON.parse(event.arguments); delete args.brief_description;
-                    args.prompt = 'PRIVATE SECRET: the cellar belongs to the hidden cult.';
-                    yield { ...event, arguments: JSON.stringify(args) };
-                } else yield event;
-            }
-        } };
-        await new GenerationCoordinator(multihog, { chats, lore, directories, readSecret, provider }).waitForIdle();
-        expect(multihog.getGenerationRun(queued.runId).jobs.find(job => job.kind === 'narrator').status).toBe('succeeded');
-        const toolResponse = capture.requests.find(request => request.messages.some(message => message.role === 'tool'));
-        expect(toolResponse.messages.at(-1).content).toContain('brief_description are required');
-        expect(toolResponse.messages.at(-1).content).not.toContain('PRIVATE SECRET');
+        await new GenerationCoordinator(multihog, {
+            chats, lore, directories, readSecret,
+            provider: postTurnCreateProvider(capture, { brief_description: '', prompt: 'PRIVATE SECRET: the cellar belongs to the hidden cult.' }),
+        }).waitForIdle();
+        const run = multihog.getGenerationRun(queued.runId);
+        expect(run.jobs.find(job => job.kind === 'narrator').status).toBe('succeeded');
+        expect(run.jobs.find(job => job.kind === 'map-updater').output).toMatchObject({
+            ok: false, changed: false, action: 'ERROR',
+        });
         expect(lore.catalog({ scopeId: chat.chatId })).toEqual([]);
         expect(capture.requests.some(request => blob(request).includes('CREATE ONE PRIVATE TOPOLOGY'))).toBe(false);
     });
 
-    test('returns a private error and writes no lore when location mapping is off', async () => {
+    test('skips map creation and writes no lore when location mapping is off', async () => {
         seedPrefix();
         commit(MULTIHOG_COMPONENTS.CAMPAIGN_CONFIG, [{
             type: 'set', path: 'syspromptModules', value: { [LOCATION_MAPPING_SECTION_TAG]: false },
         }], 'mapping-off');
         const capture = {};
         const queued = queue();
-        await worker(capture).waitForIdle();
+        await new GenerationCoordinator(multihog, {
+            chats, lore, directories, readSecret, provider: postTurnCreateProvider(capture),
+        }).waitForIdle();
         const run = multihog.getGenerationRun(queued.runId);
         expect(run.jobs.find(job => job.kind === 'narrator')).toMatchObject({ status: 'succeeded' });
+        expect(run.jobs.find(job => job.kind === 'map-updater').output).toMatchObject({
+            changed: false, skipped: 'location_mapping_off',
+        });
         expect(lore.getBook(`${PREFIX}_Locations`)).toBeNull();
         expect(capture.requests.some(request => blob(request).includes('CREATE ONE PRIVATE TOPOLOGY'))).toBe(false);
-        const tool = capture.requests.find(request => request.messages?.some(message => message.role === 'tool'));
-        expect(String(tool.messages.at(-1).content)).toContain('MAP_ARCHITECT_ERROR');
-        expect(String(tool.messages.at(-1).content)).toContain('Persistent Maps is disabled');
     });
 
-    test('occupancy dispatch uses the Narrator profile and creates a Locations map', async () => {
+    test('post-turn Map Agent uses the configured profile and creates a Locations map', async () => {
         seedPrefix();
         const capture = {};
         const queued = queue();
-        await worker(capture).waitForIdle();
+        await new GenerationCoordinator(multihog, {
+            chats, lore, directories, readSecret, provider: postTurnCreateProvider(capture),
+        }).waitForIdle();
         const run = multihog.getGenerationRun(queued.runId);
         expect(run.jobs.find(job => job.kind === 'narrator')).toMatchObject({ status: 'succeeded' });
         const topology = capture.requests.find(request => blob(request).includes('CREATE ONE PRIVATE TOPOLOGY'));
@@ -707,27 +746,28 @@ describe('server-owned CreateAreaMap tool', () => {
         expect(document.site).toBe(SITE);
         expect(document.areas).toHaveLength(4);
         expect(document.areas[0].name).toBe(ENTRANCE);
-        expect(chats.getChat(chat.chatId).messages.at(-1).mes).toBe('Cormac steps onto the damp landing.');
-        const tool = capture.requests.find(request => request.messages?.some(message => message.role === 'tool'));
-        expect(String(tool.messages.at(-1).content)).toContain('MAP_ARCHITECT_RESULT');
-        expect(capture.requests[0].tools.some(item => item.function?.name === 'CreateAreaMap')).toBe(true);
+        expect(chats.getChat(chat.chatId).messages.at(-1).mes).toContain('Cormac steps onto the damp landing.');
+        expect(capture.requests[0].tools.some(item => item.function?.name === 'CreateAreaMap')).toBe(false);
         const activity = publicGenerationRun(run).activity.filter(item => item.source === 'map-architect');
-        expect(activity.map(item => item.stage)).toEqual(['tool-start', 'topology', 'placement', 'save', 'tool-finished']);
+        expect(activity.map(item => item.stage)).toEqual(['topology', 'placement', 'save']);
         expect(JSON.stringify(activity)).not.toContain(TOOL_ARGS.prompt);
     });
 
-    test('reuses an existing mapped site without overwriting it', async () => {
+    test('prevents duplicate map creation when the site already exists', async () => {
         seedExistingMap();
         const capture = {};
         const queued = queue();
-        await worker(capture).waitForIdle();
+        await new GenerationCoordinator(multihog, {
+            chats, lore, directories, readSecret, provider: postTurnCreateProvider(capture),
+        }).waitForIdle();
         expect(capture.requests.some(request => blob(request).includes('CREATE ONE PRIVATE TOPOLOGY'))).toBe(false);
         const document = mapDocument();
         expect(document.areas[0].geometry[0]).toBe('A damp stair landing above black water.');
-        const tool = capture.requests.find(request => request.messages?.some(message => message.role === 'tool'));
-        expect(String(tool.messages.at(-1).content)).toContain('already attached');
-        expect(multihog.getGenerationRun(queued.runId).jobs.find(job => job.kind === 'narrator'))
-            .toMatchObject({ status: 'succeeded' });
+        const run = multihog.getGenerationRun(queued.runId);
+        expect(run.jobs.find(job => job.kind === 'narrator')).toMatchObject({ status: 'succeeded' });
+        expect(run.jobs.find(job => job.kind === 'map-updater').output).toMatchObject({
+            ok: true, changed: false, action: 'NO_OP', duplicatePrevented: true,
+        });
     });
 
     test.each([
@@ -737,7 +777,7 @@ describe('server-owned CreateAreaMap tool', () => {
         { stage: 'placement', finishReason: null },
     ])('never saves parseable but unfinished $stage output ($finishReason)', async ({ stage, finishReason }) => {
         const capture = {};
-        const scripted = scriptedArchitectProvider(capture);
+        const scripted = postTurnCreateProvider(capture);
         const provider = { async *dispatch(request) {
             for await (const event of scripted.dispatch(request)) {
                 if (request.purpose === `map-architect:${stage}` && event.type === 'done') {
@@ -748,9 +788,11 @@ describe('server-owned CreateAreaMap tool', () => {
         const queued = queue();
         await new GenerationCoordinator(multihog, { chats, lore, directories, readSecret, provider }).waitForIdle();
         expect(lore.catalog({ scopeId: chat.chatId })).toEqual([]);
-        expect(multihog.getGenerationRun(queued.runId).jobs.find(job => job.kind === 'narrator').status).toBe('succeeded');
-        const response = capture.requests.find(request => request.messages.some(message => message.role === 'tool'));
-        expect(response.messages.at(-1).content).toContain('MAP_ARCHITECT_ERROR');
+        const run = multihog.getGenerationRun(queued.runId);
+        expect(run.jobs.find(job => job.kind === 'narrator').status).toBe('succeeded');
+        expect(run.jobs.find(job => job.kind === 'map-updater').output).toMatchObject({
+            ok: false, changed: false, action: 'ERROR',
+        });
         expect(capture.requests.filter(request => request.purpose === `map-architect:${stage}`)).toHaveLength(1);
         if (stage === 'topology') expect(capture.requests.some(request => request.purpose === 'map-architect:placement')).toBe(false);
     });
@@ -780,62 +822,48 @@ describe('server-owned CreateAreaMap tool', () => {
             .toMatchObject({ payload: { clientToolCall: { name: 'browser_tool' } } });
     });
 
-    test('Responses permits null attachment and stops repeated settlement attachment attempts', async () => {
+    test('rejects settlement attachment and keeps Responses schema strict on CreateAreaMap definition', async () => {
+        const { createCreateAreaMapTool } = await import('../src/multihog/map-architect-executor.js');
+        const mapTool = formatResponsesTools([createCreateAreaMapTool().definition])[0];
+        expect(mapTool.strict).toBe(true);
+        expect(mapTool.parameters.additionalProperties).toBe(false);
+        expect(mapTool.parameters.required).toEqual(Object.keys(mapTool.parameters.properties));
+        expect(mapTool.parameters.properties.attachTo).toMatchObject({
+            type: ['object', 'null'], required: ['site', 'cell'], additionalProperties: false,
+        });
+
         const queued = queue();
-        const requests = [];
-        const provider = { async *dispatch(request) {
-            requests.push(request);
-            if (requests.length <= 2) {
-                yield { type: 'tool_call', id: 'bad-' + requests.length, name: 'CreateAreaMap',
-                    arguments: JSON.stringify({ ...TOOL_ARGS, kind: 'SETTLEMENT', include: [], attachTo: { site: SITE, cell: ENTRANCE } }) };
-            } else yield { type: 'delta', text: 'The square is quiet.' };
-            yield { type: 'done', finishReason: 'stop' };
-        } };
-        await new GenerationCoordinator(multihog, { chats, lore, directories, readSecret, provider }).waitForIdle();
-        expect(multihog.getGenerationRun(queued.runId).jobs.find(job => job.kind === 'narrator').status).toBe('succeeded');
-        expect(requests.filter(request => request.purpose === 'narrator')).toHaveLength(3);
-        expect(requests.some(request => request.purpose.startsWith('map-architect'))).toBe(false);
-        const mapTool = request => formatResponsesTools(request.tools).find(tool => tool.name === 'CreateAreaMap');
-        const { strict, parameters } = mapTool(requests[0]);
-        expect(strict).toBe(true);
-        expect(parameters.additionalProperties).toBe(false);
-        expect(parameters.required).toEqual(Object.keys(parameters.properties));
-        expect(parameters.properties.attachTo).toMatchObject({ type: ['object', 'null'], required: ['site', 'cell'], additionalProperties: false });
-        expect(mapTool(requests[1])).toBeDefined();
-        expect(requests[1].messages.at(-1).content).toContain('Set attachTo to null');
-        expect(requests[2].messages.at(-1).content).toContain('Do not retry');
-        expect(mapTool(requests[2])).toBeUndefined();
+        const capture = {};
+        await new GenerationCoordinator(multihog, {
+            chats, lore, directories, readSecret,
+            provider: postTurnCreateProvider(capture, { kind: 'SETTLEMENT', include: [], attachTo: { site: SITE, cell: ENTRANCE } }),
+        }).waitForIdle();
+        const run = multihog.getGenerationRun(queued.runId);
+        expect(run.jobs.find(job => job.kind === 'narrator').status).toBe('succeeded');
+        expect(capture.requests.some(request => request.purpose.startsWith('map-architect'))).toBe(false);
         expect(lore.catalog({ scopeId: chat.chatId })).toHaveLength(0);
     });
 
-    test('the native tool loop absorbs a scoped peer into a newly generated settlement', async () => {
+    test('post-turn CREATE_MAP absorbs a scoped peer into a newly generated settlement', async () => {
         lore.replaceBook('Older sites', { entries: { 0: { uid: 0, comment: SITE, key: [SITE],
             content: `[CORE]\nThe cistern.\n[/CORE]\n[MAP]\n${JSON.stringify(TOPOLOGY)}\n[/MAP]`,
             extensions: { rpgCategory: 'LOC' } } } }, { scopeId: chat.chatId });
         const peerId = lore.catalog({ scopeId: chat.chatId })[0].id;
         const queued = queue();
-        const requests = [];
-        let called = false;
-        const provider = { async *dispatch(request) {
-            requests.push(request);
-            if (request.purpose === 'map-architect:topology') {
-                yield { type: 'delta', text: JSON.stringify({ ...TOPOLOGY, site: 'Riverton', kind: 'SETTLEMENT' }) };
-            } else if (request.purpose === 'map-architect:placement') {
-                yield { type: 'delta', text: JSON.stringify({ assets: [{ id: 'cistern', name: SITE, kind: 'SUBDUNGEON',
-                    location: 'outer-hall', state: 'ACTIVE', knowledge: 'UNREVEALED', origin: 'INITIAL_MAP', detail: 'The old cistern.' }] }) };
-            } else if (!called) {
-                called = true;
-                yield { type: 'tool_call', id: 'settlement-map', name: 'CreateAreaMap',
-                    arguments: JSON.stringify({ ...TOOL_ARGS, site: 'Riverton', kind: 'SETTLEMENT', attachTo: null, include: [SITE] }) };
-            } else yield { type: 'delta', text: 'Riverton surrounds the cistern.' };
-            yield { type: 'done', finishReason: 'stop' };
-        } };
-        await new GenerationCoordinator(multihog, { chats, lore, directories, readSecret, provider }).waitForIdle();
+        const capture = {};
+        await new GenerationCoordinator(multihog, {
+            chats, lore, directories, readSecret,
+            provider: postTurnCreateProvider(
+                capture,
+                { site: 'Riverton', kind: 'SETTLEMENT', attachTo: null, include: [SITE] },
+                { ...TOPOLOGY, site: 'Riverton', kind: 'SETTLEMENT' },
+                { assets: [{ id: 'cistern', name: SITE, kind: 'SUBDUNGEON', location: 'outer-hall', state: 'ACTIVE', knowledge: 'UNREVEALED', origin: 'INITIAL_MAP', detail: 'The old cistern.' }] },
+            ),
+        }).waitForIdle();
         const run = multihog.getGenerationRun(queued.runId);
         expect(run.jobs.find(job => job.kind === 'narrator').status).toBe('succeeded');
-        const toolResponse = requests.find(request => request.messages.some(message => message.role === 'tool'));
-        expect(toolResponse.messages.at(-1).content).toContain('MAP_ARCHITECT_RESULT');
-        expect(requests.find(request => request.purpose === 'map-architect:placement').messages.at(-1).content)
+        expect(run.jobs.find(job => job.kind === 'map-updater').output).toMatchObject({ ok: true, changed: true, action: 'CREATE_MAP' });
+        expect(capture.requests.find(request => request.purpose === 'map-architect:placement').messages.at(-1).content)
             .toContain('INCLUDED EXISTING PEERS (LOCKED)');
         expect(lore.readEntries([peerId])[0]).toMatchObject({
             path: `Riverton :: Outer Hall :: ${SITE}`,
@@ -845,28 +873,38 @@ describe('server-owned CreateAreaMap tool', () => {
         expect(multihog.getStatus().pendingNarratorEffectBytes).toBe(0);
     });
 
-    test('Stop cancels a nested Architect request without saving a partial map or a tool error', async () => {
-        const queued = queue();
+    test('Stop cancels a nested post-turn Architect request without saving a partial map', async () => {
+        queue();
         let notify;
         const started = new Promise(resolve => { notify = resolve; });
         const provider = { async *dispatch(request) {
             if (request.purpose === 'narrator') {
-                yield { type: 'tool_call', id: 'cancel-map', name: 'CreateAreaMap', arguments: JSON.stringify(TOOL_ARGS) };
+                yield { type: 'delta', text: `Entering.\n\n(Location: ${SITE}, ${ENTRANCE})` };
+                yield { type: 'done', finishReason: 'stop' };
                 return;
             }
-            notify(request);
-            await new Promise(resolve => request.signal.addEventListener('abort', resolve, { once: true }));
-            yield { type: 'delta', text: '{"partial":true}' };
+            if (request.purpose === 'map-updater:classify') {
+                yield { type: 'delta', text: JSON.stringify({ action: 'CREATE_MAP', create: { ...TOOL_ARGS, attachTo: null, include: [] } }) };
+                yield { type: 'done', finishReason: 'stop' };
+                return;
+            }
+            if (request.purpose === 'map-architect:topology') {
+                notify(request);
+                await new Promise(resolve => request.signal.addEventListener('abort', resolve, { once: true }));
+                yield { type: 'delta', text: '{"partial":true}' };
+                return;
+            }
+            yield { type: 'delta', text: 'NO_CHANGES_DETECTED' };
+            yield { type: 'done', finishReason: 'stop' };
         } };
         const coordinator = new GenerationCoordinator(multihog, { chats, lore, directories, readSecret, provider });
         const idle = coordinator.waitForIdle();
         const nested = await started;
         expect(nested.purpose).toBe('map-architect:topology');
         expect(nested.signal.aborted).toBe(false);
-        coordinator.abortGeneration(queued.runId);
+        coordinator.stop();
         await idle;
         expect(nested.signal.aborted).toBe(true);
-        expect(multihog.getGenerationRun(queued.runId).status).toBe('aborted');
         expect(lore.catalog({ scopeId: chat.chatId })).toEqual([]);
         expect(multihog.getStatus().narratorToolRows).toBe(0);
         expect(chats.getChat(chat.chatId).drafts).toEqual([]);

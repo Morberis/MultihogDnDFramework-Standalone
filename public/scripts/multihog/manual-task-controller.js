@@ -2,8 +2,8 @@ import { canStartServerGeneration } from '../generation-client.js';
 import { getChatIdentity, getChatViewSignal } from '../chat-state-client.js';
 
 /** Capture UI intent and affinity before yielding; the server owns the queued task. */
-export function createManualTaskController({ session, submitTask, label, kind = 'state-tracker', flush, readConnection, resolveProfile, refresh,
-    getIdentity = getChatIdentity, getViewSignal = getChatViewSignal }) {
+export function createManualTaskController({ session, submitTask, label, kind = 'state-tracker', flush, readConnection, resolveProfile,
+    resolveAgentProfiles = null, refresh, getIdentity = getChatIdentity, getViewSignal = getChatViewSignal }) {
     const isRunning = () => session.run?.mode === 'manual' && !['finalized', 'aborted', 'failed'].includes(session.run.status)
         && (session.run.agentKind === kind || session.run.jobs?.some(job => job.kind === kind));
     return {
@@ -30,7 +30,15 @@ export function createManualTaskController({ session, submitTask, label, kind = 
             const profile = await resolveProfile(settings);
             if (detached()) return detachedResult();
             if (stopSignal?.aborted) return { status: 'aborted' };
-            const result = await submitTask({ options: intent, profileId: profile.id, expectedProfileRevision: profile.revision });
+            const agentProfileIds = typeof resolveAgentProfiles === 'function' ? await resolveAgentProfiles() : null;
+            if (detached()) return detachedResult();
+            if (stopSignal?.aborted) return { status: 'aborted' };
+            const result = await submitTask({
+                options: intent,
+                profileId: profile.id,
+                expectedProfileRevision: profile.revision,
+                ...(agentProfileIds && Object.keys(agentProfileIds).length ? { agentProfileIds } : {}),
+            });
             if (!detached() && result.status === 'finalized') await refresh(identity.chatId);
             return result;
         },
