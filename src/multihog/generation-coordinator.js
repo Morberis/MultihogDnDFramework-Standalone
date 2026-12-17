@@ -97,7 +97,10 @@ export class GenerationCoordinator {
         if (this.stopped) return 0;
         let completed = 0;
         // One independent image lane: slow scene art cannot occupy a Narrator or agent slot.
-        if (this.directories && this.readSecret && !this.imageInFlight.size) {
+        // Defer claiming new image jobs while a Level-Up Agent pass is queued, running, or pending handoff.
+        const deferImagesForLevelUp = typeof this.repository.hasPendingLevelUpWork === 'function'
+            && this.repository.hasPendingLevelUpWork();
+        if (this.directories && this.readSecret && !this.imageInFlight.size && !deferImagesForLevelUp) {
             const job = this.repository.images.claim();
             if (job) {
                 const controller = new AbortController();

@@ -200,7 +200,7 @@ import {
 } from './scripts/chat-state-client.js';
 
 import { applyExtensionSettings, cancelDebouncedMetadataSave, doDailyExtensionUpdatesCheck, extension_settings, initExtensions, loadExtensionSettings, runGenerationInterceptors } from './scripts/extensions.js';
-import { flushFirstPartyMultihogState, readFirstPartyGenerationConfiguration, readFirstPartyAgentConnection, initFirstPartyMultihog, notifyFirstPartyChatOpened, refreshFirstPartyCampaign, syncFirstPartyServerRun } from './scripts/multihog/runtime.js';
+import { flushFirstPartyMultihogState, readFirstPartyGenerationConfiguration, readFirstPartyAgentConnection, initFirstPartyMultihog, notifyFirstPartyChatOpened, refreshFirstPartyCampaign, syncFirstPartyServerRun, maybeInterceptPendingLevelUp } from './scripts/multihog/runtime.js';
 import { COMMENT_NAME_DEFAULT, CONNECT_API_MAP, executeSlashCommandsOnChatInput, initDefaultSlashCommands, initSlashCommandAutoComplete, isExecutingCommandsFromChatInput, pauseScriptExecution, stopScriptExecution, UNIQUE_APIS } from './scripts/slash-commands.js';
 import { initMacroAutoComplete } from './scripts/autocomplete/MacroAutoComplete.js';
 import {
@@ -2246,6 +2246,39 @@ async function submitThroughServerGeneration({ text, source, mode = 'append', ta
         await flushFirstPartyMultihogState();
         if (signal.aborted) return { detached: true };
         callerSignal?.throwIfAborted();
+        if (mode === 'append' && typeof text === 'string' && text.trim()) {
+            const player = readCampaignChatPlayer();
+            const hasPendingLevelUp = Boolean(readStateComponent('tracker', { chatId: identity.chatId, fields: ['pendingLevelUp'] })?.value?.pendingLevelUp);
+            if (hasPendingLevelUp) {
+                is_send_press = true;
+                deactivateSendButtons();
+                try {
+                    const intercepted = await maybeInterceptPendingLevelUp({
+                        chatId: identity.chatId,
+                        text,
+                        source,
+                        headers: getRequestHeaders(),
+                        playerName: player ? player.name || default_user_name : name1,
+                        onPlayerMessageCommitted(message) {
+                            if (source === 'send') clearSendTextarea();
+                            if (!chat.some(entry => entry?.message_id === message.message_id)) {
+                                chat.push(message);
+                                addOneMessage(message);
+                            }
+                        },
+                        onAgentMessageCommitted(message) {
+                            if (!chat.some(entry => entry?.message_id === message.message_id)) {
+                                chat.push(message);
+                                addOneMessage(message);
+                            }
+                        },
+                    });
+                    if (intercepted?.intercepted) return intercepted;
+                } finally {
+                    activateSendButtons();
+                }
+            }
+        }
         const multihogSettings = await readFirstPartyGenerationConfiguration();
         if (signal.aborted) return { detached: true };
         const presetsByName = Object.fromEntries(Object.entries(openai_setting_names || {})

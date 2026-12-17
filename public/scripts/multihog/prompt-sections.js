@@ -44,8 +44,8 @@ export function transformBaseSectionContent(tag, innerContent, settings) {
         return buildNarrativePacingSection(settings.narrativePacing);
     }
 
-    if (tag === 'CYOA_mode') {
-        // CYOA is a separate first-party user-core contribution, never Main.
+    if (tag === 'CYOA_mode' || tag === 'level_up_protocol') {
+        // CYOA is a separate first-party user-core contribution; level-up is owned by the isolated Level-Up Agent.
         return '';
     }
 

@@ -10,6 +10,7 @@ import { renderRuntimeStatus } from './runtime-status.js';
 import { refreshSkeletonSourceControls } from './skeleton-source-controls.js';
 import { renderWorldScheduleStatus, renderEvolutionScheduleStatus } from './schedule-status.js';
 import { refreshPromptConfigurationViews } from './prompt-configuration-views.js';
+import { refreshLevelUpDocsControls } from './level-up-docs-ui.js';
 import { updateCyoaStyle } from './cyoa-style.js';
 
 /** Refresh mounted settings from their acknowledged owners; never writes configuration. */
@@ -33,6 +34,7 @@ export function refreshSettingsView(root = globalThis.document) {
     renderWorldScheduleStatus(root);
     renderEvolutionScheduleStatus(root);
     refreshPromptConfigurationViews(root);
+    refreshLevelUpDocsControls(root);
     updateCyoaStyle();
     return true;
 }

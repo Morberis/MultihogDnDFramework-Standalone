@@ -78,6 +78,11 @@ import { invalidFullViewPreference, invalidPanelConfiguration } from '../../publ
 import { prepareCyoaIntent, validateCyoaIntent, invalidCyoaConfiguration } from '../../public/scripts/multihog/cyoa-configuration-contract.js';
 import { prepareMapThemeIntent, validateMapThemeIntent, invalidMapThemeConfiguration } from '../../public/scripts/multihog/map-theme-contract.js';
 import { invalidConnectionPreferences } from '../../public/scripts/multihog/connection-preferences-contract.js';
+import {
+    invalidLevelUpMaxTokens,
+    invalidLevelUpReferenceDocs,
+    invalidLevelUpTrackerState,
+} from '../../public/scripts/multihog/level-up-contract.js';
 import { trackerModulePanelSettings, validateTrackerModuleOperation, trackerModuleOperations } from '../../public/scripts/multihog/tracker-module-panel-contract.js';
 import { NPC_CARD_DEFAULTS, NPC_CARD_FIELDS, validateNpcCardChanges, invalidNpcCardPreferences } from '../../public/scripts/multihog/npc-card-preferences.js';
 import { invalidRelationshipPreferences } from '../../public/scripts/multihog/relationship-preferences.js';
@@ -1426,6 +1431,13 @@ export class MultihogRepository {
         if (themeError) throw new MultihogStateError(themeError, 'INVALID_MAP_THEME', 400);
         const connectionError = invalidConnectionPreferences(value, operations.map(operation => pathParts(operation.path)[0]));
         if (connectionError) throw new MultihogStateError(connectionError, 'INVALID_CONNECTION_PREFERENCE', 400);
+        const changedKeys = operations.map(operation => pathParts(operation.path)[0]);
+        const levelUpDocsError = invalidLevelUpReferenceDocs(value, changedKeys);
+        if (levelUpDocsError) throw new MultihogStateError(levelUpDocsError, 'INVALID_LEVEL_UP_REFERENCE_DOCS', 400);
+        const levelUpStateError = invalidLevelUpTrackerState(value, changedKeys);
+        if (levelUpStateError) throw new MultihogStateError(levelUpStateError, 'INVALID_LEVEL_UP_TRACKER_STATE', 400);
+        const levelUpMaxTokensError = invalidLevelUpMaxTokens(value, changedKeys);
+        if (levelUpMaxTokensError) throw new MultihogStateError(levelUpMaxTokensError, 'INVALID_LEVEL_UP_CONFIG', 400);
         if (npcError) throw new MultihogStateError(npcError, 'INVALID_NPC_CARD_PREFERENCES', 400);
         if (component === MULTIHOG_COMPONENTS.VISUAL) {
             if (['customPortraits', 'customLocationImages'].some(field => Object.keys(value[field] || {}).length)) {
@@ -2183,7 +2195,7 @@ export class MultihogRepository {
         const ready = this.database.prepare(`SELECT id FROM multihog_utility_runs
             WHERE status IN ('queued', 'waiting_retry')
               AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
-            ORDER BY created_at, id LIMIT 1`);
+            ORDER BY CASE WHEN caller_id = 'level-up-agent' THEN 0 ELSE 1 END, created_at, id LIMIT 1`);
         const expired = this.database.prepare(`SELECT id FROM multihog_utility_runs
             WHERE status = 'running' AND lease_expires_at <= ? LIMIT 1`).get(now);
         if (!expired && !ready.get(now)) return null;
@@ -2212,6 +2224,52 @@ export class MultihogRepository {
             },
         });
         return result ? { ...this.getUtilityRun(result.runId), leaseToken: result.leaseToken } : null;
+    }
+
+    /**
+     * Report whether a Level-Up Agent pass is active, queued, or waiting for the
+     * client handoff right after State Tracker detects a level-up trigger.
+     */
+    hasPendingLevelUpWork(now = Date.now(), { deferWindowMs = 15_000 } = {}) {
+        const activeUtility = this.database.prepare(`SELECT 1 FROM multihog_utility_runs
+            WHERE caller_id = 'level-up-agent'
+              AND status IN ('queued', 'running', 'waiting_retry')
+            LIMIT 1`).get();
+        if (activeUtility) return true;
+
+        const rows = this.database.prepare(`
+            SELECT r.id AS run_id, r.chat_id, r.status AS run_status, r.finalized_at,
+                   j.output_json, j.completed_at
+            FROM multihog_generation_jobs j
+            JOIN multihog_generation_runs r ON r.id = j.run_id
+            WHERE j.kind = 'state-tracker'
+              AND j.status = 'succeeded'
+              AND json_extract(j.output_json, '$.levelUp') = 1
+              AND (
+                  r.status IN ('queued', 'streaming')
+                  OR (r.status = 'finalized' AND r.finalized_at >= ?)
+              )
+            ORDER BY j.completed_at DESC
+            LIMIT 8
+        `).all(now - deferWindowMs);
+
+        for (const row of rows) {
+            const output = parse(row.output_json, {});
+            const newLevel = Number(output?.levelUpTrigger?.newLevel);
+            if (!Number.isInteger(newLevel)) continue;
+            const tracker = this.getComponent(CAMPAIGN_SCOPE, row.chat_id, MULTIHOG_COMPONENTS.TRACKER)?.value;
+            if (Number.isInteger(tracker?.lastProcessedLevel) && tracker.lastProcessedLevel >= newLevel) continue;
+            if (tracker?.pendingLevelUp && Number.isInteger(tracker.pendingLevelUp.targetLevel)) continue;
+            const handledUtility = this.database.prepare(`SELECT 1 FROM multihog_utility_runs
+                WHERE chat_id = ?
+                  AND caller_id = 'level-up-agent'
+                  AND status IN ('succeeded', 'failed', 'cancelled')
+                  AND created_at >= ?
+                LIMIT 1`).get(row.chat_id, Number(row.completed_at || 0));
+            if (handledUtility) continue;
+            return true;
+        }
+        return false;
     }
 
     #failUtilityWithinTransaction(run, error, now) {

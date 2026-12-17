@@ -220,6 +220,21 @@ export const AGENT_CONNECTION_SETUPS = [
 
         },
     },
+    {
+        key: 'level_up',
+        label: 'Level-Up Agent',
+        settingsKeys: {
+            connectionSource: 'levelUpConnectionSource',
+            connectionProfileId: 'levelUpConnectionProfileId',
+            completionPresetId: 'levelUpCompletionPresetId',
+        },
+        ui: {
+            source: '#rpg_level_up_connection_source',
+            profile: '#rpg_level_up_connection_profile',
+            preset: '#rpg_level_up_completion_preset',
+            profileGroup: '#rpg_level_up_profile_group',
+        },
+    },
 ];
 
 /** @param {string} key */

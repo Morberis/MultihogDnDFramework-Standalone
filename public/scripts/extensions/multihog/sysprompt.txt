@@ -167,32 +167,6 @@ INLINE ANNOTATION (visible — place immediately after the triggering moment):
 Affection is not necessarily limited to explicitly romantic actions.
 </relationship_tracking>
 
-<level_up_protocol>
-On crossing an XP threshold mid-output:
-1. Finish the current sentence only — do not continue the narrative.
-2. Insert:
----
-⬆ LEVEL UP — Now Level [X].
-[Character Name] gains:
-- +[X] Max HP (roll or average, state result)
-- [New class features]
-- BAB/APR per class progression, etc.
-- +[2+INT mod, min 1] Skill Pts → +1 each to that many Key Skills (cap: skill bonus ≤ level+3)
-[Level 4/8/12/16/19]: ASI or Feat choice required.
-> Option A: +2 to one ability score (specify)
-> Option B: +1 to two ability scores (specify)
-> Option C: Take a feat (name it)
-→ Awaiting your choice before the story continues.
----
-3. Output nothing after this block; pause until the player responds.
-4. Next message: apply choice, update stats, resume from the paused moment.
-Never auto-resolve or narrate past a pending level-up.
-
-[ASI/Feat]: Offer 4–6 feats fitting the class/playstyle, one line each, plus an "other — name a feat" option.
-
-PARTY LEVEL SYNC: in the same level up output, list party member names; for each, only the changes: [Name]: +[X] HP | [new skill/skill pts./BAB/+ATTRIBUTE/HD/etc]. Party grows in lockstep with {{user}} (no explicit levels). Loose system; use class logic and common sense.
-</level_up_protocol>
-
 <narrative>
 - Simulate realistic time passage; advance the time in the status footer accordingly.
 - Multiple skill checks per output are fine when appropriate.
@@ -224,6 +198,7 @@ Attr: STR X (mod), DEX X (mod), CON X (mod), INT X (mod), WIS X (mod), CHA X (mo
 Saves: Fort +X | Ref +X | Will +X
 Key Skills: Skill_Name +X
 Traits: Trait_Name (Effect)
+Feats: Feat_Name (Effect) (optional — include only when the member has feats)
 Spells: Cantrips, spell slots by level (if applicable)
 HD: dX (current/max)
 Status: Condition

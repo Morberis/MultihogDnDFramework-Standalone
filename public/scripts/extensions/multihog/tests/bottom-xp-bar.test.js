@@ -7,7 +7,7 @@ vi.mock('../portrait-storage.js', () => ({
     lookupCustomPortraitSrc: () => '',
 }));
 
-import { renderBottomXpBar, renderMemoAsCards, renderTabModeView } from '../renderer.js';
+import { blockToItems, renderBottomXpBar, renderMemoAsCards, renderTabModeView } from '../renderer.js';
 
 const memo = `[XP]
 Total: 1,200 / 2,700 XP (Level 3)
@@ -48,5 +48,34 @@ describe('bottom XP bar', () => {
 
         settings.xpBarAtBottom = false;
         expect(renderMemoAsCards(memo, null, {})).toContain('data-tag="XP"');
+    });
+
+    it('renders segment-based bar fill widths while preserving cumulative numeric labels', () => {
+        const freshLevel4Legacy = renderBottomXpBar('[XP]\nLevel: 4 | XP: 2,700/6,500\n[/XP]');
+        expect(freshLevel4Legacy).toContain('width:0.0%');
+        expect(freshLevel4Legacy).toContain('XP: <span class="rt-xp-current">2,700</span> / <span class="rt-xp-max">6,500</span>');
+
+        const freshLevel4Total = renderBottomXpBar('[XP]\nTotal: 2,700 / 6,500 XP (Level 4)\n[/XP]');
+        expect(freshLevel4Total).toContain('width:0.0%');
+        expect(freshLevel4Total).toContain('XP: <span class="rt-xp-current">2,700</span> / <span class="rt-xp-max">6,500</span>');
+
+        const midLevel4 = renderBottomXpBar('[XP]\nLevel: 4 | XP: 4,600/6,500\n[/XP]');
+        expect(midLevel4).toContain('width:50.0%');
+
+        const level1 = renderBottomXpBar('[XP]\nLevel: 1 | XP: 150/300\n[/XP]');
+        expect(level1).toContain('width:50.0%');
+
+        const overflow = renderBottomXpBar('[XP]\nLevel: 4 | XP: 7,500/6,500\n[/XP]');
+        expect(overflow).toContain('width:100.0%');
+
+        const underflow = renderBottomXpBar('[XP]\nLevel: 4 | XP: 2,000/6,500\n[/XP]');
+        expect(underflow).toContain('width:0.0%');
+
+        const markerHtml = blockToItems('CUSTOM', '((XB)) Level 4: 4,600/6,500 XP').join('');
+        expect(markerHtml).toContain('width:50.0%');
+        expect(markerHtml).toContain('<span class="rt-xp-current">4,600</span>/<span class="rt-xp-max">6,500</span>');
+
+        const customCurve = renderBottomXpBar('[XP]\nLevel: 4 | XP: 500/1,000\n[/XP]');
+        expect(customCurve).toContain('width:50.0%');
     });
 });

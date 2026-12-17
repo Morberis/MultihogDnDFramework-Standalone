@@ -32,6 +32,7 @@ export const NORMALIZED_HISTORY_STATE_KEYS = Object.freeze(['memoHistory', 'dung
 const COMPONENT_KEYS = Object.freeze({
     [MULTIHOG_COMPONENTS.TRACKER]: Object.freeze([
         'currentMemo', 'combatDefeatedUi', 'lastDelta', 'quests',
+        'lastProcessedLevel', 'pendingLevelUp',
         'playerCharacter', 'npcRelationshipMax', 'npcRelationshipValues', 'npcRelationshipLog',
         'memoActorBindings', 'benchEtaByActorId', 'debugBenchEtaByActorId',
     ]),
@@ -78,7 +79,7 @@ const COMPONENT_KEYS = Object.freeze({
         'worldProgressionHistoryLookback', 'worldProgressionInjectionPosition',
         'worldProgressionInjectionDepth', 'worldProgressionInjectionRole',
         'worldProgressionLocationsPerReport', 'worldProgressionLocationRandomize', 'worldProgressionDrift',
-        'setup', 'lorebookScopeId', 'economyAnchor',
+        'setup', 'lorebookScopeId', 'economyAnchor', 'campaignLevelUpReferenceDocs',
     ]),
 });
 
@@ -103,6 +104,7 @@ export const GLOBAL_CONFIG_KEYS = Object.freeze([
     'gameSystemWizardInjectModulePrompts', 'gameSystemWizardLookback', 'gameSystemWizardLookbackAll', 'gameSystemWizardModuleExampleKeys',
     'gameSystemWizardSystemPrompt', 'gameSystems', 'hideImageGenToasts', 'ignoreNpcImportLimits',
     'inventoryWorthMode', 'showReplySavedBanner', 'showTotalInventoryValue', 'lastResetVersion', 'lastSeenPromptDefaultsFingerprint', 'legacyDiceNaming',
+    'levelUpCompletionPresetId', 'levelUpConnectionProfileId', 'levelUpConnectionSource', 'levelUpMaxTokens', 'levelUpReferenceDocs',
     'locationImages', 'lookbackMessages', 'lookbackSinceLastUser',
     'mapArchitectCompletionPresetId', 'mapArchitectConnectionProfileId', 'mapArchitectConnectionSource', 'mapArchitectLookback',
     'mapArchitectMaxTokens', 'mapArchitectSystemPrompt', 'mapEvolutionCompletionPresetId',

@@ -51,12 +51,14 @@ Attr: STR X (mod), DEX X (mod), CON X (mod), INT X (mod), WIS X (mod), CHA X (mo
 Saves: Fort +X | Ref +X | Will +X
 Skills: Skill1 +X, Skill2 +X
 Traits: Trait1 (effect), Trait2 (effect)
+Feats: Feat_Name (Effect) (optional — include only when the character has feats)
 HD: dX (current/max)
 Status: Effect (duration Xh Xm)
 [/CHARACTER]
 
 AC CALCULATION: Calculate Total AC as Base AC (usually 10 + DEX modifier) plus the sum of AC bonuses from all equipped items (items under [INVENTORY] tagged with '[E]', e.g. Shield (+2 AC) or Plate Armor (+8 AC)).
 ${ATTACK_TOTAL_FORMULA_HINT}
+FEATS: Record acquired feats under \`Feats: Feat_Name (Effect), Feat2 (Effect)\` directly below \`Traits:\` — never mix feats into \`Traits:\` or \`Gear:\`. Omit the \`Feats:\` line entirely if the character has no feats.
 Upon LEVEL UP, incorporate attribute changes.`,
   party: `Companion/Party members. MECHANICS ONLY: Never include Identity, Background, Appearance, personality, biography, or other narrative/lore fields in [PARTY]. Use this format for each member:
 Name (Class): current/max HP
@@ -67,6 +69,7 @@ Attr: STR X (mod), DEX X (mod), CON X (mod), INT X (mod), WIS X (mod), CHA X (mo
 Saves: Fort +X | Ref +X | Will +X
 Skills: Skill1 +X, Skill2 +X
 Traits: Trait1 (effect), Trait2 (effect)
+Feats: Feat_Name (Effect) (optional — include only when the member has feats)
 Abilities: Ability1 (specific trigger/action, mechanical effect, save/DC if any; uses remaining/max), Ability2 (specific effect; uses remaining/max)
 Spells: Cantrips: Spell1, Spell2
 Spells: Level N (avail/max): Spell1, Spell2
@@ -99,6 +102,8 @@ Spells: Level 1 (2/2): Hunter's Mark, Goodberry
 HD: d10 (5/5)
 Status: Healthy
 [/PARTY]
+
+FEATS: Record acquired feats under \`Feats: Feat_Name (Effect), Feat2 (Effect)\` directly below \`Traits:\` — never mix feats into \`Traits:\` or \`Gear:\`. Omit the \`Feats:\` line entirely if the member has no feats.
 
 SPELL AND ABILITY USE: track PARTY spell slots and ability use accurately.`,
   'benched party': `Members temporarily separated from {{user}}. The server records departures and moves their full [PARTY] sheets.
@@ -515,32 +520,6 @@ INLINE ANNOTATION (visible — place immediately after the triggering moment):
 Affection is not necessarily limited to explicitly romantic actions.
 </relationship_tracking>
 
-<level_up_protocol>
-On crossing an XP threshold mid-output:
-1. Finish the current sentence only — do not continue the narrative.
-2. Insert:
----
-⬆ LEVEL UP — Now Level [X].
-[Character Name] gains:
-- +[X] Max HP (roll or average, state result)
-- [New class features]
-- BAB/APR per class progression, etc.
-- +[2+INT mod, min 1] Skill Pts → +1 each to that many Key Skills (cap: skill bonus ≤ level+3)
-[Level 4/8/12/16/19]: ASI or Feat choice required.
-> Option A: +2 to one ability score (specify)
-> Option B: +1 to two ability scores (specify)
-> Option C: Take a feat (name it)
-→ Awaiting your choice before the story continues.
----
-3. Output nothing after this block; pause until the player responds.
-4. Next message: apply choice, update stats, resume from the paused moment.
-Never auto-resolve or narrate past a pending level-up.
-
-[ASI/Feat]: Offer 4–6 feats fitting the class/playstyle, one line each, plus an "other — name a feat" option.
-
-PARTY LEVEL SYNC: in the same level up output, list party member names; for each, only the changes: [Name]: +[X] HP | [new skill/skill pts./BAB/+ATTRIBUTE/HD/etc]. Party grows in lockstep with {{user}} (no explicit levels). Loose system; use class logic and common sense.
-</level_up_protocol>
-
 <narrative>
 - Simulate realistic time passage; advance the time in the status footer accordingly.
 - Multiple skill checks per output are fine when appropriate.
@@ -572,6 +551,7 @@ Attr: STR X (mod), DEX X (mod), CON X (mod), INT X (mod), WIS X (mod), CHA X (mo
 Saves: Fort +X | Ref +X | Will +X
 Key Skills: Skill_Name +X
 Traits: Trait_Name (Effect)
+Feats: Feat_Name (Effect) (optional — include only when the member has feats)
 Spells: Cantrips, spell slots by level (if applicable)
 HD: dX (current/max)
 Status: Condition
@@ -882,32 +862,6 @@ INLINE ANNOTATION (visible — place immediately after the triggering moment):
 Affection is not necessarily limited to explicitly romantic actions.
 </relationship_tracking>
 
-<level_up_protocol>
-On crossing an XP threshold mid-output:
-1. Finish the current sentence only — do not continue the narrative.
-2. Insert:
----
-⬆ LEVEL UP — Now Level [X].
-[Character Name] gains:
-- +[X] Max HP (roll or average, state result)
-- [New class features]
-- BAB/APR per class progression, etc.
-- +[2+INT mod, min 1] Skill Pts → +1 each to that many Key Skills (cap: skill bonus ≤ level+3)
-[Level 4/8/12/16/19]: ASI or Feat choice required.
-> Option A: +2 to one ability score (specify)
-> Option B: +1 to two ability scores (specify)
-> Option C: Take a feat (name it)
-→ Awaiting your choice before the story continues.
----
-3. Output nothing after this block; pause until the player responds.
-4. Next message: apply choice, update stats, resume from the paused moment.
-Never auto-resolve or narrate past a pending level-up.
-
-[ASI/Feat]: Offer 4–6 feats fitting the class/playstyle, one line each, plus an "other — name a feat" option.
-
-PARTY LEVEL SYNC: in the same level up output, list party member names; for each, only the changes: [Name]: +[X] HP | [new skill/skill pts./BAB/+ATTRIBUTE/HD/etc]. Party grows in lockstep with {{user}} (no explicit levels). Loose system; use class logic and common sense.
-</level_up_protocol>
-
 <narrative>
 - Simulate realistic time passage; advance the time in the status footer accordingly.
 - Multiple skill checks per output are fine when appropriate.
@@ -939,6 +893,7 @@ Attr: STR X (mod), DEX X (mod), CON X (mod), INT X (mod), WIS X (mod), CHA X (mo
 Saves: Fort +X | Ref +X | Will +X
 Key Skills: Skill_Name +X
 Traits: Trait_Name (Effect)
+Feats: Feat_Name (Effect) (optional — include only when the member has feats)
 Spells: Cantrips, spell slots by level (if applicable)
 HD: dX (current/max)
 Status: Condition
@@ -1263,6 +1218,53 @@ export function refreshCyoaConfigToShipped(cyoaConfig, opts = {}) {
 
 /** Cumulative XP required to reach each level (index 0 = Level 1). */
 export const XP_LEVEL_THRESHOLDS = [0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000];
+
+/** Cumulative 5e XP thresholds for Levels 1–20 (index 0 = Level 1). */
+export const XP_LEVEL_THRESHOLDS_20 = Object.freeze([
+    ...XP_LEVEL_THRESHOLDS,
+    85000, 100000, 120000, 140000, 165000,
+    195000, 225000, 265000, 305000, 355000,
+]);
+
+/**
+ * Return the cumulative XP floor required to reach `level` (0 for Level 1),
+ * or `null` when `level` is missing or invalid.
+ * @param {number|string|null|undefined} level
+ * @returns {number|null}
+ */
+export function getLevelThreshold(level) {
+    const lvl = Number.parseInt(String(level ?? '').trim(), 10);
+    if (!Number.isInteger(lvl) || lvl < 1) return null;
+    return XP_LEVEL_THRESHOLDS_20[Math.min(lvl, XP_LEVEL_THRESHOLDS_20.length) - 1];
+}
+
+/**
+ * Compute XP progress bar fill percentage (0–100) within the current level segment.
+ * Falls back safely for missing levels, max-level caps, and custom/non-standard XP curves.
+ * @param {number} currentXp
+ * @param {number} nextLevelXp
+ * @param {number|string|null|undefined} [level]
+ * @returns {number}
+ */
+export function computeXpBarPercentage(currentXp, nextLevelXp, level) {
+    const cur = Number(currentXp);
+    const max = Number(nextLevelXp);
+    if (!Number.isFinite(cur) || !Number.isFinite(max) || max <= 0) return 0;
+
+    const lvl = Number.parseInt(String(level ?? '').trim(), 10);
+    const floorXp = getLevelThreshold(level);
+    if (floorXp === null) {
+        return Math.min(100, Math.max(0, (cur / max) * 100));
+    }
+    if (floorXp < max) {
+        const span = max - floorXp;
+        return Math.min(100, Math.max(0, ((cur - floorXp) / span) * 100));
+    }
+    if (Number.isInteger(lvl) && lvl >= 20 && cur >= floorXp) {
+        return 100;
+    }
+    return Math.min(100, Math.max(0, (cur / max) * 100));
+}
 
 export const XP_LEVEL_THRESHOLDS_TEXT = `Level 1 — 0 XP
 Level 2 — 300 XP

@@ -327,6 +327,7 @@
                     <div id="rpg_connection_slot_map_evolution" class="rt-connection-drawer-slot"></div>
                     <div id="rpg_connection_slot_world_progression" class="rt-connection-drawer-slot"></div>
                     <div id="rpg_connection_slot_portraits" class="rt-connection-drawer-slot"></div>
+                    <div id="rpg_connection_slot_level_up" class="rt-connection-drawer-slot"></div>
 
                     <div class="rt-connection-apply-all" id="rpg_connection_apply_all_box">
                         <b>Apply Connection Setup to All</b>
@@ -995,6 +996,39 @@
                             Auto Rollback Memo on Swipe
                             <i class="fa-solid fa-circle-question interactable" style="font-size: 0.85em; opacity: 0.7; margin-left: 4px;" title="Restores the State Tracker memo to its pre-update snapshot when you swipe to a different AI response. Prevents memo drift from discarded generations."></i>
                         </label>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="inline-drawer">
+                        <div class="inline-drawer-toggle inline-drawer-header" style="font-size: 0.88em;">
+                            <i class="fa-solid fa-angles-up" style="margin-right: 6px; opacity: 0.6;"></i>
+                            <b>Level-Up Agent &amp; Reference Docs</b>
+                            <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
+                        </div>
+                        <div class="inline-drawer-content">
+                            <div class="flex-container flexFlowColumn gap-1">
+                                <div class="inline-drawer">
+                                    <div class="inline-drawer-toggle inline-drawer-header rt-centered-drawer-header">
+                                        <b>Connection Settings</b>
+                                        <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
+                                    </div>
+                                    <div class="inline-drawer-content">
+                                        <div class="flex-container flexFlowColumn gap-1">
+                                            <label>Connection Source</label>
+                                            <select id="rpg_level_up_connection_source" class="text_pole">
+                                                <option value="default">Main API</option>
+                                                <option value="profile">Saved SQLite profile</option>
+                                            </select>
+                                            <div id="rpg_level_up_profile_group" style="display: none;">
+                                                <select id="rpg_level_up_connection_profile" class="text_pole"></select>
+                                            </div>
+                                            <label>Preset</label>
+                                            <select id="rpg_level_up_completion_preset" class="text_pole"></select>
+                                        </div>
+                                    </div>
+                                </div>
+                                <small style="font-size: 0.78em; opacity: 0.72; line-height: 1.35;">Attach class tables, homebrew progression rules, feat lists, or build plans. Injected exclusively into the Level-Up Agent (zero token cost during normal play).</small>
+                                <div id="rpg_level_up_docs_container" class="rt-levelup-docs-container"></div>
                             </div>
                         </div>
                     </div>

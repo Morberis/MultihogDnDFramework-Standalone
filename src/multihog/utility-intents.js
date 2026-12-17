@@ -8,6 +8,7 @@ import { buildNpcGenerationPayload, validateNpcGenerationIntent } from './npc-ge
 import { buildPortraitPayload, validatePortraitIntent } from './portrait-generation.js';
 import { buildGameSystemPayload, validateGameSystemIntent } from './game-system-generation.js';
 import { buildCompanionPayload, validateCompanionIntent } from './companion-context.js';
+import { buildLevelUpPayload, validateLevelUpIntent } from './level-up-generation.js';
 import {
     buildAdventureEconomyPayload,
     buildAdventureEntitiesPayload,
@@ -45,7 +46,10 @@ const definitions = {
     'adventure-wizard-integration': { purpose: 'Adventure World Integration', scopes: ['campaign'], kind: 'adventure-integration', error: 'INVALID_ADVENTURE_INTEGRATION_INTENT', validate: validateAdventureIntegrationIntent, build: buildAdventureIntegrationPayload },
     'adventure-wizard-economy': { purpose: 'Adventure Economy Anchor', scopes: ['campaign'], kind: 'adventure-economy', error: 'INVALID_ADVENTURE_ECONOMY_INTENT', validate: validateAdventureEconomyIntent, build: buildAdventureEconomyPayload },
     'adventure-wizard-scenario': { purpose: 'Adventure Initial Scenario', scopes: ['campaign'], kind: 'adventure-scenario', error: 'INVALID_ADVENTURE_SCENARIO_INTENT', validate: validateAdventureScenarioIntent, build: buildAdventureScenarioPayload },
+    'level-up-agent': { purpose: 'Level-Up Agent', scopes: ['campaign'], kinds: ['level-up', 'level-up-resolve'], tracker: true, error: 'INVALID_LEVEL_UP_INTENT', validate: validateLevelUpIntent, build: buildLevelUpPayload },
 };
+
+const matchesKind = (spec, kind) => Array.isArray(spec?.kinds) ? spec.kinds.includes(kind) : spec?.kind === kind;
 
 export function validateUtilityIntentRequest(request) {
     if (request.callerId === 'game-systems-wizard') throw new MultihogStateError('Browser-built Wizard prompts are no longer supported. Reload the first-party client.', 'INVALID_GAME_SYSTEM_INTENT', 400);
@@ -53,11 +57,11 @@ export function validateUtilityIntentRequest(request) {
         throw new MultihogStateError('Browser-built portrait prompts are no longer supported. Reload the first-party client.', 'INVALID_PORTRAIT_INTENT', 400);
     }
     const registered = Object.hasOwn(definitions, request.callerId) ? definitions[request.callerId] : null;
-    const spec = registered || Object.values(definitions).find(item => item.kind === request.intent?.kind);
+    const spec = registered || Object.values(definitions).find(item => matchesKind(item, request.intent?.kind));
     if (!spec && request.intent === undefined) return null;
     const fail = () => { throw new MultihogStateError('Intent jobs require matching identity, inspected revisions and server-owned prompt policy.', spec?.error || 'INVALID_UTILITY_INTENT', 400); };
     if (!spec || !request.intent || registered !== spec || request.purpose !== spec.purpose
-        || !spec.scopes.includes(request.scope) || request.intent.kind !== spec.kind
+        || !spec.scopes.includes(request.scope) || !matchesKind(spec, request.intent.kind)
         || !Number.isSafeInteger(request.expectedGlobalRevision) || request.expectedGlobalRevision < 0
         || (request.scope === 'campaign' && (!Number.isSafeInteger(request.expectedCampaignRevision) || request.expectedCampaignRevision < 0))
         || (spec?.tracker && (spec.tracker !== 'campaign' || request.scope === 'campaign') && (!Number.isSafeInteger(request.expectedTrackerRevision) || request.expectedTrackerRevision < 0))

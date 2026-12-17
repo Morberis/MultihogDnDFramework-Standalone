@@ -66,3 +66,28 @@ export async function notifyFirstPartyChatOpened(identity) {
     await module.openCommittedChat(Object.freeze({ chatId: identity.chatId, name: identity.name,
         revision: identity.revision, state: identity.state }));
 }
+
+/**
+ * Phase 2 interception: when a pending level-up choice awaits on the current chat,
+ * route the user's message directly to the Level-Up Agent instead of the Narrator.
+ */
+export async function maybeInterceptPendingLevelUp(options = {}) {
+    await initFirstPartyMultihog();
+    const { readStateComponent } = await import('../extensions/multihog/src/state/sqlite-state-store.js');
+    const { getChatIdentity } = await import('../chat-state-client.js');
+    const current = getChatIdentity();
+    const chatId = options.chatId || current.chatId;
+    if (!chatId || current.state !== 'loaded') return { intercepted: false };
+    const tracker = readStateComponent('tracker', { chatId, fields: ['pendingLevelUp'] });
+    if (!tracker?.value?.pendingLevelUp) return { intercepted: false };
+    const { resolvePendingLevelUp } = await import('./level-up-agent.js');
+    return resolvePendingLevelUp({
+        chatId,
+        playerMessage: options.text,
+        playerName: options.playerName,
+        getHeaders: () => options.headers || {},
+        onPlayerMessageCommitted: options.onPlayerMessageCommitted,
+        onAgentMessageCommitted: options.onAgentMessageCommitted,
+        onTrackerUpdated: options.onTrackerUpdated,
+    });
+}

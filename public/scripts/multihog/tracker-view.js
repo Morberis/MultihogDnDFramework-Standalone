@@ -21,6 +21,7 @@ import { refreshDayNightCycleFromMemo, applyPanelBackgroundToDom } from '../exte
 import { sectionPages as _sectionPages } from './tracker-render-state.js';
 import { refreshAgentManifestIfVisible } from './agent-view-refresh.js';
 import { refreshImmersionView } from '../extensions/multihog/src/ui/panel/panel-scene-view.js';
+import { isLevelUpAgentActive } from './level-up-working-state.js';
 
 export const refreshAll = () => {
     refreshRenderedView();
@@ -209,7 +210,11 @@ export function refreshRenderedView() {
     });
 
     if (historyIndex === -1) {
-        scheduleDeferred(() => checkAndTriggerAutoGenerations(refreshAll));
+        scheduleDeferred(() => {
+            if (!isLevelUpAgentActive(view.chatId || getActiveChatId())) {
+                checkAndTriggerAutoGenerations(refreshAll);
+            }
+        });
     }
 
     void refreshAgentManifestIfVisible().catch(() => { });

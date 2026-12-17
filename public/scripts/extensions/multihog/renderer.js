@@ -3,7 +3,7 @@ import { formatInWorldTime } from '../../multihog/time-format.js';
 import { lookupCustomPortraitSrc } from './portrait-storage.js';
 import { findMemoActorId } from '../../multihog/memo-actor-identity.js';
 import { escapeHtml, decodeHtml, highlightParens, highlightNumbers, parseInWorldTime, isRestTimeUnset, formatTimeDiff, isArchivedQuestStatus, questHasEffectiveDeadline, isEmergentQuest, getQuestMood } from './memo-processor.js';
-import { BLOCK_ICONS, BLOCK_ORDER, PAGE_SIZE, NO_PAGINATE, renderStartingGearTierOptions } from './constants.js';
+import { BLOCK_ICONS, BLOCK_ORDER, PAGE_SIZE, NO_PAGINATE, renderStartingGearTierOptions, computeXpBarPercentage } from './constants.js';
 import { isResolvedCombatantStatusLine, parseCombatSideHeader } from './src/state/combat-persistence.js';
 import { buildDisplayGroupRenderPlan } from './src/features/display-groups.js';
 import { getTimeOfDayInfo } from './src/features/day-night.js';
@@ -59,6 +59,7 @@ export { getTimeOfDayInfo, renderDayNightBadge } from './src/features/day-night.
         'saves': 'numbers',
         'status': 'pills',
         'traits': 'pills',
+        'feats': 'pills',
         'abilities': 'pills',
         'other': 'pills',
         'resistances': 'pills',
@@ -190,15 +191,15 @@ export { getTimeOfDayInfo, renderDayNightBadge } from './src/features/day-night.
                 return `<div class="rt-entity-sub-line">${labelHtml} ${escapeHtmlWithColor(value)}</div>`;
             }
             case 'xp_bar': {
-                // Flexible: parses any "X/Y" with optional "Level N" anywhere in value
+                // Flexible: parses any "X/Y" with optional "Level N" in value or preceding label
                 const xm = value.match(/(\d[\d,]*)\s*\/\s*(\d[\d,]*)/);
-                const lm = value.match(/level\s*(\d+)/i);
+                const lm = value.match(/level\s*(\d+)/i) || labelText.match(/level\s*(\d+)/i);
                 if (xm) {
                     const cur = parseInt(xm[1].replace(/,/g, ''), 10);
                     const max = parseInt(xm[2].replace(/,/g, ''), 10);
-                    const pct = max > 0 ? Math.max(0, Math.min(100, (cur / max) * 100)) : 0;
                     const level = lm?.[1] || '';
-                    const levelStr = level ? `<span style="font-size:0.8em; opacity:0.75;">Lv ${level}</span> ` : '';
+                    const pct = computeXpBarPercentage(cur, max, level);
+                    const levelStr = (level && !/level\s*\d+/i.test(labelText)) ? `<span style="font-size:0.8em; opacity:0.75;">Lv ${level}</span> ` : '';
                     let barBg = rule.color ? rule.color : DEFAULT_XP_COLOR;
                     if (barId) barBg = getBarBackground(barId, barBg, pct);
 
@@ -457,10 +458,7 @@ export { getTimeOfDayInfo, renderDayNightBadge } from './src/features/day-night.
                 const pClass = rule.color ? '' : (rule.pillClass || '');
                 const colorStyle = rule.color ? ` style="${makeColorTintStyle(rule.color)}"` : '';
                 const pillHtml = splitSmart(value).map(p => {
-                    p = p.trim();
-                    const descMatch = p.match(/^(.*?)\s*\((.*?)\)$/);
-                    const name = descMatch ? descMatch[1].trim() : p;
-                    const desc = descMatch ? descMatch[2].trim() : '';
+                    const { name, desc } = splitTrailingParen(p.trim());
                     const descHtml = desc ? `<div class="rt-unit-descr">${escapeHtml(desc)}</div>` : '';
                     const titleAttr = desc ? ` title="${escapeHtml(desc)}"` : '';
                     const noDescClass = desc ? '' : ' no-desc';
@@ -852,6 +850,7 @@ export { getTimeOfDayInfo, renderDayNightBadge } from './src/features/day-night.
         for (const [key, ruleType] of Object.entries(STOCK_FIELD_RULES)) {
             if (ll.startsWith(key + ':') || ll === key) {
                 const val = colonIdx !== -1 ? line.substring(colonIdx + 1).trim() : '';
+                if (key === 'feats' && parseFeatsField(val).length === 0) return '';
                 if (ruleType === 'hd_pips') return renderHDPips(val);
                 if (ruleType === 'spell_group') return renderSpellGroups(val);
                 return renderSubFieldByRule({ renderType: ruleType }, line);
@@ -989,53 +988,107 @@ export { getTimeOfDayInfo, renderDayNightBadge } from './src/features/day-night.
         return escapeHtml(tokenized).replace(/\x01(\d+)\x02/g, (_, i) => spans[parseInt(i)]);
     }
 
-    const splitSmart = (text) => {
+    const EMPTY_OPTIONAL_FIELD_RX = /^(?:none|n\/a|na|null|—|–|-|none\s+declared|\(none\))$/i;
+
+    /** True when an optional field value is empty or an explicit none-sentinel. */
+    export function isEmptyOptionalFieldValue(value) {
+        const trimmed = String(value ?? '').trim();
+        return !trimmed || EMPTY_OPTIONAL_FIELD_RX.test(trimmed);
+    }
+
+    /** Split a comma-separated pill list on top-level commas only, respecting nested parentheses. */
+    export const splitSmart = (text) => {
+        const source = String(text ?? '');
         const res = [];
         let cur = '', depth = 0;
-        for (let i = 0; i < text.length; i++) {
-            const c = text[i];
-            if (c === '(') depth++; else if (c === ')') depth--;
+        for (let i = 0; i < source.length; i++) {
+            const c = source[i];
+            if (c === '(') depth++;
+            else if (c === ')' && depth > 0) depth--;
             // Do not split on comma if it is between two digits (thousands separator)
-            const isDigitSeparator = c === ',' && i > 0 && i < text.length - 1 && /\d/.test(text[i - 1]) && /\d/.test(text[i + 1]);
-            if (c === ',' && depth === 0 && !isDigitSeparator) { res.push(cur.trim()); cur = ''; }
-            else cur += c;
+            const isDigitSeparator = c === ',' && i > 0 && i < source.length - 1 && /\d/.test(source[i - 1]) && /\d/.test(source[i + 1]);
+            if (c === ',' && depth === 0 && !isDigitSeparator) {
+                if (cur.trim()) res.push(cur.trim());
+                cur = '';
+            } else {
+                cur += c;
+            }
         }
         if (cur.trim()) res.push(cur.trim());
         return res;
     };
 
+    /** Split a trailing balanced `(...)` effect description without breaking nested or earlier parens. */
+    function splitTrailingParen(displayText) {
+        const text = String(displayText ?? '').trim();
+        if (!text.endsWith(')')) return { name: text, desc: '' };
+        let depth = 0;
+        let openIdx = -1;
+        for (let i = text.length - 1; i >= 0; i--) {
+            if (text[i] === ')') depth++;
+            else if (text[i] === '(') {
+                depth--;
+                if (depth === 0) {
+                    openIdx = i;
+                    break;
+                }
+            }
+        }
+        if (openIdx <= 0) return { name: text, desc: '' };
+        const name = text.slice(0, openIdx).trim();
+        const desc = text.slice(openIdx + 1, -1).trim();
+        return name ? { name, desc } : { name: text, desc: '' };
+    }
+
+    /** Parse a comma-separated pill field (such as Traits or Feats) into structured items. */
+    export function parsePillItems(value, { omitEmptySentinels = false } = {}) {
+        if (omitEmptySentinels && isEmptyOptionalFieldValue(value)) return [];
+        const items = [];
+        for (const rawEntry of splitSmart(value)) {
+            let polarity = 'neutral';
+            let displayText = rawEntry;
+            if (rawEntry.startsWith('(+)') || rawEntry.startsWith('(+) ')) {
+                polarity = 'buff';
+                displayText = rawEntry.replace(/^\(\+\)\s*/, '');
+            } else if (rawEntry.startsWith('(-)') || rawEntry.startsWith('(-) ')) {
+                polarity = 'debuff';
+                displayText = rawEntry.replace(/^\(-\)\s*/, '');
+            }
+            const { name, desc } = splitTrailingParen(displayText);
+            if (!name) continue;
+            if (omitEmptySentinels && !desc && EMPTY_OPTIONAL_FIELD_RX.test(name)) continue;
+            items.push({ name, description: desc, polarity });
+        }
+        return items;
+    }
+
+    /** Parse an optional `Feats:` field value, omitting empty/none sentinels. */
+    export function parseFeatsField(value) {
+        return parsePillItems(value, { omitEmptySentinels: true });
+    }
+
     const renderPills = (text, customColor = null) => {
         const colorStyle = customColor ? ` style="${makeColorTintStyle(customColor)}"` : '';
-        return splitSmart(text).map(t => {
-            // Detect buff/debuff prefix
+        return parsePillItems(text).map(item => {
             let pillClass = 'rt-unit-pill';
-            let displayText = t;
-            if (t.startsWith('(+)') || t.startsWith('(+) ')) {
-                pillClass += ' rt-pill-buff';
-                displayText = t.replace(/^\(\+\)\s*/, '');
-            } else if (t.startsWith('(-)') || t.startsWith('(-) ')) {
-                pillClass += ' rt-pill-debuff';
-                displayText = t.replace(/^\(-\)\s*/, '');
-            }
+            if (item.polarity === 'buff') pillClass += ' rt-pill-buff';
+            else if (item.polarity === 'debuff') pillClass += ' rt-pill-debuff';
 
-            const m = displayText.match(/^(.+?)\s*\((.+)\)$/);
-            if (m) {
-                const [, name, desc] = m;
-
+            if (item.description) {
                 // Extract resource count if present (e.g., "2/3")
                 let iconHtml = '';
-                const resourceMatch = desc.match(/(\d+)\s*\/\s*(\d+)/);
+                const resourceMatch = item.description.match(/(\d+)\s*\/\s*(\d+)/);
                 if (resourceMatch) {
                     iconHtml = `<span class="rt-unit-icon">${escapeHtmlWithColor(resourceMatch[0])}</span>`;
                 }
 
                 return `<span class="${pillClass}"${colorStyle}>
-                    <span class="rt-unit-name">${escapeHtmlWithColor(name)}</span>
+                    <span class="rt-unit-name">${escapeHtmlWithColor(item.name)}</span>
                     ${iconHtml}
-                    <span class="rt-unit-descr">(${escapeHtmlWithColor(desc)})</span>
+                    <span class="rt-unit-descr">(${escapeHtmlWithColor(item.description)})</span>
                 </span>`;
             }
-            return `<span class="${pillClass} no-desc"${colorStyle}><span class="rt-unit-name">${escapeHtmlWithColor(displayText)}</span></span>`;
+            return `<span class="${pillClass} no-desc"${colorStyle}><span class="rt-unit-name">${escapeHtmlWithColor(item.name)}</span></span>`;
         }).join('');
     };
 
@@ -1616,7 +1669,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                         const [, curRaw, maxRaw, level] = m;
                         const cur = Number(curRaw.replace(/,/g, ''));
                         const max = Number(maxRaw.replace(/,/g, ''));
-                        const pct = Math.max(0, Math.min(100, (cur / max) * 100));
+                        const pct = computeXpBarPercentage(cur, max, level);
                         const barId = 'XP::XP';
                         const barBg = getBarBackground(barId, DEFAULT_XP_COLOR, pct);
 
@@ -1638,7 +1691,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                         const [, level, curRaw, maxRaw] = m;
                         const cur = Number(curRaw.replace(/,/g, ''));
                         const max = Number(maxRaw.replace(/,/g, ''));
-                        const pct = Math.max(0, Math.min(100, (cur / max) * 100));
+                        const pct = computeXpBarPercentage(cur, max, level);
                         const levelHtml = level ? `<span>Level ${level}</span>` : '';
                         const barId = 'XP::XP';
                         const barBg = getBarBackground(barId, DEFAULT_XP_COLOR, pct);

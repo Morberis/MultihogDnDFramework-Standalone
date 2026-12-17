@@ -1,0 +1,347 @@
+import { XP_LEVEL_THRESHOLDS } from '../extensions/multihog/constants.js';
+import { mergeTrackerMemo } from '../extensions/multihog/memo-processor.js';
+
+export const ASI_FEAT_LEVELS = Object.freeze([4, 8, 12, 16, 19]);
+export const LEVEL_UP_MAX_DOCS_PER_SCOPE = 20;
+export const LEVEL_UP_MAX_DOC_BYTES = 128 * 1024;
+export const LEVEL_UP_MAX_TOTAL_BYTES = 512 * 1024;
+export const LEVEL_UP_MAX_TOKENS_CAP = 200_000;
+export const LEVEL_UP_SECTION_TAGS = Object.freeze(['XP', 'CHARACTER', 'PARTY', 'ABILITIES', 'SPELLS']);
+
+/** Cumulative XP required to reach each level (index 0 = Level 1 ... index 19 = Level 20). */
+export const EXTENDED_XP_THRESHOLDS = Object.freeze([
+    ...XP_LEVEL_THRESHOLDS,
+    85_000, 100_000, 120_000, 140_000, 165_000,
+    195_000, 225_000, 265_000, 305_000, 355_000,
+]);
+
+const textEncoder = new TextEncoder();
+
+function byteLength(value) {
+    return textEncoder.encode(String(value || '')).byteLength;
+}
+
+function asObject(value) {
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+}
+
+function parseIntString(raw) {
+    const cleaned = String(raw ?? '').replace(/,/g, '').trim();
+    if (!/^\d+$/.test(cleaned)) return null;
+    const parsed = Number.parseInt(cleaned, 10);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+/**
+ * Returns the cumulative XP threshold required to advance from `level` to `level + 1`.
+ * Levels >= 20 cap at the Level 20 benchmark.
+ * @param {number} level
+ * @returns {number}
+ */
+export function xpThresholdForLevel(level) {
+    const lvl = Math.max(1, Math.min(20, Number.parseInt(String(level || 1), 10) || 1));
+    if (lvl >= EXTENDED_XP_THRESHOLDS.length) return EXTENDED_XP_THRESHOLDS[EXTENDED_XP_THRESHOLDS.length - 1];
+    return EXTENDED_XP_THRESHOLDS[lvl];
+}
+
+/**
+ * Extract the inner body of a `[TAG]...[/TAG]` block from a State Memo.
+ * @param {string} memo
+ * @param {string} tag
+ * @returns {string}
+ */
+export function extractMemoSection(memo, tag) {
+    const cleanTag = String(tag || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (!cleanTag || typeof memo !== 'string') return '';
+    const match = memo.match(new RegExp(`\\[${cleanTag}\\]([\\s\\S]*?)\\[\\/${cleanTag}\\]`, 'i'));
+    return match ? match[1].trim() : '';
+}
+
+/**
+ * Parse the `[XP]` block from a State Memo.
+ * Supports `Level: 3 | XP: 0/2,700`, `Total: 1,200 / 2,700 XP (Level 3)`, and multiline `Level:` + `XP:` lines.
+ * @param {string} memo
+ * @returns {{ level: number, currentXp: number, xpThreshold: number, raw: string } | null}
+ */
+export function parseXpBlock(memo) {
+    const body = extractMemoSection(memo, 'XP');
+    if (!body) return null;
+    const lines = body.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    for (const line of lines) {
+        const totalMatch = line.match(/Total:\s*([\d,]+)\s*\/\s*([\d,]+)\s*XP\s*\(\s*Level\s*(\d+)\s*\)/i);
+        if (totalMatch) {
+            const currentXp = parseIntString(totalMatch[1]);
+            const xpThreshold = parseIntString(totalMatch[2]);
+            const level = parseIntString(totalMatch[3]);
+            if (level && level >= 1 && currentXp !== null && xpThreshold !== null && xpThreshold > 0) {
+                return { level, currentXp, xpThreshold, raw: body };
+            }
+        }
+        const inlineMatch = line.match(/(?:Level\s*:\s*(\d+)\s*\|?\s*)?XP\s*:\s*([\d,]+)\s*\/\s*([\d,]+)/i);
+        if (inlineMatch) {
+            const currentXp = parseIntString(inlineMatch[2]);
+            const xpThreshold = parseIntString(inlineMatch[3]);
+            let level = inlineMatch[1] ? parseIntString(inlineMatch[1]) : null;
+            if (!level) {
+                const levelLine = body.match(/(?:^|\n)\s*Level\s*:\s*(\d+)\b/i);
+                level = levelLine ? parseIntString(levelLine[1]) : null;
+            }
+            if (level && level >= 1 && currentXp !== null && xpThreshold !== null && xpThreshold > 0) {
+                return { level, currentXp, xpThreshold, raw: body };
+            }
+        }
+    }
+    return null;
+}
+
+/**
+ * Roll over excess XP cleanly across one or more level thresholds.
+ * @param {number} level
+ * @param {number} currentXp
+ * @param {number} xpThreshold
+ * @returns {{ targetLevel: number, rolledXp: number, nextThreshold: number, levelsGained: number }}
+ */
+export function rolloverXp(level, currentXp, xpThreshold) {
+    let targetLevel = Math.max(1, Math.min(20, Number.parseInt(String(level || 1), 10) || 1));
+    let remaining = Math.max(0, Number(currentXp) || 0);
+    let threshold = Number(xpThreshold) > 0 ? Number(xpThreshold) : xpThresholdForLevel(targetLevel);
+    let levelsGained = 0;
+
+    while (targetLevel < 20 && threshold > 0 && remaining >= threshold) {
+        remaining -= threshold;
+        targetLevel += 1;
+        levelsGained += 1;
+        threshold = xpThresholdForLevel(targetLevel);
+    }
+
+    return {
+        targetLevel,
+        rolledXp: Math.max(0, Math.round(remaining)),
+        nextThreshold: threshold,
+        levelsGained,
+    };
+}
+
+/**
+ * Deterministically inspect a State Tracker memo transition for a level-up trigger.
+ * Fires when either the parsed level integer increases OR `currentXp >= xpThreshold`.
+ * Guards against duplicate triggers via `lastProcessedLevel` and active `pendingLevelUp`.
+ * @param {{ previousMemo?: string, nextMemo?: string, lastProcessedLevel?: number|null, pendingLevelUp?: object|null }} params
+ * @returns {{ previousLevel: number, newLevel: number, currentXp: number, xpThreshold: number, rolledXp: number, nextThreshold: number, triggerReason: string } | null}
+ */
+export function detectLevelUpTrigger({
+    previousMemo = '',
+    nextMemo = '',
+    lastProcessedLevel = null,
+    pendingLevelUp = null,
+} = {}) {
+    const next = parseXpBlock(nextMemo);
+    if (!next) return null;
+    const prev = parseXpBlock(previousMemo);
+
+    const levelIncreased = prev !== null && next.level > prev.level;
+    const thresholdCrossed = next.xpThreshold > 0 && next.currentXp >= next.xpThreshold;
+    if (!levelIncreased && !thresholdCrossed) return null;
+
+    const rollover = rolloverXp(next.level, next.currentXp, next.xpThreshold);
+    const targetLevel = Math.min(20, rollover.targetLevel);
+
+    const processedLevel = Number.isInteger(lastProcessedLevel) && lastProcessedLevel >= 1
+        ? lastProcessedLevel
+        : null;
+    if (processedLevel !== null && targetLevel <= processedLevel) return null;
+
+    const pendingTarget = Number.isInteger(pendingLevelUp?.targetLevel) ? pendingLevelUp.targetLevel : null;
+    if (pendingTarget !== null && pendingTarget >= targetLevel) return null;
+
+    const baseLevel = prev
+        ? prev.level
+        : (thresholdCrossed ? next.level : Math.max(1, next.level - 1));
+    const previousLevel = processedLevel !== null ? Math.max(baseLevel, processedLevel) : baseLevel;
+    if (targetLevel <= previousLevel) return null;
+
+    const triggerReason = levelIncreased && thresholdCrossed
+        ? 'level-and-threshold'
+        : levelIncreased ? 'level-increased' : 'xp-threshold-crossed';
+
+    return {
+        previousLevel,
+        newLevel: targetLevel,
+        currentXp: next.currentXp,
+        xpThreshold: next.xpThreshold,
+        rolledXp: rollover.rolledXp,
+        nextThreshold: rollover.nextThreshold,
+        triggerReason,
+    };
+}
+
+/** Format a canonical `[XP]` line. */
+export function formatXpBlockLine({ level, currentXp, xpThreshold }) {
+    const fmt = n => Math.max(0, Math.round(Number(n) || 0)).toLocaleString('en-US');
+    return `Level: ${level} | XP: ${fmt(currentXp)}/${fmt(xpThreshold)}`;
+}
+
+/** Strip outer `[TAG]...[/TAG]` wrapper if the model accidentally included one inside `updatedMemoSections`. */
+function unwrapSectionBody(tag, body) {
+    const cleanTag = String(tag || '').trim().toUpperCase();
+    const escaped = cleanTag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return String(body || '')
+        .trim()
+        .replace(new RegExp(`^\\[${escaped}\\]\\s*`, 'i'), '')
+        .replace(new RegExp(`\\s*\\[\\/${escaped}\\]$`, 'i'), '')
+        .trim();
+}
+
+/**
+ * Apply updated memo sections from the Level-Up Agent onto the committed State Memo,
+ * preserving unrelated sections and enforcing canonical `[XP]` rollover.
+ * @param {string} currentMemo
+ * @param {Record<string, string>} updatedMemoSections
+ * @param {{ newLevel?: number, rolledXp?: number, nextThreshold?: number }} [xpState]
+ * @returns {string}
+ */
+export function applyLevelUpMemoSections(currentMemo, updatedMemoSections = {}, xpState = {}) {
+    const sections = asObject(updatedMemoSections) || {};
+    const blocks = [];
+
+    for (const tag of LEVEL_UP_SECTION_TAGS) {
+        if (tag === 'XP') continue;
+        const body = unwrapSectionBody(tag, sections[tag]);
+        if (body) blocks.push(`[${tag}]\n${body}\n[/${tag}]`);
+    }
+
+    let xpBody = unwrapSectionBody('XP', sections.XP);
+    const parsedXp = xpBody ? parseXpBlock(`[XP]\n${xpBody}\n[/XP]`) : null;
+    if (Number.isInteger(xpState.newLevel) && xpState.newLevel >= 1) {
+        const rolledXp = Number.isInteger(xpState.rolledXp) ? xpState.rolledXp : 0;
+        const nextThreshold = Number.isInteger(xpState.nextThreshold) && xpState.nextThreshold > 0
+            ? xpState.nextThreshold
+            : xpThresholdForLevel(xpState.newLevel);
+        if (!parsedXp || parsedXp.level < xpState.newLevel || parsedXp.currentXp >= parsedXp.xpThreshold) {
+            xpBody = formatXpBlockLine({ level: xpState.newLevel, currentXp: rolledXp, xpThreshold: nextThreshold });
+        }
+    }
+    if (xpBody) blocks.unshift(`[XP]\n${xpBody}\n[/XP]`);
+
+    if (!blocks.length) return String(currentMemo || '');
+    return mergeTrackerMemo(String(currentMemo || ''), blocks.join('\n\n'), { allowBench: false }).memo;
+}
+
+/**
+ * Extract only the compact sections needed by the Level-Up Agent from a State Memo.
+ * Never dumps unrelated lorebook entries or full inventory clutter.
+ * @param {string} memo
+ * @returns {{ xp: string, character: string, party: string, benchedParty: string, abilities: string, spells: string, equipment: string }}
+ */
+export function extractFocusedTrackerContext(memo) {
+    const inventoryBody = extractMemoSection(memo, 'INVENTORY');
+    const equipmentLines = inventoryBody
+        ? inventoryBody
+            .split(/\r?\n/)
+            .map(line => line.trim())
+            .filter(line => /^Gear:/i.test(line) || /\[E\]/i.test(line))
+        : [];
+    return {
+        xp: extractMemoSection(memo, 'XP'),
+        character: extractMemoSection(memo, 'CHARACTER'),
+        party: extractMemoSection(memo, 'PARTY'),
+        benchedParty: extractMemoSection(memo, 'BENCHED PARTY'),
+        abilities: extractMemoSection(memo, 'ABILITIES'),
+        spells: extractMemoSection(memo, 'SPELLS'),
+        equipment: equipmentLines.join('\n'),
+    };
+}
+
+/** True when `level` is a standard ASI/Feat progression milestone. */
+export function isAsiFeatLevel(level) {
+    return ASI_FEAT_LEVELS.includes(Number(level));
+}
+
+/** Validate global/campaign Level-Up Reference Documents array for SQLite commits. */
+export function invalidLevelUpReferenceDocs(value, changed = []) {
+    for (const key of ['levelUpReferenceDocs', 'campaignLevelUpReferenceDocs']) {
+        if (!changed.includes(key) || value[key] === undefined) continue;
+        const docs = value[key];
+        if (!Array.isArray(docs)) return `${key} must be an array of reference documents.`;
+        if (docs.length > LEVEL_UP_MAX_DOCS_PER_SCOPE) return `${key} cannot exceed ${LEVEL_UP_MAX_DOCS_PER_SCOPE} documents.`;
+        let totalBytes = 0;
+        const seenIds = new Set();
+        for (const doc of docs) {
+            if (!asObject(doc)) return `Each entry in ${key} must be an object.`;
+            if (typeof doc.id !== 'string' || !doc.id.trim() || doc.id.length > 128 || /[\x00-\x1f]/.test(doc.id)) {
+                return 'Level-Up reference document IDs must be bounded non-empty strings.';
+            }
+            if (seenIds.has(doc.id)) return 'Duplicate Level-Up reference document IDs are not allowed.';
+            seenIds.add(doc.id);
+            if (typeof doc.title !== 'string' || !doc.title.trim() || doc.title.length > 160 || /[\x00-\x1f]/.test(doc.title)) {
+                return 'Level-Up reference document titles must be non-empty strings up to 160 characters.';
+            }
+            if (typeof doc.content !== 'string' || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(doc.content)) {
+                return 'Level-Up reference document content must be valid plain text.';
+            }
+            const docBytes = byteLength(doc.content);
+            if (docBytes > LEVEL_UP_MAX_DOC_BYTES) {
+                return `Level-Up reference document "${doc.title}" exceeds the ${LEVEL_UP_MAX_DOC_BYTES / 1024} KB limit.`;
+            }
+            totalBytes += docBytes;
+            if (doc.enabled !== undefined && typeof doc.enabled !== 'boolean') {
+                return 'Level-Up reference document enabled flag must be boolean.';
+            }
+            if (doc.updatedAt !== undefined && (!Number.isFinite(Number(doc.updatedAt)) || Number(doc.updatedAt) < 0)) {
+                return 'Level-Up reference document updatedAt must be a non-negative timestamp.';
+            }
+        }
+        if (totalBytes > LEVEL_UP_MAX_TOTAL_BYTES) {
+            return `${key} total content exceeds the ${LEVEL_UP_MAX_TOTAL_BYTES / 1024} KB limit.`;
+        }
+    }
+    return null;
+}
+
+/** Validate `lastProcessedLevel` and `pendingLevelUp` tracker fields for SQLite commits. */
+export function invalidLevelUpTrackerState(value, changed = []) {
+    if (changed.includes('lastProcessedLevel') && value.lastProcessedLevel !== undefined && value.lastProcessedLevel !== null) {
+        const lvl = value.lastProcessedLevel;
+        if (!Number.isSafeInteger(lvl) || lvl < 1 || lvl > 20) {
+            return 'lastProcessedLevel must be null or an integer between 1 and 20.';
+        }
+    }
+    if (changed.includes('pendingLevelUp') && value.pendingLevelUp !== undefined && value.pendingLevelUp !== null) {
+        const pending = asObject(value.pendingLevelUp);
+        if (!pending) return 'pendingLevelUp must be null or an object.';
+        if (!Number.isSafeInteger(pending.previousLevel) || pending.previousLevel < 1 || pending.previousLevel > 19) {
+            return 'pendingLevelUp.previousLevel must be an integer between 1 and 19.';
+        }
+        if (!Number.isSafeInteger(pending.targetLevel) || pending.targetLevel <= pending.previousLevel || pending.targetLevel > 20) {
+            return 'pendingLevelUp.targetLevel must be an integer greater than previousLevel up to 20.';
+        }
+        for (const numKey of ['currentXp', 'xpThreshold', 'rolledXp', 'nextThreshold']) {
+            if (pending[numKey] !== undefined && (!Number.isSafeInteger(pending[numKey]) || pending[numKey] < 0)) {
+                return `pendingLevelUp.${numKey} must be a non-negative integer.`;
+            }
+        }
+        if (pending.choicePrompt !== undefined && (typeof pending.choicePrompt !== 'string' || byteLength(pending.choicePrompt) > 16 * 1024)) {
+            return 'pendingLevelUp.choicePrompt must be a bounded string.';
+        }
+        if (pending.requiresChoiceReason !== undefined && (typeof pending.requiresChoiceReason !== 'string' || pending.requiresChoiceReason.length > 512)) {
+            return 'pendingLevelUp.requiresChoiceReason must be a bounded string.';
+        }
+        if (pending.precomputedGains !== undefined && !asObject(pending.precomputedGains)) {
+            return 'pendingLevelUp.precomputedGains must be an object.';
+        }
+        if (pending.createdAt !== undefined && (!Number.isFinite(Number(pending.createdAt)) || Number(pending.createdAt) < 0)) {
+            return 'pendingLevelUp.createdAt must be a non-negative timestamp.';
+        }
+    }
+    return null;
+}
+
+/** Validate `levelUpMaxTokens` for SQLite commits. */
+export function invalidLevelUpMaxTokens(value, changed = []) {
+    if (!changed.includes('levelUpMaxTokens') || value.levelUpMaxTokens === undefined) return null;
+    const raw = value.levelUpMaxTokens;
+    if (!Number.isSafeInteger(raw) || raw < 0 || raw > LEVEL_UP_MAX_TOKENS_CAP) {
+        return `levelUpMaxTokens must be an integer between 0 and ${LEVEL_UP_MAX_TOKENS_CAP}.`;
+    }
+    return null;
+}

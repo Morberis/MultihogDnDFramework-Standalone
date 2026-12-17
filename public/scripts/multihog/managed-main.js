@@ -40,7 +40,7 @@ export function buildManagedMainPrompt(rawText, values = {}) {
             return item?.enabled && !isBlankSectionContent(item.content) ? item.content : '';
         }
         const tag = key.slice(5);
-        if (tag === 'CYOA_mode') return '';
+        if (tag === 'CYOA_mode' || tag === 'level_up_protocol') return '';
         const override = findActiveUnlockedBaseOverride(library, tag);
         if (override) return override.enabled && !isBlankSectionContent(override.content) ? override.content : '';
         return isBaseSectionEnabled(tag, settings) ? transformBaseSectionContent(tag, base.get(tag) || '', settings) : '';

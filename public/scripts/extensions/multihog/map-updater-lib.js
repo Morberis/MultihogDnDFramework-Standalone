@@ -3,7 +3,7 @@
  * treats companions as map assets.
  */
 
-const PARTY_FIELD_LINE = /^(Combat|Gear|Proficiencies|Attr|Saves|Skills|Traits|Abilities|Spells|HD|Status)\s*:/i;
+const PARTY_FIELD_LINE = /^(Combat|Gear|Proficiencies|Attr|Saves|Skills|Traits|Feats|Abilities|Spells|HD|Status)\s*:/i;
 const PARTY_HP_HEADER = /:\s*[+-]?[\d,]+(?:\/[\d,]+)?\s*HP\b/i;
 
 /** First-entry BUILDING population needs enough story to invent interior contents. */

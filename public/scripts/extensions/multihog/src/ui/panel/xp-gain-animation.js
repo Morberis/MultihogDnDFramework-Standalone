@@ -1,3 +1,5 @@
+import { computeXpBarPercentage } from '../../../constants.js';
+
 const XP_GAIN_HOLD_MS = 840;
 const XP_GAIN_TRICKLE_MS = 2640;
 
@@ -28,8 +30,8 @@ export function getXpGainTransition(previous, next) {
 
     return {
         gained,
-        fromPct: Math.max(0, Math.min(100, (previous.current / next.max) * 100)),
-        toPct: Math.max(0, Math.min(100, (next.current / next.max) * 100)),
+        fromPct: computeXpBarPercentage(previous.current, next.max, next.level),
+        toPct: computeXpBarPercentage(next.current, next.max, next.level),
     };
 }
 
@@ -37,10 +39,11 @@ export function getXpGainTransition(previous, next) {
  * @param {number} current
  * @param {number} max
  * @param {boolean} showAsPercentage
+ * @param {string|number} [level]
  */
-export function formatAnimatedXpValue(current, max, showAsPercentage) {
+export function formatAnimatedXpValue(current, max, showAsPercentage, level = '') {
     const value = showAsPercentage
-        ? Math.round((current / max) * 100)
+        ? Math.round(computeXpBarPercentage(current, max, level))
         : Math.round(current);
     return value.toLocaleString('en-US');
 }
@@ -109,7 +112,7 @@ export function playXpGainAnimation(container, captured, contextKey) {
 
     bar.style.transition = 'none';
     bar.style.width = `${transition.fromPct.toFixed(1)}%`;
-    currentLabel.textContent = formatAnimatedXpValue(oldCurrent, next.max, next.showAsPercentage);
+    currentLabel.textContent = formatAnimatedXpValue(oldCurrent, next.max, next.showAsPercentage, next.level);
     row.dataset.xpVisibleCurrent = String(oldCurrent);
 
     const floater = document.createElement('span');
@@ -124,7 +127,7 @@ export function playXpGainAnimation(container, captured, contextKey) {
     const finish = () => {
         bar.style.width = `${transition.toPct.toFixed(1)}%`;
         bar.style.transition = '';
-        currentLabel.textContent = formatAnimatedXpValue(next.current, next.max, next.showAsPercentage);
+        currentLabel.textContent = formatAnimatedXpValue(next.current, next.max, next.showAsPercentage, next.level);
         row.dataset.xpVisibleCurrent = String(next.current);
         floater.textContent = '+0 XP';
         floater.classList.add('rt-xp-gain-complete');
@@ -148,7 +151,7 @@ export function playXpGainAnimation(container, captured, contextKey) {
 
             floater.textContent = `+${remaining.toLocaleString('en-US')} XP`;
             bar.style.width = `${visiblePct.toFixed(2)}%`;
-            currentLabel.textContent = formatAnimatedXpValue(visibleCurrent, next.max, next.showAsPercentage);
+            currentLabel.textContent = formatAnimatedXpValue(visibleCurrent, next.max, next.showAsPercentage, next.level);
             row.dataset.xpVisibleCurrent = String(visibleCurrent);
 
             if (progress < 1) {

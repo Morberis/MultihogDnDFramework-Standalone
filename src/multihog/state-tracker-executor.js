@@ -19,6 +19,7 @@ import { buildRelationshipEffects } from './relationship-effects.js';
 import { getNpcRelationshipMax } from '../../public/scripts/extensions/multihog/src/state/relationship-math.js';
 import { buildStateTrackerRelationshipCommandInstruction, getRelationshipUpdateMode, RELATIONSHIP_UPDATE_MODES }
     from '../../public/scripts/extensions/multihog/src/state/relationship-prompts.js';
+import { detectLevelUpTrigger } from '../../public/scripts/multihog/level-up-contract.js';
 
 export const STATE_TRACKER_JOB_KIND = 'state-tracker';
 export const STATE_TRACKER_LEASE_MS = 3 * 60 * 1000;
@@ -238,6 +239,12 @@ export async function executeStateTrackerJob({
     const relationships = buildRelationshipEffects(tracker.value, commands,
         lore?.catalog?.({ scopeId: composed.scopeId }) || [], composed.relationshipSettings);
     operations.push(...relationships.operations);
+    const levelUpTrigger = detectLevelUpTrigger({
+        previousMemo: priorMemo,
+        nextMemo: merged,
+        lastProcessedLevel: tracker.value.lastProcessedLevel ?? null,
+        pendingLevelUp: tracker.value.pendingLevelUp ?? null,
+    });
     return repository.completeJob({
         jobId: job.id,
         leaseToken: job.leaseToken,
@@ -252,7 +259,8 @@ export async function executeStateTrackerJob({
             relationshipApplied: relationships.applied,
             unresolvedRelationships: relationships.unresolved,
             memoLength: merged.length,
-            levelUp: /LEVEL_UP=true/i.test(merged),
+            levelUp: Boolean(levelUpTrigger),
+            levelUpTrigger: levelUpTrigger || null,
         },
     });
 }

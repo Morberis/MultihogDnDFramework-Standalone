@@ -54,7 +54,22 @@ import { initializeDebugViewer, refreshDebugViewer, toggleDebugViewer } from './
 import { getLorebookManifest, deleteDungeonMapFromLocationEntry, isRouterRunning, stopRouterPass } from './router.js';
 import { isUpdaterTaskRunning as isMapUpdaterRunning, stopUpdaterTask as stopMapUpdaterPass } from '../../chat-submission-service.js';
 import { isMapEvolutionRunning, listMappedEvolutionSites, runMapEvolutionPass, stopMapEvolutionPass } from './map-evolution.js';
-import { applyMultihogUpdate, chat, doNavbarIconClick, getCurrentChatId, getRequestHeaders, getShowMultihogUpdateDialog, setShowMultihogUpdateDialog } from '../../../script.js';
+import { applyMultihogUpdate, chat, doNavbarIconClick, getCurrentChatId, getRequestHeaders, getShowMultihogUpdateDialog, setShowMultihogUpdateDialog, addOneMessage } from '../../../script.js';
+import {
+    registerLevelUpDetectedHandler,
+    registerLevelUpTriggerHandler,
+} from '../../multihog/generation-progress-view.js';
+import { registerLevelUpChatBridge, runLevelUpAgent } from '../../multihog/level-up-agent.js';
+import { bindLevelUpDocsControls, refreshLevelUpDocsControls } from '../../multihog/level-up-docs-ui.js';
+import {
+    clearLevelUpWorkingState,
+    setLevelUpWorkingState,
+    syncPendingLevelUpBanner,
+} from '../../multihog/level-up-banner.js';
+import {
+    bindLevelUpChoiceButtons,
+    syncLevelUpChoiceButtonStates,
+} from '../../multihog/level-up-choices.js';
 import { renderTemplateAsync } from '../../templates.js';
 
 import { submitUserMessage, submitLorebookTask } from '../../chat-submission-service.js';
@@ -277,6 +292,8 @@ function sleepMs(ms) {
 // The entrypoint mounts controllers after acknowledged campaign state loads.
 let trackerPanel = null;
 let displayedChatId = null;
+let bindLevelUpChoicesRef = null;
+let syncLevelUpChoicesRef = null;
 function refreshScheduleControls() {
     refreshNativeScheduleControls();
     trackerPanel?.refreshSchedules();
@@ -323,6 +340,10 @@ export async function openCommittedChat(identity) {
     bindNativeNarratorOptions();
     scheduleAgentManifestRefresh(true);
     refreshNativeAgentConfiguration();
+    clearLevelUpWorkingState();
+    refreshLevelUpDocsControls(document);
+    syncPendingLevelUpBanner(document);
+    bindLevelUpChoicesRef?.();
     void refreshDebugViewer(chat);
 }
 
@@ -378,6 +399,11 @@ function applyServerCampaignRefresh({ components = [], loreScopeChanged = false 
     if (components.includes('tracker') || components.includes('map')) {
         resetTrackerHistorySelection();
         syncMemoView();
+        syncPendingLevelUpBanner(document);
+        syncLevelUpChoicesRef?.();
+    }
+    if (components.includes('campaign-config')) {
+        refreshLevelUpDocsControls(document);
     }
     if (loreScopeChanged || components.some(component => component !== 'tracker')) {
         void trackerPanel?.renderRouter();
@@ -558,8 +584,8 @@ function updateUIMemo(text) {
 const RENDER_HINTS = {
     CHARACTER: {
         label: 'Entity Rows — HP Bars (Characters)',
-        description: 'Each entity is one row with an HP bar. First line: "Name (Race/Class): cur/max HP". Sub-lines: Combat (BAB), Gear, Attr, Saves, Skills, Traits, Abilities, HD, Status.',
-        example: 'Korgath Iron-Hide (Dwarven Warrior): 32/32 HP\nCombat: BAB: +2 | Ranged (1 attack): +3 | Melee (1 attack): +5\nGear: Volcanic Mace (+1 / 2d6+3), AC: 13 (Furs)\nAttr: STR 16 (+3), DEX 12 (+1), CON 16 (+3), INT 8 (-1), WIS 16 (+3), CHA 6 (-2)\nSaves: Fort +6 | Ref +1 | Will +1\nSkills: Athletics +5, Intimidation +4\nTraits: Darkvision (60 ft)\nAbilities: Second Wind (1/1), Action Surge (1/1)\nHD: d10 (2/2)\nStatus: Healthy'
+        description: 'Each entity is one row with an HP bar. First line: "Name (Race/Class): cur/max HP". Sub-lines: Combat (BAB), Gear, Attr, Saves, Skills, Traits, Feats, Abilities, HD, Status.',
+        example: 'Korgath Iron-Hide (Dwarven Warrior): 32/32 HP\nCombat: BAB: +2 | Ranged (1 attack): +3 | Melee (1 attack): +5\nGear: Volcanic Mace (+1 / 2d6+3), AC: 13 (Furs)\nAttr: STR 16 (+3), DEX 12 (+1), CON 16 (+3), INT 8 (-1), WIS 16 (+3), CHA 6 (-2)\nSaves: Fort +6 | Ref +1 | Will +1\nSkills: Athletics +5, Intimidation +4\nTraits: Darkvision (60 ft)\nFeats: Power Attack (-2 melee attack, +4 melee damage)\nAbilities: Second Wind (1/1), Action Surge (1/1)\nHD: d10 (2/2)\nStatus: Healthy'
     },
     COMBAT: {
         label: 'Entity Rows — HP Bars (Enemies)',
@@ -615,6 +641,7 @@ const CONNECTION_SETTINGS_UI = [
     { key: 'map_evolution', control: '#rpg_map_evolution_connection_source', slot: '#rpg_connection_slot_map_evolution', label: 'Map Evolution' },
     { key: 'world_progression', control: '#rpg_world_connection_source', slot: '#rpg_connection_slot_world_progression', label: 'World Progression' },
     { key: 'portraits', control: '#rpg_portrait_connection_source', slot: '#rpg_connection_slot_portraits', label: 'Portrait Generation' },
+    { key: 'level_up', control: '#rpg_level_up_connection_source', slot: '#rpg_connection_slot_level_up', label: 'Level-Up Agent' },
 ];
 
 function normalizeCentralConnectionDrawer(drawer, key, label) {
@@ -740,6 +767,65 @@ export const multihogReady = (async function init() {
 
         organizeConnectionSettingsUI();
         bindConnectionControls(document);
+        bindLevelUpDocsControls(document);
+        syncPendingLevelUpBanner(document);
+        registerLevelUpChatBridge({
+            getHeaders: getRequestHeaders,
+            onMessageCommitted(message) {
+                if (!chat.some(entry => entry?.message_id === message.message_id)) {
+                    chat.push(message);
+                    addOneMessage(message);
+                }
+            },
+            onBannerStateChanged() {
+                syncPendingLevelUpBanner(document);
+            },
+            onTrackerUpdated() {
+                syncMemoView();
+                refreshRenderedView();
+                syncPendingLevelUpBanner(document);
+                syncLevelUpChoicesRef?.();
+            },
+        });
+        registerLevelUpDetectedHandler(({ chatId, trigger, cancelled }) => {
+            if (cancelled || !trigger) {
+                clearLevelUpWorkingState(chatId);
+                syncPendingLevelUpBanner(document);
+                return;
+            }
+            const tracker = readStateComponent('tracker', {
+                chatId,
+                fields: ['lastProcessedLevel', 'pendingLevelUp'],
+            });
+            if (Number.isInteger(tracker?.value?.lastProcessedLevel)
+                && tracker.value.lastProcessedLevel >= trigger.newLevel) {
+                return;
+            }
+            if (Number.isInteger(tracker?.value?.pendingLevelUp?.targetLevel)
+                && tracker.value.pendingLevelUp.targetLevel >= trigger.newLevel) {
+                return;
+            }
+            setLevelUpWorkingState({
+                chatId,
+                previousLevel: trigger.previousLevel,
+                targetLevel: trigger.newLevel,
+                phase: 'working',
+            });
+            syncPendingLevelUpBanner(document);
+        });
+        registerLevelUpTriggerHandler(async ({ chatId, trigger }) => {
+            try {
+                await refreshCommittedCampaign(chatId);
+                await runLevelUpAgent({ chatId, trigger });
+            } catch (error) {
+                clearLevelUpWorkingState(chatId);
+                syncPendingLevelUpBanner(document);
+                if (error?.name !== 'AbortError') {
+                    console.error('[Multihog] Level-Up Agent failed:', error);
+                    toastr?.error(error.message || 'Level-Up Agent failed.', 'Level-Up Agent');
+                }
+            }
+        });
 
         const settingsDrawerToggleSelector = '#rt-settings-overlay .rpg-tracker-settings .inline-drawer-toggle';
         $(document).off('click.rpgTrackerSettingsDrawers');
@@ -1532,6 +1618,7 @@ export const multihogReady = (async function init() {
                 syncCyoaStreamingPlaceholders(block);
                 block.querySelectorAll('button').forEach(btn => {
                     if (isSillyTavernChromeButton(btn)) return;
+                    if (btn.getAttribute('data-levelup-choice') === 'true' || btn.closest('.rt-levelup-choices')) return;
                     const text = (btn.textContent || '').trim();
                     if (!text) return; // still streaming / empty shell
                     // Don't rewrite button HTML or bind clicks until the stream finishes —
@@ -1565,9 +1652,59 @@ export const multihogReady = (async function init() {
             if (latest) cyoaBindChoiceButtons({ root: latest, allowFlatten: true });
         }
 
+        function isActiveChatPendingLevelUp() {
+            const current = getChatIdentity();
+            if (current.state !== 'loaded' || !current.chatId) return false;
+            const pending = readStateComponent('tracker', {
+                chatId: current.chatId,
+                fields: ['pendingLevelUp'],
+            })?.value?.pendingLevelUp;
+            return Boolean(pending && Number.isInteger(pending.targetLevel));
+        }
+
+        function isLevelUpMesElement(mesEl) {
+            if (!(mesEl instanceof Element)) return false;
+            const mesId = Number(mesEl.getAttribute('mesid'));
+            if (Number.isInteger(mesId) && chat[mesId]?.extra?.multihogLevelUp === true) return true;
+            return mesEl.getAttribute('type') === 'level_up';
+        }
+
+        function isLatestLevelUpMesElement(mesEl) {
+            const all = Array.from(document.querySelectorAll('#chat .mes')).filter(isLevelUpMesElement);
+            return Boolean(mesEl && all.length && all[all.length - 1] === mesEl);
+        }
+
+        function bindLevelUpChoicesIn(root = document, message = null) {
+            updateCyoaStyle();
+            bindLevelUpChoiceButtons({
+                root,
+                message,
+                isLevelUpMessage: isLevelUpMesElement,
+                isPending: (mesEl) => isActiveChatPendingLevelUp() && (!mesEl || isLatestLevelUpMesElement(mesEl)),
+                decorate: decorateCyoaMechanicsInButton,
+                isChromeButton: isSillyTavernChromeButton,
+                onInactive: () => toastr.info('This level-up choice has already been resolved.', 'Level-Up Agent'),
+                onError: (error) => {
+                    console.error('[Multihog] Level-Up choice submission failed:', error);
+                    if (!isServerGenerationFailureHandled(error)) {
+                        toastr.error(error?.message || 'Could not submit the selected level-up choice.', 'Level-Up Agent');
+                    }
+                },
+                submit: (clickText) => submitUserMessage(clickText, { source: 'multihog:level-up-choice' }),
+            });
+        }
+
+        bindLevelUpChoicesRef = () => bindLevelUpChoicesIn(document);
+        syncLevelUpChoicesRef = () => syncLevelUpChoiceButtonStates(
+            document,
+            isActiveChatPendingLevelUp(),
+            isLatestLevelUpMesElement,
+        );
+
         registerMessageRenderHandler(({ messageElement, message, streaming, generationUpdate }) => {
             if (generationUpdate) setCyoaGenerating(Boolean(streaming));
             updateCyoaStyle();
+            if (!streaming) bindLevelUpChoicesIn(messageElement, message);
             cyoaBindChoiceButtons({ root: messageElement, allowFlatten: !streaming });
             if (generationUpdate && !streaming) void refreshDebugViewer([message]);
         });
@@ -1579,6 +1716,7 @@ export const multihogReady = (async function init() {
             }
         };
         updateCyoaStyle();
+        bindLevelUpChoicesIn(document);
         cyoaBindChoiceButtons();
 
         // ── CYOA Settings Popup ───────────────────────────────────────────────────

@@ -387,6 +387,7 @@ function chatMessages(snapshot, resolveMedia, { includeReasoningContinuity = fal
     const out = [];
     for (const message of snapshot.chat?.messages || []) {
         const payload = asObject(message.payload || message);
+        if (payload.extra?.multihogLevelUp) continue;
         if (payload.is_system && Array.isArray(payload.extra?.tool_invocations)) {
             const invocations = payload.extra.tool_invocations.filter(item => item?.name && item.name !== BENCH_TOOL_NAME);
             if (!invocations.length) continue;

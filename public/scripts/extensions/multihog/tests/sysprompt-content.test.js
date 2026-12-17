@@ -156,7 +156,7 @@ If the party is traveling through a dangerous area, you can narrate enemy encoun
         }
     });
 
-    it('omits model-owned bench ETA rules in both stock prompts', () => {
+    it('omits model-owned bench ETA rules and level_up_protocol in both stock prompts', () => {
         const prompts = [
             RT_PROMPTS['sysprompt.txt'],
             readFileSync(new URL('../sysprompt.txt', import.meta.url), 'utf8'),
@@ -165,6 +165,9 @@ If the party is traveling through a dangerous area, you can narrate enemy encoun
         ];
         for (const source of prompts) {
             expect(source).not.toContain('<bench_ETA_system>');
+            expect(source).not.toContain('<level_up_protocol>');
+            expect(source).not.toContain('</level_up_protocol>');
+            expect(source).toContain('<xp_system>');
             expect(source).toContain("Upon rejoin, don't declare stats again");
         }
     });

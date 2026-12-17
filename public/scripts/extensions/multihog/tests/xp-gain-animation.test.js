@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { computeXpBarPercentage, getLevelThreshold } from '../constants.js';
 import { captureXpGainAnimationState, formatAnimatedXpValue, getXpGainTransition } from '../src/ui/panel/xp-gain-animation.js';
 
 const snapshot = (current, max = 2700, level = '3', showAsPercentage = false) => ({
@@ -10,12 +11,41 @@ const snapshot = (current, max = 2700, level = '3', showAsPercentage = false) =>
 });
 
 describe('XP gain animation', () => {
-    it('calculates a same-level XP gain from the previous rendered value', () => {
+    it('calculates a same-level XP gain using segment percentages within the current level', () => {
         expect(getXpGainTransition(snapshot(1200), snapshot(1500))).toEqual({
             gained: 300,
-            fromPct: (1200 / 2700) * 100,
-            toPct: (1500 / 2700) * 100,
+            fromPct: ((1200 - 900) / (2700 - 900)) * 100,
+            toPct: ((1500 - 900) / (2700 - 900)) * 100,
         });
+    });
+
+    it('computes segment-based XP percentages and handles edge cases safely', () => {
+        expect(getLevelThreshold(1)).toBe(0);
+        expect(getLevelThreshold(4)).toBe(2700);
+        expect(getLevelThreshold(20)).toBe(355000);
+        expect(getLevelThreshold(null)).toBeNull();
+
+        // Level 1: floor 0 -> behaves identically to currentXp / nextLevelXp
+        expect(computeXpBarPercentage(150, 300, 1)).toBe(50);
+
+        // Fresh level-up at exact threshold: 2,700 / 6,500 at Level 4 -> 0%
+        expect(computeXpBarPercentage(2700, 6500, 4)).toBe(0);
+
+        // Mid-level progress: Level 4 (2,700 -> 6,500, span 3,800), 4,600 -> 50%
+        expect(computeXpBarPercentage(4600, 6500, 4)).toBe(50);
+
+        // Overflow & underflow clamping
+        expect(computeXpBarPercentage(7500, 6500, 4)).toBe(100);
+        expect(computeXpBarPercentage(2000, 6500, 4)).toBe(0);
+
+        // Max level cap (Level 20)
+        expect(computeXpBarPercentage(355000, 355000, 20)).toBe(100);
+
+        // Custom/non-standard XP curves where floor >= nextLevelXp or invalid inputs
+        expect(computeXpBarPercentage(500, 1000, 4)).toBe(50);
+        expect(computeXpBarPercentage(1200, 1000, 4)).toBe(100);
+        expect(computeXpBarPercentage(0, 0, 4)).toBe(0);
+        expect(computeXpBarPercentage(Number.NaN, 6500, 4)).toBe(0);
     });
 
     it('does not animate initial loads, losses, level-ups, or threshold changes', () => {
@@ -26,8 +56,9 @@ describe('XP gain animation', () => {
     });
 
     it('formats both numeric and percentage labels during the trickle', () => {
-        expect(formatAnimatedXpValue(1500, 2700, false)).toBe('1,500');
-        expect(formatAnimatedXpValue(1500, 2700, true)).toBe('56');
+        expect(formatAnimatedXpValue(1500, 2700, false, '3')).toBe('1,500');
+        expect(formatAnimatedXpValue(1500, 2700, true, '3')).toBe('33');
+        expect(formatAnimatedXpValue(1500, 2700, true, '')).toBe('56');
     });
 
     it('renders machine-readable XP values and wires animation into refreshes', () => {

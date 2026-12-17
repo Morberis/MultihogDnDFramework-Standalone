@@ -12,7 +12,7 @@ export function extractCharNameFromMemo(memo) {
     const hasHealth = stats && /^(?:[\d,]+|\?+)\s*(?:\/\s*(?:[\d,]+|\?+))?\s*HP\b/i.test(stats);
     const headerName = stats === undefined || hasClass || hasHealth ? heading.replace(/\s*\([^)]*\)\s*$/, '') : '';
     const name = (nameField || headerName).trim();
-    return /^(character|unknown|user|name|combat|gear|proficiencies|attr|saves|skills|traits|hd|status)$/i.test(name)
+    return /^(character|unknown|user|name|combat|gear|proficiencies|attr|saves|skills|traits|feats|hd|status)$/i.test(name)
         || /\{\{/.test(name) ? '' : name;
 }
 

@@ -95,6 +95,9 @@ export function buildDefaultSettings() {
         combatDefeatedUi: [],
 
         lastDelta: "",
+        lastProcessedLevel: null,
+        pendingLevelUp: null,
+        campaignLevelUpReferenceDocs: [],
 
         enabled: true,
 
@@ -160,6 +163,11 @@ export function buildDefaultSettings() {
         characterCreationConnectionSource: "default",
         characterCreationConnectionProfileId: "",
         characterCreationCompletionPresetId: "",
+        levelUpConnectionSource: "default",
+        levelUpConnectionProfileId: "",
+        levelUpCompletionPresetId: "",
+        levelUpMaxTokens: 0,
+        levelUpReferenceDocs: [],
 
 
         panelLayoutMode: 'stack',   // 'stack' = classic vertical stack | 'tabs' = compact tab mode (Character/Combat pinned, rest behind tabs)
@@ -409,6 +417,7 @@ Equipment Incompatibility: When a character equips an item they cannot properly 
 </buff_debuff_logic>
 <progression_logic>
 Update abilities/attributes/HP/etc accordingly, such as an ability's 1d6 bonus increasing to 2d6, etc.
+Record acquired feats under \`Feats: Feat_Name (Effect)\` directly below \`Traits:\` in \`[CHARACTER]\` and \`[PARTY]\` — never mix feats into \`Traits:\` or \`Gear:\`. Omit the \`Feats:\` line entirely when a character has no feats.
 </progression_logic>
 <custom_formatting>
 You may be asked to use Markers: ((PLS)), ((B)), ((XB)), ((BDG)), ((HGT)). These are for graphical rendering options; use them if instructed but only if instructed in a specific [MODULE].
@@ -1433,6 +1442,7 @@ Equipment Incompatibility: When a character equips an item they cannot properly 
 </buff_debuff_logic>
 <progression_logic>
 Update abilities/attributes/HP/etc accordingly, such as an ability's 1d6 bonus increasing to 2d6, etc.
+Record acquired feats under \`Feats: Feat_Name (Effect)\` directly below \`Traits:\` in \`[CHARACTER]\` and \`[PARTY]\` — never mix feats into \`Traits:\` or \`Gear:\`. Omit the \`Feats:\` line entirely when a character has no feats.
 </progression_logic>
 <custom_formatting>
 You may be asked to use Markers: ((PLS)), ((B)), ((XB)), ((BDG)), ((HGT)). These are for graphical rendering options; use them if instructed but only if instructed in a specific [MODULE].

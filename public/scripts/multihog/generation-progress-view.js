@@ -4,10 +4,25 @@ import { broadcastAgentStep, broadcastStateTrackerStep } from '../extensions/mul
 import { isLorebookTaskRunning, isUpdaterTaskRunning } from '../chat-submission-service.js';
 import { isMapEvolutionRunning } from '../extensions/multihog/map-evolution.js';
 import { setTrackerBusy } from './runtime-status.js';
+import { clearLevelUpWorkingState } from './level-up-working-state.js';
 
 // Presentation only; server jobs and committed components remain authoritative.
 let serverAgentBusy = false;
 let serverWorkingTabs = new Set();
+let levelUpDetectedHandler = null;
+let levelUpTriggerHandler = null;
+const detectedLevelUpRuns = new Set();
+const handledLevelUpRuns = new Set();
+
+export function registerLevelUpDetectedHandler(handler) {
+    levelUpDetectedHandler = typeof handler === 'function' ? handler : null;
+    return () => { if (levelUpDetectedHandler === handler) levelUpDetectedHandler = null; };
+}
+
+export function registerLevelUpTriggerHandler(handler) {
+    levelUpTriggerHandler = typeof handler === 'function' ? handler : null;
+    return () => { if (levelUpTriggerHandler === handler) levelUpTriggerHandler = null; };
+}
 
 export function updateAgentStatusIndicator(running = isLorebookTaskRunning(), root = globalThis.document) {
     const stop = root?.getElementById?.('rt-agent-stop-btn');
@@ -43,8 +58,34 @@ const applyProgress = createServerRunSync({
     },
 });
 
-export function syncServerGenerationProgress(run) { applyProgress(run); }
+export function syncServerGenerationProgress(run) {
+    applyProgress(run);
+    if (!run?.id) return;
+    const trackerJob = (run.jobs || []).find(job =>
+        job?.kind === 'state-tracker' && job?.status === 'succeeded' && job?.output?.levelUpTrigger);
+
+    if (run.status === 'failed' || run.status === 'aborted') {
+        if (detectedLevelUpRuns.has(run.id) && !handledLevelUpRuns.has(run.id)) {
+            handledLevelUpRuns.add(run.id);
+            while (handledLevelUpRuns.size > 128) handledLevelUpRuns.delete(handledLevelUpRuns.keys().next().value);
+            levelUpDetectedHandler?.({ chatId: run.chatId, runId: run.id, trigger: null, cancelled: true });
+        }
+        return;
+    }
+
+    if (trackerJob && !detectedLevelUpRuns.has(run.id) && !handledLevelUpRuns.has(run.id)) {
+        detectedLevelUpRuns.add(run.id);
+        while (detectedLevelUpRuns.size > 128) detectedLevelUpRuns.delete(detectedLevelUpRuns.keys().next().value);
+        levelUpDetectedHandler?.({ chatId: run.chatId, runId: run.id, trigger: trackerJob.output.levelUpTrigger });
+    }
+
+    if (run.status !== 'finalized' || handledLevelUpRuns.has(run.id) || !trackerJob) return;
+    handledLevelUpRuns.add(run.id);
+    while (handledLevelUpRuns.size > 128) handledLevelUpRuns.delete(handledLevelUpRuns.keys().next().value);
+    levelUpTriggerHandler?.({ chatId: run.chatId, runId: run.id, trigger: trackerJob.output.levelUpTrigger });
+}
 export function resetServerGenerationProgress() {
     applyProgress.reset();
+    clearLevelUpWorkingState();
     globalThis.document?.dispatchEvent?.(new Event('rt_agent_terminal_reset'));
 }
