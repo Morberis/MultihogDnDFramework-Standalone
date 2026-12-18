@@ -1,0 +1,54 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { afterEach, expect, it } from 'vitest';
+import { AppStateRepository } from '../../../../../src/app-state/repository.js';
+import { LorebookRepository } from '../../../../../src/lorebooks/repository.js';
+import { ChatStateRepository } from '../../../../../src/chat-state/repository.js';
+import { MultihogRepository } from '../../../../../src/multihog/repository.js';
+import { composeManualTrackerPlan, validateManualTrackerOptions } from '../../../../../src/multihog/manual-tracker-plan.js';
+import { coreRules } from '../../../multihog/progression-guidance.js';
+
+let root, app, lore, chats, state;
+afterEach(() => {
+    state?.close();
+    chats?.close();
+    lore?.close();
+    app?.close();
+    if (root) fs.rmSync(root, { recursive: true, force: true });
+    root = app = lore = chats = state = null;
+});
+
+it('freezes only enabled progression documents for an opted-in direct prompt', () => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'direct-progression-'));
+    const directories = { root, chats: path.join(root, 'chats'), groupChats: path.join(root, 'group chats'),
+        groups: path.join(root, 'groups'), worlds: path.join(root, 'worlds') };
+    app = new AppStateRepository(root);
+    lore = new LorebookRepository(root);
+    chats = new ChatStateRepository(directories, { importExisting: false });
+    state = new MultihogRepository(root);
+    const chat = chats.createChat({ kind: 'character', ownerKey: 'fixture', name: 'Progression', mutationId: 'create' });
+    function set(scope, scopeId, component, field, value) {
+        state.commitComponent({ scope, scopeId, component, expectedRevision: state.getComponent(scope, scopeId, component).revision,
+            mutationId: crypto.randomUUID(), operations: [{ type: 'set', path: field, value }] });
+    }
+    set('global', 'current', 'global-config', 'progressionLibrary', [
+        { id: 'custom', title: 'Custom', content: 'CUSTOM_RULES' },
+        { id: 'disabled', title: 'Disabled', content: 'DISABLED_RULES' },
+    ]);
+    set('campaign', chat.chatId, 'campaign-config', 'progressionSettings',
+        { shared: ['core'], actors: { player: { docs: ['custom'] } } });
+    const options = { mode: 'direct', instruction: 'Update the memo' };
+    const plan = opts => composeManualTrackerPlan(state.database, chat.chatId, validateManualTrackerOptions(opts));
+    expect(plan(options).progressionGuidance).toBe('');
+    const attached = plan({ ...options, attachProgressionDocs: true });
+    expect(attached.progressionGuidance).toContain(coreRules.content);
+    expect(attached.progressionGuidance).toContain('CUSTOM_RULES');
+    expect(attached.progressionGuidance).not.toContain('DISABLED_RULES');
+    set('campaign', chat.chatId, 'campaign-config', 'progressionSettings', { shared: [], actors: {} });
+    expect(plan({ ...options, attachProgressionDocs: true }).progressionGuidance).toBe('');
+    expect(attached.progressionGuidance).toContain('CUSTOM_RULES');
+    expect(() => validateManualTrackerOptions({ ...options, attachProgressionDocs: 'yes' })).toThrow();
+    expect(() => validateManualTrackerOptions({ mode: 'update', attachProgressionDocs: true })).toThrow();
+});

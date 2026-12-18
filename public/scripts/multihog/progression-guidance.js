@@ -65,3 +65,14 @@ export function guidanceText(docs) {
     return 'Optional guidance in priority order, personal first. Explicit memo facts and player choices take precedence.\n'
         + docs.map(doc => doc.title + '\n' + doc.content).join('\n\n');
 }
+
+/** Collect enabled party and individual guidance once for a manual instruction. */
+export function enabledProgressionGuidance(library = [], settings = {}) {
+    const available = [coreRules, ...library];
+    const personal = Object.values(settings.actors || {}).flatMap(actor => actor.docs || []);
+    const ids = [...new Set([...personal, ...sharedProgressionDocIds(settings)])];
+    return ids.flatMap(id => {
+        const doc = available.find(item => item.id === id);
+        return doc?.content?.trim() ? [doc] : [];
+    });
+}

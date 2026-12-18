@@ -1,4 +1,5 @@
 import { normalizeCalendarDates } from '../../public/scripts/multihog/calendar-date.js';
+import { formatXpTablePromptBlock } from '../../public/scripts/multihog/xp-progression.js';
 import { FULL_REVIEW_STATE_SYSTEM_PROMPT, FULL_REVIEW_USER_PROMPT_SUFFIX }
     from '../../public/scripts/extensions/multihog/src/state/defaults.js';
 import { buildModulesInstructionText, cleanToolCallMessage } from '../../public/scripts/extensions/multihog/memo-processor.js';
@@ -13,12 +14,13 @@ import { hydrateRuntimeView } from '../../public/scripts/extensions/multihog/src
 import { readHistoryBlob } from './tracker-history.js';
 import { memoHistoryText } from './memo-actors.js';
 import { buildApplyLibraryCardAsPcPrompt } from '../../public/scripts/extensions/multihog/npc-library-lib.js';
+import { enabledProgressionGuidance, guidanceText } from '../../public/scripts/multihog/progression-guidance.js';
 
 const MAX_PLAN_BYTES = 16 * 1024 * 1024;
 
 export function validateManualTrackerOptions(value = {}) {
     if (!value || typeof value !== 'object' || Array.isArray(value)
-        || Object.keys(value).some(key => !['mode', 'instruction', 'lookback', 'systemPromptMode', 'libraryId', 'expectedGlobalRevision', 'expectedTrackerRevision'].includes(key))) {
+        || Object.keys(value).some(key => !['mode', 'instruction', 'lookback', 'systemPromptMode', 'attachProgressionDocs', 'libraryId', 'expectedGlobalRevision', 'expectedTrackerRevision'].includes(key))) {
         throw new ChatStateError('Invalid manual Tracker options.', 'INVALID_AGENT_OPTIONS', 400);
     }
     const { mode = 'update', instruction = '', lookback = null,
@@ -26,7 +28,8 @@ export function validateManualTrackerOptions(value = {}) {
     if (!['update', 'audit', 'direct', 'character-setup', 'library-player'].includes(mode) || typeof instruction !== 'string'
         || Buffer.byteLength(instruction) > 64 * 1024 || (['direct', 'character-setup'].includes(mode) && !instruction.trim())
         || (lookback !== null && (!Number.isSafeInteger(lookback) || lookback < 0 || lookback > 10000))
-        || !Object.values(DIRECT_PROMPT_SYSTEM_MODES).includes(systemPromptMode)) {
+        || !Object.values(DIRECT_PROMPT_SYSTEM_MODES).includes(systemPromptMode)
+        || (value.attachProgressionDocs !== undefined && (mode !== 'direct' || typeof value.attachProgressionDocs !== 'boolean'))) {
         throw new ChatStateError('Invalid manual Tracker mode, instruction or lookback.', 'INVALID_AGENT_OPTIONS', 400);
     }
     if (mode === 'library-player') {
@@ -38,7 +41,7 @@ export function validateManualTrackerOptions(value = {}) {
             expectedGlobalRevision: value.expectedGlobalRevision, expectedTrackerRevision: value.expectedTrackerRevision };
     }
     if (value.libraryId !== undefined || value.expectedGlobalRevision !== undefined || value.expectedTrackerRevision !== undefined) throw new ChatStateError('Library fields require the library Player Card action.', 'INVALID_AGENT_OPTIONS', 400);
-    return { mode, instruction, lookback, systemPromptMode };
+    return { mode, instruction, lookback, systemPromptMode, ...(value.attachProgressionDocs ? { attachProgressionDocs: true } : {}) };
 }
 
 /** Compile UI intent from committed database rows; no browser transcript or prompt snapshot is accepted. */
@@ -69,6 +72,15 @@ export function composeManualTrackerPlan(database, chatId, options) {
         ? buildDirectPromptSystemPrompt(settings, modules, options.systemPromptMode)
         : String(settings.fullReviewStateMode ? FULL_REVIEW_STATE_SYSTEM_PROMPT : settings.systemPromptTemplate)
             .replace('{{modulesText}}', modules);
+    if (options.mode === 'direct') {
+        system += '\n\n' + [
+            'When creating a player character through Direct Prompt, include an [XP] block formatted as `Level: X | XP: current/next`.',
+            'Use the 5e cumulative XP table below for any missing values. Use the starting level’s XP as the default current total and the following level’s XP as the default threshold. At level 20, use the level 20 value as the threshold.',
+            'For example, a new level 5 character with no XP values specified starts at `Level: 5 | XP: 6,500/14,000`.',
+            'Preserve any level, XP total, or threshold explicitly supplied by the user. For other Direct Prompt edits, add or revise the player [XP] block only when the user explicitly requests it.',
+            formatXpTablePromptBlock(),
+        ].join('\n');
+    }
     if (settings.npcRelationshipBars && getRelationshipUpdateMode(settings) === RELATIONSHIP_UPDATE_MODES.STATE_TRACKER) {
         system += '\n\n' + buildStateTrackerRelationshipCommandInstruction(getNpcRelationshipMax(settings),
             options.mode === 'audit', settings.npcRelationshipStateTrackerPrompt);
@@ -133,7 +145,9 @@ export function composeManualTrackerPlan(database, chatId, options) {
         b.raw_bytes, h.memo_checksum FROM campaign_history h LEFT JOIN history_blobs b ON b.checksum = h.memo_checksum
         WHERE h.campaign_key = ? ORDER BY h.position LIMIT ?`).all(chatId, historyCount)
         .map(row => memoHistoryText(readHistoryBlob(row.compressed_payload, row.raw_bytes, row.memo_checksum))).reverse() : [];
-    const plan = { system, lore, economyAnchor, chunks, options, contextTokens, priorMemos,
+    const progressionGuidance = options.mode === 'direct' && options.attachProgressionDocs
+        ? guidanceText(enabledProgressionGuidance(settings.progressionLibrary, settings.progressionSettings)) : '';
+    const plan = { system, lore, economyAnchor, chunks, options, contextTokens, priorMemos, progressionGuidance,
         memoPolicy: { modules: { party: settings.modules?.party !== false, 'benched party': settings.modules?.['benched party'] !== false },
             questsFrustration: !!settings.syspromptModules?.questsFrustration },
         relationshipMax: getNpcRelationshipMax(settings), scopeId,

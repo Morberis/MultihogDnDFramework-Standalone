@@ -9,7 +9,7 @@ import {
     validateStartCombatArgs,
 } from '../../public/scripts/multihog/combat-tool-contract.js';
 import { MULTIHOG_COMPONENTS } from '../../public/scripts/multihog/schema-registry.js';
-import { DEFAULT_STOCK_PROMPTS } from '../../public/scripts/extensions/multihog/constants.js';
+import { resolveCombatPrompt } from '../../public/scripts/extensions/multihog/constants.js';
 import {
     computeDelta,
     mergeTrackerMemo,
@@ -82,7 +82,7 @@ function formatActiveLore(snapshot) {
 
 /** Compose the system + user messages for the dedicated Combat Initializer call. */
 export function composeCombatInitializerMessages({ chats, run, args, settings, currentMemo }) {
-    const combatFormat = text(settings?.stockPrompts?.combat) || DEFAULT_STOCK_PROMPTS.combat;
+    const combatFormat = resolveCombatPrompt(settings?.stockPrompts?.combat);
     const systemPrompt = `You are the Combat Initializer for a systemic TTRPG engine. Your ONLY job is to expand the requested encounter cast into discrete, canonical [COMBAT]...[/COMBAT] stat blocks.
 
 <output_contract>
@@ -100,7 +100,7 @@ export function composeCombatInitializerMessages({ chats, run, args, settings, c
    - Only for a rare major boss whose last stand adds drama, optionally include a separate line "Boss Death Saves: Yes". All other enemies die immediately at 0 HP.
    - \`Status: Healthy\` (or active starting condition)
 6. NEVER include [PARTY] members or the Player Character inside \`ENEMIES:\` or \`NON-PARTY ALLIES:\`.
-7. If an active lore entry provides a \`Combat Profile:\` for a returning named NPC, reuse its exact stats verbatim.
+7. If an active lore entry provides a \`Combat Profile:\` for a returning named NPC, reuse its exact stats verbatim. Only adjust fields directly affected by an explicitly established change such as injury, new gear or advancement.
 </output_contract>
 
 <combat_module_reference>

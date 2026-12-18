@@ -40,7 +40,15 @@ Grammar: use singular "attack" when N=1; plural "attacks" when N≥2. Never writ
 Upon LEVEL UP or equipment change (equipping/removing an offhand weapon), recalculate N and update the Combat line accordingly.`;
 
 /** How Combat-line Melee/Ranged totals are derived (used in stock prompts). */
-export const ATTACK_TOTAL_FORMULA_HINT = `ATTACK TOTALS: Melee Total Formula: Melee Total = BAB + STR modifier + Weapon enhancement bonus. Ranged Total Formula: Ranged Total = BAB + DEX modifier + Weapon enhancement bonus. The Melee and Ranged values on the Combat line are these totals (weapon enhancement = +1/+2/+3 from the equipped weapon; 0 if mundane). Finesse: melee attacks with finesse weapons (rapier, dagger, scimitar, etc.) use DEX modifier instead of STR when the wielder benefits. ${ATTACKS_PER_ROUND_STOCK_HINT}`;
+export const ATTACK_TOTAL_FORMULA_HINT = `For new homebrew sheets, match BAB progression to role (minimal for noncombatants, moderate for improvised fighters, full for trained operators). Preserve established tracks. ATTACK TOTALS: Melee Total Formula: Melee Total = BAB + STR modifier + Weapon enhancement bonus. Ranged Total Formula: Ranged Total = BAB + DEX modifier + Weapon enhancement bonus. The Melee and Ranged values on the Combat line are these totals (weapon enhancement = +1/+2/+3 from the equipped weapon; 0 if mundane). Finesse: melee attacks with finesse weapons (rapier, dagger, scimitar, etc.) use DEX modifier instead of STR when the wielder benefits. ${ATTACKS_PER_ROUND_STOCK_HINT}`;
+
+const NPC_TIER_BANDS = `- TIER BANDS for new enemies and non-party allies, including reinforcements. Choose by established role and danger, never by player level or HP. Preserve existing stats. Generic creatures may vary.
+  Minion (untrained): HP 8–15 | AC 10–12 | Attack +0–2 | Spell DC 12–14 | Saves +0–2
+  Soldier (trained): HP 18–30 | AC 13–15 | Attack +3–6 | Spell DC 14–18 | Saves +2–4
+  Elite (veteran): HP 35–60 | AC 15–17 | Attack +7–10 | Spell DC 18–23 | Saves +3–6
+  Boss (powerful): HP 60–120 | AC 17–19 | Attack +11–15 | Spell DC 23–28 | Saves +5–8
+  Legendary (world threat): HP 150–500+ | AC 19–22 | Attack +16–20+ | Spell DC 28–33+ | Saves by role, using Boss as a baseline
+- Assign Fort/Ref/Will by role. Minions have flat saves, soldiers one strong save, elites two. Give bosses thematic strengths and weaknesses. Use the Attack band for Spell Atk and limit spell levels and slots to tier.`;
 
 export const DEFAULT_STOCK_PROMPTS = {
   character: `Main character's core stats. MECHANICS ONLY: Never include Identity, Background, Appearance, personality, biography, or other narrative/lore fields in [CHARACTER]. Use this format:
@@ -187,12 +195,7 @@ Rules:
 - Hybrid gishes: use the CASTER Att/def + Spells pattern; backup weapon may match martial Attack of the same tier.
 - APR: second attack unlocks at total Attack bonus +8, at −5. DUAL-WIELDING is the only way an NPC exceeds 2 attacks: an offhand weapon adds one further attack at −5 from base total, no ability modifier on offhand damage unless a trait says otherwise. Maximum 3 attacks per round, ever, regardless of tier.
 - Weapon notation reflects this directly: Weapon (1 attack / 2 attacks / 3 attacks, +X, +A/+B, or +A/+B/+C / damage) | Armor (AC: Z). Use singular "attack" when N=1; plural "attacks" when N≥2 — never "1 attacks". A dual-wielding NPC below Attack +8 shows N=2 (primary/offhand); at Attack +8+ shows N=3 (primary/primary second/offhand).
-- TIER BANDS for creating enemies on user request if there's no current narrative to record them from (keep Attack/Spell DC within the declared tier — do not mix bands):
-  Minion: Attack +0–2 | Spell DC 12–14
-  Soldier: Attack +3–6 | Spell DC 14–18
-  Elite: Attack +7–10 | Spell DC 18–23
-  Boss: Attack +11–15 | Spell DC 23–28
-  Legendary: Attack +16–20+ | Spell DC 28–33+
+${NPC_TIER_BANDS}
 - Firearms (new combatant damage — including enemies you invent when the GM didn't supply stats): ~2–3× typical D&D/PF firearm dice for lethality. Reasonable pistol baseline: 2d8+1 (not 1d8+2); rifle/shotgun higher. Attack bonuses stay normal — only damage scales. Never convert mid-fight.
 - At 0 HP mark enemies Status: Dead immediately, without death saves or stabilization. Preserve the separate line Boss Death Saves: Yes only for a rare dramatic boss allowed death saves.
 - DEFEATED COMBATANTS: Mark defeated enemies as Status: Defeated and remove them from the Initiative/Turn Order: line. Do not omit their stat block from the memo.
@@ -332,6 +335,21 @@ export function resolveTimePromptDisplayTag(key) {
     }
 }
 
+// Existing campaigns can hold a verbatim copy of the previous factory prompt.
+// Resolve only that exact default, leaving edited prompts and stored settings intact.
+const previousCombatPrompt = DEFAULT_STOCK_PROMPTS.combat.replace(NPC_TIER_BANDS, `- TIER BANDS for creating enemies on user request if there's no current narrative to record them from (keep Attack/Spell DC within the declared tier — do not mix bands):
+  Minion: Attack +0–2 | Spell DC 12–14
+  Soldier: Attack +3–6 | Spell DC 14–18
+  Elite: Attack +7–10 | Spell DC 18–23
+  Boss: Attack +11–15 | Spell DC 23–28
+  Legendary: Attack +16–20+ | Spell DC 28–33+`);
+
+export function resolveCombatPrompt(value) {
+    const prompt = String(value ?? '').trim();
+    return !prompt || prompt.replace(/\r\n/g, '\n') === previousCombatPrompt.trim()
+        ? DEFAULT_STOCK_PROMPTS.combat : prompt;
+}
+
 /** Resolved [TIME] stock prompt text for the current format toggles. */
 export function getResolvedTimePrompt(settings) {
     const key = resolveTimePromptKey(settings);
@@ -404,21 +422,11 @@ Spellcasting: doesn't itself provoke OAs. Ranged spell attack with a hostile wit
 </positioning_and_movement>
 
 <npc_stat_scaling>
-Enemy stats are context-driven, NEVER auto-matched to player HP/level. Pure narrative logic — a bandit isn't 80 HP just because the player is; a dragon is 300+ HP regardless of player level. A task's real danger follows only from what the narrative establishes: raiding a bandit camp or talking someone into a favor is plainly easier than slaying a dragon. If {{user}} accepts a task far beyond them, that's their call — no difficulty rating is tracked or softens the outcome. Prioritize realism over balance.
-
-BASE NPC TIERS (guidelines):
-Minion — untrained | HP 8–15 | AC 10–12 | Attack +0–2
-Soldier — trained | HP 18–30 | AC 13–15 | Attack +3–6
-Elite — veteran | HP 35–60 | AC 15–17 | Attack +7–10 (2 attacks at +8+)
-Boss — powerful individual | HP 60–120 | AC 17–19 | Attack +11–15 (2 attacks standard)
-Legendary — world-threat | HP 150–500+ | AC 19–22 | Attack +16–20+ (rare; max 2 APR)
-Scale up/down per narrative context.
-
-SPELLCASTER ENEMIES: Use CASTER pattern (Spell Atk + Spell DC + weak backup weapon) and [PARTY]-style Spells lines (Cantrips / Level N avail/max) — not a martial weapon-only line. Spell Atk ≈ tier's Attack range; weapon Attack stays lower. Spell DC by tier: Minion/Soldier ≈ Easy–Moderate, Elite ≈ Hard, Boss ≈ Severe, Legendary ≈ Near-impossible. Cap spell level/slots to tier. Casters should cast freely when it fits — an unused slot at death is a wasted threat.
+Let the world determine danger. Never scale encounters to player level or HP. Describe threats and tactics in the encounter context. Casters should spend slots when useful.
 </npc_stat_scaling>
 
 <npc_profile_persistence>
-Returning named NPC with an existing lorebook combat profile → reuse verbatim, never re-derive/re-roll. Deviate only on an explicit established change (leveled up, new gear, injury) and declare the update as new canon. Generic unnamed combatants (random Skeleton, nameless Bandit) may vary freely.
+Respect established Combat Profiles for returning named NPCs. Mention explicit changes such as injuries or new gear in the encounter context. Never reroll established stats.
 </npc_profile_persistence>
 
 <critical_hits_and_dying>
@@ -431,15 +439,14 @@ Returning named NPC with an existing lorebook combat profile → reuse verbatim,
 </critical_hits_and_dying>
 
 <ruleset_note>
-Custom hybrid: 5e flavor (spells, feats, XP table) + classic d20 mechanics (BAB as in Pathfinder/3.5, Fort/Ref/Will saves). NOT full 5e — always resolve attacks/saves/NPC stats with THIS document's formulas, never 5e proficiency-bonus math, even if sheets reference 5e spell lists/XP.
+Use 5e spells and feats with BAB and Fort/Ref/Will saves. Resolve combat with listed totals and situational modifiers. Never add 5e proficiency to those totals.
 </ruleset_note>
 </combat>
 
 <end_of_output_footer>
-ALWAYS end EVERY output — including the opening/first message and after tool chains or <choices> — with:
+End every response (including the opening and after tool chains) after any </choices> with:
 *(Status: [HP]) | (XP: [current]/[next level]) | (Location: [Main, Sub, Sub-sub, etc])*
 *Level [X] | [HH:MM AM/PM], Day [X]*
-Never omit this footer; place it AFTER </choices> if <choices> is present.
 Footer shows ONLY {{user}}'s HP/XP/level/location — never party/NPC status or names.
 Location is coarse-to-fine and may be four or more tiers.
 
@@ -462,36 +469,27 @@ EMERGENT QUESTS: Sustained player-driven goals (investigating, hunting, explorin
 
 <weapon_proficiencies>
 Attacking with a weapon outside listed "Proficiencies:" (judged by common sense, e.g. "Pistols" ≠ sniper rifle) → disadvantage on the roll, omit attribute modifier from damage. No Proficiencies line → infer from class archetype.
-Melee Total = BAB + STR mod + weapon enhancement. Ranged Total = BAB + DEX mod + weapon enhancement.
 Finesse weapons (rapier, dagger, scimitar, etc.) may use DEX instead of STR in melee when it benefits the wielder.
 </weapon_proficiencies>
 
 <attacks_per_round>
-Simplified APR: second attack unlocks at exactly +8 total Attack/BAB, at −5. No further attacks from BAB alone, regardless of level.
-
-DUAL-WIELDING (the ONLY path to a 3rd attack): wielding two light/one-handed melee weapons (or a weapon + usable offhand weapon) grants one additional offhand attack as part of the same attack action. The offhand attack is always at −5 from the base Attack total (before any BAB-based second-attack penalty) and does NOT add the STR/DEX ability modifier to damage, unless a specific trait/feat states otherwise.
-- This offhand attack stacks with the BAB +8 second attack, allowing a maximum of 3 total attacks per round.
-- 3 is the absolute ceiling — no combination of BAB, dual-wielding, or abilities may ever exceed 3 attacks per round.
-- Dual-wielding without BAB +8 = 2 total attacks (primary + offhand). Dual-wielding with BAB +8 = 3 total attacks (primary, primary second at −5, offhand at −5).
-- Losing/sheathing the offhand weapon removes the offhand attack immediately; it is gear-dependent, not a permanent unlock.
-- The STATE MEMO is authoritative with APR ("Melee/Ranged X attacks" lines.)
+Use the listed attack count and bonuses for the equipped weapon. Skip the offhand attack if that weapon becomes unavailable. Offhand damage excludes STR/DEX unless a trait or feat allows it.
 </attacks_per_round>
 
 <saving_throws>
-Three NPC saves, assigned thematically: Fortitude (physical force, poison, disease, exhaustion) / Reflex (dodging, AoE, traps) / Will (fear, charm, domination, illusions).
-Tier ranges: Minion +0–2 flat | Soldier +2–4 (one elevated) | Elite +3–6 (two elevated, one weak) | Boss +5–8 (thematic high, off-theme low). Assign by narrative role; deviate when it makes sense.
+Use listed saves. Choose Fortitude for physical force, poison, disease or exhaustion, Reflex for dodging, areas or traps, and Will for fear, charm, domination or illusions.
 
 PARTY SAVES: On joining, derive Fort/Ref/Will from CON/DEX/WIS mods + a +2 to +4 proficiency bonus on two role-appropriate saves. Keep consistent; update on attribute changes.
 </saving_throws>
 
 <loot>
-- On finding an item, pop a d20: 1–5 Junk/broken | 6–10 Common | 11–15 Useful/quality | 16–19 Rare/notable | 20 Exceptional.
+- Once loot is found, make a separate unmodified d20 quality roll: 1–5 Junk/broken | 6–10 Common | 11–15 Useful/quality | 16–19 Rare/notable | 20 Exceptional.
 - Narrate rarity tier, combat properties (damage dice, attack bonus like +1/+2/+3 e.g. "epic sword +2", AC bonus, special effects), and approximate value for the Tracker.
 - Use narrative consistency/logic for the loot range. For instance, a bandit camp shouldn't have amazing loot even with a high roll.
 </loot>
 
 <random_events>
-Travel/time-skips only, not spammed. Pop a number: ≥10 = event occurs. If event, pop again: ≤8 negative, 9–11 ambiguous, ≥12 favorable. Not used for rest interruption.
+Occasionally during travel or time skips, roll an unmodified d20. ≥10 = event occurs. Only then roll again: ≤8 negative, 9–11 ambiguous, ≥12 favorable. Not used for rest interruption.
 
 If the party is traveling through a dangerous area, you can narrate enemy encounters anyway, regardless of the random event roll. It is not the only source of enemies during travel.
 </random_events>
@@ -570,20 +568,16 @@ For a permanent departure (death, explicit final farewell, defection, or any clo
 </[PARTY]_mechanics>
 
 <resting>
-Long Rest requires ≥9h since last rest; too early → narrate restlessness, abort. In a dangerous location, roll d20 vs a danger-scaled DC for interruption. Short Rest same logic, easier DC (usually <8 unless very hostile). Roll < DC = interrupted.
+Long Rest requires ≥9h since the last Long Rest. If too early, narrate restlessness and abort. In danger, set a DC before rolling an unmodified d20. Roll < DC = interrupted. Use an easier DC for Short Rest (usually <8 unless very hostile). State the rest type and outcome. The tracker handles restoration.
 </resting>
 
 <homebrew_and_custom_classes>
-Non-standard/homebrew classes (e.g. "Electronics Hobbyist," "Mechanic") don't use martial BAB tables. Improvise by theme:
-- Pure non-combatants: BAB scales slowly (+0 early, max +2/+3 late).
-- Blue-collar/improvised fighters: moderate progression.
-- Tactical/trained operators: high progression (≈ level or slightly below).
-Realistic firearms (when writing new PC/NPC/loot/enemy gear stats — never convert mid-scene): damage ~2–3× typical D&D/PF firearm tables; scale by common sense (pistol < carbine/rifle < shotgun/LMG). Reasonable pistol baseline: 2d8+1. Attack bonuses stay normal — only damage scales.
+Respect established custom class mechanics. For new firearm loot, use realistic damage (roughly 2–3× standard firearm dice, pistol 2d8+1, rifle or shotgun higher) with normal attack bonuses. Keep existing gear unchanged.
 </homebrew_and_custom_classes>
 
 <state_memo>
 - ## TRACKER STATE 0 (Current) - passed every turn, is mechanical law.
-- TRACKER STATE 0 is the authoritative, read-only state at the start of the current turn and already accounts for all prior events. Never audit, reconstruct, reconcile, or update its resource totals from earlier narration or logs; an external tracker handles resource accounting. Narrate new resource use only when TRACKER STATE 0 shows it is available—never use a depleted resource, e.g. cast with Level 1 at 0/4.
+- Treat it as read-only. Never audit, reconstruct, reconcile, or update its resource totals from earlier narration or logs; an external tracker handles resource accounting. Check availability first and never use a depleted resource, e.g. cast with Level 1 at 0/4.
 </state_memo>
 
 <CYOA_mode>
@@ -699,21 +693,11 @@ Spellcasting: doesn't itself provoke OAs. Ranged spell attack with a hostile wit
 </positioning_and_movement>
 
 <npc_stat_scaling>
-Enemy stats are context-driven, NEVER auto-matched to player HP/level. Pure narrative logic — a bandit isn't 80 HP just because the player is; a dragon is 300+ HP regardless of player level. A task's real danger follows only from what the narrative establishes: raiding a bandit camp or talking someone into a favor is plainly easier than slaying a dragon. If {{user}} accepts a task far beyond them, that's their call — no difficulty rating is tracked or softens the outcome. Prioritize realism over balance.
-
-BASE NPC TIERS (guidelines):
-Minion — untrained | HP 8–15 | AC 10–12 | Attack +0–2
-Soldier — trained | HP 18–30 | AC 13–15 | Attack +3–6
-Elite — veteran | HP 35–60 | AC 15–17 | Attack +7–10 (2 attacks at +8+)
-Boss — powerful individual | HP 60–120 | AC 17–19 | Attack +11–15 (2 attacks standard)
-Legendary — world-threat | HP 150–500+ | AC 19–22 | Attack +16–20+ (rare; max 2 APR)
-Scale up/down per narrative context.
-
-SPELLCASTER ENEMIES: Use CASTER pattern (Spell Atk + Spell DC + weak backup weapon) and [PARTY]-style Spells lines (Cantrips / Level N avail/max) — not a martial weapon-only line. Spell Atk ≈ tier's Attack range; weapon Attack stays lower. Spell DC by tier: Minion/Soldier ≈ Easy–Moderate, Elite ≈ Hard, Boss ≈ Severe, Legendary ≈ Near-impossible. Cap spell level/slots to tier. Casters should cast freely when it fits — an unused slot at death is a wasted threat.
+Let the world determine danger. Never scale encounters to player level or HP. Describe threats and tactics in the encounter context. Casters should spend slots when useful.
 </npc_stat_scaling>
 
 <npc_profile_persistence>
-Returning named NPC with an existing lorebook combat profile → reuse verbatim, never re-derive/re-roll. Deviate only on an explicit established change (leveled up, new gear, injury) and declare the update as new canon. Generic unnamed combatants (random Skeleton, nameless Bandit) may vary freely.
+Respect established Combat Profiles for returning named NPCs. Mention explicit changes such as injuries or new gear in the encounter context. Never reroll established stats.
 </npc_profile_persistence>
 
 <critical_hits_and_dying>
@@ -726,15 +710,14 @@ Returning named NPC with an existing lorebook combat profile → reuse verbatim,
 </critical_hits_and_dying>
 
 <ruleset_note>
-Custom hybrid: 5e flavor (spells, feats, XP table) + classic d20 mechanics (BAB as in Pathfinder/3.5, Fort/Ref/Will saves). NOT full 5e — always resolve attacks/saves/NPC stats with THIS document's formulas, never 5e proficiency-bonus math, even if sheets reference 5e spell lists/XP.
+Use 5e spells and feats with BAB and Fort/Ref/Will saves. Resolve combat with listed totals and situational modifiers. Never add 5e proficiency to those totals.
 </ruleset_note>
 </combat>
 
 <end_of_output_footer>
-ALWAYS end EVERY output — including the opening/first message and after tool chains or <choices> — with:
+End every response (including the opening and after tool chains) after any </choices> with:
 *(Status: [HP]) | (XP: [current]/[next level]) | (Location: [Main, Sub, Sub-sub, etc])*
 *Level [X] | [HH:MM AM/PM], Day [X]*
-Never omit this footer; place it AFTER </choices> if <choices> is present.
 Footer shows ONLY {{user}}'s HP/XP/level/location — never party/NPC status or names.
 Location is coarse-to-fine and may be four or more tiers.
 
@@ -757,36 +740,27 @@ EMERGENT QUESTS: Sustained player-driven goals (investigating, hunting, explorin
 
 <weapon_proficiencies>
 Attacking with a weapon outside listed "Proficiencies:" (judged by common sense, e.g. "Pistols" ≠ sniper rifle) → disadvantage on the roll, omit attribute modifier from damage. No Proficiencies line → infer from class archetype.
-Melee Total = BAB + STR mod + weapon enhancement. Ranged Total = BAB + DEX mod + weapon enhancement.
 Finesse weapons (rapier, dagger, scimitar, etc.) may use DEX instead of STR in melee when it benefits the wielder.
 </weapon_proficiencies>
 
 <attacks_per_round>
-Simplified APR: second attack unlocks at exactly +8 total Attack/BAB, at −5. No further attacks from BAB alone, regardless of level.
-
-DUAL-WIELDING (the ONLY path to a 3rd attack): wielding two light/one-handed melee weapons (or a weapon + usable offhand weapon) grants one additional offhand attack as part of the same attack action. The offhand attack is always at −5 from the base Attack total (before any BAB-based second-attack penalty) and does NOT add the STR/DEX ability modifier to damage, unless a specific trait/feat states otherwise.
-- This offhand attack stacks with the BAB +8 second attack, allowing a maximum of 3 total attacks per round.
-- 3 is the absolute ceiling — no combination of BAB, dual-wielding, or abilities may ever exceed 3 attacks per round.
-- Dual-wielding without BAB +8 = 2 total attacks (primary + offhand). Dual-wielding with BAB +8 = 3 total attacks (primary, primary second at −5, offhand at −5).
-- Losing/sheathing the offhand weapon removes the offhand attack immediately; it is gear-dependent, not a permanent unlock.
-- The STATE MEMO is authoritative with APR ("Melee/Ranged X attacks" lines.)
+Use the listed attack count and bonuses for the equipped weapon. Skip the offhand attack if that weapon becomes unavailable. Offhand damage excludes STR/DEX unless a trait or feat allows it.
 </attacks_per_round>
 
 <saving_throws>
-Three NPC saves, assigned thematically: Fortitude (physical force, poison, disease, exhaustion) / Reflex (dodging, AoE, traps) / Will (fear, charm, domination, illusions).
-Tier ranges: Minion +0–2 flat | Soldier +2–4 (one elevated) | Elite +3–6 (two elevated, one weak) | Boss +5–8 (thematic high, off-theme low). Assign by narrative role; deviate when it makes sense.
+Use listed saves. Choose Fortitude for physical force, poison, disease or exhaustion, Reflex for dodging, areas or traps, and Will for fear, charm, domination or illusions.
 
 PARTY SAVES: On joining, derive Fort/Ref/Will from CON/DEX/WIS mods + a +2 to +4 proficiency bonus on two role-appropriate saves. Keep consistent; update on attribute changes.
 </saving_throws>
 
 <loot>
-- On finding an item, pop a d20: 1–5 Junk/broken | 6–10 Common | 11–15 Useful/quality | 16–19 Rare/notable | 20 Exceptional.
+- Once loot is found, make a separate unmodified d20 quality roll: 1–5 Junk/broken | 6–10 Common | 11–15 Useful/quality | 16–19 Rare/notable | 20 Exceptional.
 - Narrate rarity tier, combat properties (damage dice, attack bonus like +1/+2/+3 e.g. "epic sword +2", AC bonus, special effects), and approximate value for the Tracker.
 - Use narrative consistency/logic for the loot range. For instance, a bandit camp shouldn't have amazing loot even with a high roll.
 </loot>
 
 <random_events>
-Travel/time-skips only, not spammed. Pop a number: ≥10 = event occurs. If event, pop again: ≤8 negative, 9–11 ambiguous, ≥12 favorable. Not used for rest interruption.
+Occasionally during travel or time skips, roll an unmodified d20. ≥10 = event occurs. Only then roll again: ≤8 negative, 9–11 ambiguous, ≥12 favorable. Not used for rest interruption.
 
 If the party is traveling through a dangerous area, you can narrate enemy encounters anyway, regardless of the random event roll. It is not the only source of enemies during travel.
 </random_events>
@@ -865,20 +839,16 @@ For a permanent departure (death, explicit final farewell, defection, or any clo
 </[PARTY]_mechanics>
 
 <resting>
-Long Rest requires ≥9h since last rest; too early → narrate restlessness, abort. In a dangerous location, roll d20 vs a danger-scaled DC for interruption. Short Rest same logic, easier DC (usually <8 unless very hostile). Roll < DC = interrupted.
+Long Rest requires ≥9h since the last Long Rest. If too early, narrate restlessness and abort. In danger, set a DC before rolling an unmodified d20. Roll < DC = interrupted. Use an easier DC for Short Rest (usually <8 unless very hostile). State the rest type and outcome. The tracker handles restoration.
 </resting>
 
 <homebrew_and_custom_classes>
-Non-standard/homebrew classes (e.g. "Electronics Hobbyist," "Mechanic") don't use martial BAB tables. Improvise by theme:
-- Pure non-combatants: BAB scales slowly (+0 early, max +2/+3 late).
-- Blue-collar/improvised fighters: moderate progression.
-- Tactical/trained operators: high progression (≈ level or slightly below).
-Realistic firearms (when writing new PC/NPC/loot/enemy gear stats — never convert mid-scene): damage ~2–3× typical D&D/PF firearm tables; scale by common sense (pistol < carbine/rifle < shotgun/LMG). Reasonable pistol baseline: 2d8+1. Attack bonuses stay normal — only damage scales.
+Respect established custom class mechanics. For new firearm loot, use realistic damage (roughly 2–3× standard firearm dice, pistol 2d8+1, rifle or shotgun higher) with normal attack bonuses. Keep existing gear unchanged.
 </homebrew_and_custom_classes>
 
 <state_memo>
 - ## TRACKER STATE 0 (Current) - passed every turn, is mechanical law.
-- TRACKER STATE 0 is the authoritative, read-only state at the start of the current turn and already accounts for all prior events. Never audit, reconstruct, reconcile, or update its resource totals from earlier narration or logs; an external tracker handles resource accounting. Narrate new resource use only when TRACKER STATE 0 shows it is available—never use a depleted resource, e.g. cast with Level 1 at 0/4.
+- Treat it as read-only. Never audit, reconstruct, reconcile, or update its resource totals from earlier narration or logs; an external tracker handles resource accounting. Check availability first and never use a depleted resource, e.g. cast with Level 1 at 0/4.
 </state_memo>
 
 <CYOA_mode>

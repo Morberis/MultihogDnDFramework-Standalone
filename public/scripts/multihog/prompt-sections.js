@@ -75,17 +75,27 @@ export function transformBaseSectionContent(tag, innerContent, settings) {
     // Derive hybrid RNG from committed [COMBAT]. Keep only the active mechanic:
     // live tool
     // rolls outside combat, then the pre-seeded queue during combat.
-    if (tag === 'rng_system' && settings.rngEnabled && settings.diceFunctionTool) {
+    if (tag === 'rng_system' && settings.rngEnabled && (settings.diceFunctionTool || d100Mode)) {
         const combatMatch = (settings.currentMemo || '').match(/\[COMBAT\]([\s\S]*?)\[\/COMBAT\]/i);
         const combatBody = combatMatch?.[1]?.trim() || '';
         const inCombat = !!combatBody && !/^END_COMBAT$/i.test(combatBody);
         const dieWord = d100Mode ? 'd100' : 'd20';
         const toolName = d100Mode ? 'RollTheDiceD100' : 'RollTheDice';
-        if (!inCombat) {
-            return `<rng_system>\nFor each roll, call ${toolName} with the DC included in the tool parameters; set the DC before seeing the result. Output the DC, roll, and success/failure in parentheses. In combat, prefer batching multiple rolls into a single tool call for efficiency.\n\n${DC_SCALE_PROMPT}\n</rng_system>`;
+        if (settings.diceFunctionTool && !inCombat) {
+            return `<rng_system>\nFor each roll, call ${toolName} with the DC included in the tool parameters; set the DC before seeing the result. Output the DC, roll, and success/failure in parentheses. Use one formula per call. Independent rolls may use parallel calls. For table lookups use the raw result, ignoring pass/fail.${d100Mode ? ' For percentage checks, pass the trigger chance as dc (roll ≤ dc).' : ''}\n\n${DC_SCALE_PROMPT}\n</rng_system>`;
         }
 
-        const queueName = d100Mode ? '[RNG_QUEUE_d100 v7.0]' : '[RNG_QUEUE v7.0]';
+        if (d100Mode) {
+            return `<rng_system>
+[RNG_QUEUE_d100 v7.0] is internal. Consume d100 lines in order, wrapping after 30. Reveal each roll only as it occurs.
+For checks against a percentage, roll ≤ that percentage. For listed attack bonuses and fixed DCs, convert the percentile to 1–20 by rounding up (roll / 5) before adding modifiers. Use the raw percentile for criticals, death saves, loot, travel and rest.
+For each damage die with N sides, consume a fresh percentile. Reject values above floor(100 / N) × N and retry. The die result is 1 + ((roll − 1) modulo N).
+Show the roll, modifiers, target and outcome. If no queue is provided, simulate fair rolls.
+
+${DC_SCALE_PROMPT}
+</rng_system>`;
+        }
+        const queueName = '[RNG_QUEUE v7.0]';
         return `<rng_system>\n${queueName} is the sole RNG mechanic — internal physics, never revealed or explained.\n<rng_queue_instructions>\nPop lines in order (1, 2, 3...). Each line has labeled dice (${dieWord}=, d4=, d6=, d8=, d10=, d12=). Queue length 12, wraps on exhaustion.\n- ${dieWord} = attacks/checks. Damage dice = matching label on the same line.\n- Always fold in ability scores/proficiency. Reveal a roll only right before it appears in the narrative.\n</rng_queue_instructions>\n\nROLL FORMAT (strict):\n- Attack: *(Attack: 12 [Roll] + 1 [Mod] = 13 vs AC 14)*\n- Save / effect: *(Dexterity Save: 12 [Roll] + 3 [Mod] = 15 vs DC 14)*\n- Damage: *(Damage: d10 + 3 → 8 piercing)*\n\n${DC_SCALE_PROMPT}\n\nUnknown skill bonuses: judge from background/archetype + situational mods.\n[FALLBACK]: No queue provided → simulate a fair ${dieWord} internally, same ROLL FORMAT.\n</rng_system>`;
     }
 
@@ -141,6 +151,22 @@ export function transformBaseSectionContent(tag, innerContent, settings) {
     // ── d100 Mode substitutions ─────────────────────────────────────────────
     // Applied last so they work across all sections (rng_system, constraints, etc.)
     if (d100Mode) {
+        // Preserve the twenty equally likely outcomes of fixed tables. Ordinary
+        // checks still use the configured percentile mechanic.
+        if (tag === 'loot') {
+            result = result.replace('1–5 Junk/broken | 6–10 Common | 11–15 Useful/quality | 16–19 Rare/notable | 20 Exceptional',
+                '1–25 Junk/broken | 26–50 Common | 51–75 Useful/quality | 76–95 Rare/notable | 96–100 Exceptional');
+        } else if (tag === 'random_events') {
+            result = result.replace('≥10 = event occurs', '≤55 = event occurs')
+                .replace('≤8 negative, 9–11 ambiguous, ≥12 favorable', '≤40 negative, 41–55 ambiguous, ≥56 favorable');
+        } else if (tag === 'resting') {
+            result = result.replace('set a DC before rolling an unmodified d20. Roll < DC = interrupted. Use an easier DC for Short Rest (usually <8 unless very hostile).',
+                'set the interruption chance before rolling an unmodified d100. Roll ≤ chance = interrupted. Use a lower chance for Short Rest (usually ≤30% unless very hostile).');
+        } else if (tag === 'combat') {
+            result = result.replaceAll('Nat 20 =', 'Natural 96–100 =').replaceAll('Nat 1 =', 'Natural 1–5 =')
+                .replace('roll 2d20', 'roll twice on d100')
+                .replace('10+ success, <10 fail', '46+ success, <46 fail');
+        }
         result = result
             .replace(/\bRollTheDice\b/g, 'RollTheDiceD100')
             .replace(/\[RNG_QUEUE v7\.0\]/g, '[RNG_QUEUE_d100 v7.0]')

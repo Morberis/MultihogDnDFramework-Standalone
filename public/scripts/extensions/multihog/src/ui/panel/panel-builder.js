@@ -2788,7 +2788,8 @@ export function createPanel(dependencies) {
         panel.querySelector('#rpg-tracker-prompt-btn').classList.remove('active');
         const bar = /** @type {HTMLElement} */ (panel.querySelector('#rpg-tracker-prompt-bar'));
         if (bar) bar.style.display = 'none';
-        await sendDirectPrompt(msg);
+        const attachProgressionDocs = /** @type {HTMLInputElement} */ (panel.querySelector('#rt-direct-progression-docs')).checked;
+        await sendDirectPrompt(msg, { attachProgressionDocs });
     };
     panel.querySelector('#rpg-tracker-prompt-send').addEventListener('click', promptSend);
     panel.querySelector('#rpg-tracker-prompt-input').addEventListener('keydown', (/** @type {KeyboardEvent} */ e) => {

@@ -2313,7 +2313,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
 
                 <div class="rt-onboarding-secondary rt-onboarding-drawer rt-onboarding-other-drawer">
                 <button type="button" class="rt-onboarding-drawer-toggle" id="rt-onboarding-drawer-toggle" aria-expanded="false" aria-controls="rt-onboarding-drawer-body">
-                    <span class="rt-onboarding-drawer-toggle-label"><span class="rt-onboarding-drawer-icon" aria-hidden="true">&#10022;</span><span>Other Ways to Begin<small>Fine-tune your starting character and campaign settings</small></span></span>
+                    <span class="rt-onboarding-drawer-toggle-label"><span class="rt-onboarding-drawer-icon" aria-hidden="true"><i class="fa-solid fa-compass"></i></span><span>Other Ways to Begin<small>Fine-tune your starting character and campaign settings</small></span></span>
                     <span class="rt-onboarding-drawer-chevron" aria-hidden="true">&#9656;</span>
                 </button>
                 <div class="rt-onboarding-drawer-body" id="rt-onboarding-drawer-body">
@@ -2571,6 +2571,19 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                     <button id="rt-cr-generate-btn" style="width:100%; padding:8px 12px; background:rgba(120,80,220,0.2); border:1px solid rgba(120,80,220,0.6); border-radius:5px; color:var(--rt-text,#eee); font-size:0.92em; font-weight:bold; cursor:pointer; letter-spacing:0.03em;">🎲 Generate Character</button>
                 </div>
 
+                <!-- Character Progression Documents -->
+                <div class="rt-onboarding-secondary rt-onboarding-drawer rt-onboarding-progression-drawer">
+                    <button type="button" class="rt-onboarding-drawer-toggle" id="rt-onboarding-progression-drawer-toggle" aria-expanded="false" aria-controls="rt-onboarding-progression-drawer-body">
+                        <span class="rt-onboarding-drawer-toggle-label"><span class="rt-onboarding-drawer-icon" aria-hidden="true"><i class="fa-solid fa-chevron-up"></i></span><span>Character Progression Documents<small>Applies to every option above</small></span></span>
+                        <span class="rt-onboarding-drawer-chevron" aria-hidden="true">&#9656;</span>
+                    </button>
+                    <div class="rt-onboarding-drawer-body" id="rt-onboarding-progression-drawer-body">
+                    <div class="rt-onboarding-drawer-body-inner">
+                        <small style="display: block; margin-bottom: 8px; opacity: 0.65; font-style: italic; line-height: 1.3;">Choose the reference documents the AI follows for character creation and level-ups: Multihog Core, your own, or none.</small>
+                        <button type="button" class="menu_button interactable" data-progression="shared" style="width:100%;"><i class="fa-solid fa-book-open"></i> Manage Progression Documents</button>
+                    </div>
+                    </div>
+                </div>
                 <div class="rt-onboarding-info-drawers">
                     <details class="rt-onboarding-info-drawer">
                         <summary class="rt-onboarding-info-summary"><span>How It Works</span><span class="rt-onboarding-info-chevron" aria-hidden="true">&#9656;</span></summary>
@@ -2637,12 +2650,13 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                 <!-- Narrator Configuration (Salad Bar) -->
                 <div class="rt-onboarding-secondary rt-onboarding-drawer rt-onboarding-narrator-drawer">
                     <button type="button" class="rt-onboarding-drawer-toggle" id="rt-onboarding-narrator-drawer-toggle" aria-expanded="false" aria-controls="rt-onboarding-narrator-drawer-body">
-                        <span class="rt-onboarding-drawer-toggle-label"><span class="rt-onboarding-drawer-icon" aria-hidden="true">&#10022;</span><span>Narrator Configuration<small id="rt_onboarding_narrator_config_scope"></small></span></span>
+                        <span class="rt-onboarding-drawer-toggle-label"><span class="rt-onboarding-drawer-icon" aria-hidden="true"><i class="fa-solid fa-sliders"></i></span><span>Narrator Configuration<small>Adjust pacing, dice rolls, quests, and optional game features</small></span></span>
                         <span class="rt-onboarding-drawer-chevron" aria-hidden="true">&#9656;</span>
                     </button>
                     <div class="rt-onboarding-drawer-body" id="rt-onboarding-narrator-drawer-body">
                     <div class="rt-onboarding-drawer-body-inner">
                     <div class="rt-onboarding-narrator-content" style="width: 100%; box-sizing: border-box;">
+                    <small style="display: block; margin-bottom: 4px;">Scope: <span id="rt_onboarding_narrator_config_scope"></span></small>
                     <small style="display: block; margin-bottom: 8px; opacity: 0.65; font-style: italic; line-height: 1.3;">Select your preferred modes and components. Changes apply to your system prompt automatically.</small>
 
                     <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 4px;">
@@ -2752,19 +2766,6 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                 </div>
                 </div>
 
-                <!-- Character Progression Documents -->
-                <div class="rt-onboarding-secondary rt-onboarding-drawer rt-onboarding-progression-drawer">
-                    <button type="button" class="rt-onboarding-drawer-toggle" id="rt-onboarding-progression-drawer-toggle" aria-expanded="false" aria-controls="rt-onboarding-progression-drawer-body">
-                        <span class="rt-onboarding-drawer-toggle-label"><span class="rt-onboarding-drawer-icon" aria-hidden="true">&#10022;</span><span>Character Progression Documents<small>Applies to every option above</small></span></span>
-                        <span class="rt-onboarding-drawer-chevron" aria-hidden="true">&#9656;</span>
-                    </button>
-                    <div class="rt-onboarding-drawer-body" id="rt-onboarding-progression-drawer-body">
-                    <div class="rt-onboarding-drawer-body-inner">
-                        <small style="display: block; margin-bottom: 8px; opacity: 0.65; font-style: italic; line-height: 1.3;">Choose the reference documents the AI follows for character creation and level-ups: Multihog Core, your own, or none.</small>
-                        <button type="button" class="menu_button interactable" data-progression="shared" style="width:100%;"><i class="fa-solid fa-book-open"></i> Manage Progression Documents</button>
-                    </div>
-                    </div>
-                </div>
                 <div class="rt-onboarding-connection-shortcut" style="width:100%;flex-shrink:0;">
                     <button type="button" class="menu_button interactable" id="rt-open-character-creation-connection-settings" style="width:100%;">
                         <i class="fa-solid fa-plug-circle-bolt"></i> Character Creation Connection

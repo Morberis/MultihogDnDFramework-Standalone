@@ -104,6 +104,35 @@ describe('derived managed Main', () => {
         expect(content).not.toContain('<CYOA_mode>');
     });
 
+    it.each([
+        ['sysprompt.txt', true, true, ''],
+        ['sysprompt.txt', true, true, '[COMBAT]Ogre[/COMBAT]'],
+        ['sysprompt_legacy.txt', false, true, ''],
+        ['sysprompt_legacy.txt', false, false, ''],
+    ])('keeps fixed tables and combat ownership consistent in %s (tools %s, RNG %s, memo %j)', (file, diceFunctionTool, rngEnabled, currentMemo) => {
+        const template = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+        const options = { rngEnabled, diceFunctionTool, currentMemo };
+        const standard = buildManagedMainPrompt(template, options);
+        const percentile = buildManagedMainPrompt(template, { ...options, diceD100Mode: true });
+        expect(standard).toContain('16–19 Rare/notable | 20 Exceptional');
+        expect(standard).toContain('≥10 = event occurs');
+        expect(percentile).toContain('76–95 Rare/notable | 96–100 Exceptional');
+        expect(percentile).toContain('≤55 = event occurs');
+        expect(percentile).toContain('≤40 negative, 41–55 ambiguous, ≥56 favorable');
+        expect(percentile).toContain('Roll ≤ chance = interrupted');
+        expect(percentile).toContain('46+ success, <46 fail');
+        if (rngEnabled && (!diceFunctionTool || currentMemo)) {
+            expect(percentile).toContain('wrapping after 30');
+            expect(percentile).not.toContain('d4=');
+        }
+        for (const prompt of [standard, percentile]) {
+            expect(prompt).not.toMatch(/BASE NPC TIERS|LEVEL THRESHOLDS:|Tier ranges:|in one batch|into a single tool call/);
+            expect(prompt).toContain('Boss Death Saves: Yes');
+            expect(prompt).toContain('On joining, derive Fort/Ref/Will');
+            expect(prompt).toContain('On joining: state *(Name joins the party)*');
+        }
+    });
+
     it('exposes a cached UI-only slot and returns manual Main in custom mode', () => {
         let content = 'Committed';
         let changes = 0;

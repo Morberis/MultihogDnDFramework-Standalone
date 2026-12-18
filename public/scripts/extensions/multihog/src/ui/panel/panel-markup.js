@@ -479,6 +479,10 @@ export function buildPanelMarkup({ settings, agentPanelCollapsedClass, ui = read
                         <span class="rt-lookback-field-label">Lookback:</span>
                         <input type="text" inputmode="numeric" pattern="[0-9]*" class="rt-lookback-field-input" id="rt-prompt-context-val" value="${settings.directPromptContext ?? 5}" min="0" max="50">
                     </label>
+                    <label class="rt-direct-progression-toggle" title="Attach enabled progression documents, including Multihog Core when selected">
+                        <input type="checkbox" id="rt-direct-progression-docs">
+                        <span>Progression docs</span>
+                    </label>
                     <button class="rpg-tracker-prompt-send" id="rpg-tracker-prompt-send" title="Send instruction">▶</button>
                 </div>
             </div>

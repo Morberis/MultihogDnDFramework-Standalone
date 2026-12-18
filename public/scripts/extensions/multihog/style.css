@@ -1522,6 +1522,21 @@
     justify-content: flex-end;
     gap: 8px;
     flex-shrink: 0;
+    flex-wrap: wrap;
+}
+
+.rt-direct-progression-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    font-size: 0.85em;
+    cursor: pointer;
+}
+
+.rt-direct-progression-toggle input {
+    margin: 0;
+    accent-color: var(--rt-accent);
 }
 
 .rpg-tracker-prompt-input {
@@ -3425,6 +3440,18 @@
     background: rgba(158, 119, 255, 0.18);
     color: #e1d7ff;
     font-size: 14px;
+}
+
+.rt-onboarding-drawer-icon .fa-compass {
+    color: #5eead4;
+}
+
+.rt-onboarding-drawer-icon .fa-sliders {
+    color: #93c5fd;
+}
+
+.rt-onboarding-drawer-icon .fa-chevron-up {
+    color: #bef264;
 }
 
 .rt-onboarding-drawer-chevron {

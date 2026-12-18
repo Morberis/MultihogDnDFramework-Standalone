@@ -1,5 +1,5 @@
 import { normalizeCalendarDates } from './calendar-date.js';
-import { DEFAULT_STOCK_PROMPTS, resolveTimePromptKey } from '../extensions/multihog/constants.js';
+import { DEFAULT_STOCK_PROMPTS, resolveCombatPrompt, resolveTimePromptKey } from '../extensions/multihog/constants.js';
 
 const DEFEATED_COMBATANTS_PROMPT_RULE = '- DEFEATED COMBATANTS: Mark defeated enemies as Status: Defeated. Do not omit them from the memo.';
 const COMBAT_SIDES_PROMPT_RULE = '- COMBAT SIDES: Group combatants under ENEMIES: and NON-PARTY ALLIES: headers, with enemies first. NON-PARTY ALLIES are allied combatants who are NOT listed in [PARTY]. Never put any [PARTY] member in [COMBAT]. Include both headers when non-party allies are present; otherwise include ENEMIES: only.';
@@ -16,7 +16,7 @@ export function buildModulesInstructionText(settings) {
 
         if (key === 'quests' && settings.syspromptModules?.quests === false) continue;
         if (settings.modules[key]) {
-            let p = prompt;
+            let p = key === 'combat' ? resolveCombatPrompt(prompt) : prompt;
             if (key === 'benched party') {
                 if (/Infer benching\/reunion from the narrative/i.test(p)) p = DEFAULT_STOCK_PROMPTS[key];
                 p = p.replace(/^(?:Bench ETAs:|The ETA must always be|ETA \[BENCH\] example:).*$/gim, '').trim();

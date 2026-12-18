@@ -373,6 +373,9 @@ describe('start_combat end-to-end Narrator execution', () => {
         const initRequests = requests.filter(r => r.purpose === 'combat-initializer');
         expect(narratorRequests).toHaveLength(2);
         expect(initRequests).toHaveLength(1);
+        const initializer = initRequests[0].messages.find(message => message.role === 'system').content;
+        expect(initializer).toContain('HP 8–15 | AC 10–12 | Attack +0–2 | Spell DC 12–14 | Saves +0–2');
+        expect(initializer).toContain('Only adjust fields directly affected by an explicitly established change');
         expect(initRequests[0].profile.config.model).toBe('fast/tracker-model');
         expect(narratorRequests[0].tools.map(t => t.function.name)).toContain(START_COMBAT_TOOL_NAME);
         expect(narratorRequests[1].tools.map(t => t.function.name)).not.toContain(START_COMBAT_TOOL_NAME);

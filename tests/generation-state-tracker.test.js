@@ -17,6 +17,7 @@ import { MultihogRepository } from '../src/multihog/repository.js';
 import { recoverUserStateDatabase } from '../src/user-state/recovery.js';
 import { MULTIHOG_COMPONENTS } from '../public/scripts/multihog/schema-registry.js';
 import { composeNarratorMessages } from '../public/scripts/multihog/prompt-snapshot.js';
+import { formatXpTablePromptBlock } from '../public/scripts/multihog/xp-progression.js';
 
 const SECRET = 'sk-test-secret-value';
 
@@ -574,6 +575,36 @@ describe('server-owned State Tracker execution', () => {
         expect(capture.last.messages[1].content).toContain('Set time to morning.');
         expect(chats.getChat(chat.chatId)).toMatchObject({ revision: request.expectedRevision, messages: [] });
         expect(multihog.getComponent('campaign', chat.chatId, 'tracker').value.currentMemo).toContain('09:00');
+    });
+
+    test.each([
+        { mode: 'direct', priorXp: '', expectedXp: 'Level: 4 | XP: 0/3,000' },
+        { mode: 'direct', priorXp: 'Level: 3 | XP: 2,700/6,500', expectedXp: 'Level: 4 | XP: 0/3,000' },
+        { mode: 'update', priorXp: 'Level: 3 | XP: 2,700/6,500', expectedXp: 'Level: 3 | XP: 2,700/6,500' },
+        { mode: 'audit', priorXp: 'Level: 3 | XP: 2,700/6,500', expectedXp: 'Level: 3 | XP: 2,700/6,500' },
+    ])('applies the player XP policy for $mode with prior XP "$priorXp"', async ({ mode, priorXp, expectedXp }) => {
+        const xpBlock = value => `[XP]\n${value}\n[/XP]`;
+        const tracker = () => multihog.getComponent('campaign', chat.chatId, 'tracker');
+        if (priorXp) {
+            multihog.commitComponent({ scope: 'campaign', scopeId: chat.chatId, component: 'tracker',
+                expectedRevision: tracker().revision, mutationId: 'seed-xp',
+                operations: [{ type: 'set', path: 'currentMemo', value: `${tracker().value.currentMemo}\n\n${xpBlock(priorXp)}` }],
+            });
+        }
+        const options = mode === 'direct' ? { mode, instruction: 'Set my level to 4 and XP to 0/3,000.' } : { mode };
+        const queued = chats.queueTrackerTask(manualRequest(options));
+        const capture = {};
+        const worker = new GenerationCoordinator(multihog, { chats, lore, directories, readSecret,
+            provider: scriptedProvider([{ type: 'delta', text: xpBlock('Level: 4 | XP: 0/3,000') }], capture) });
+        await worker.waitForIdle();
+        const system = capture.last.messages[0].content;
+        expect(system.includes('add or revise the player [XP] block')).toBe(mode === 'direct');
+        expect(system.includes(formatXpTablePromptBlock())).toBe(mode === 'direct');
+        expect(system.includes('Level: 5 | XP: 6,500/14,000')).toBe(mode === 'direct');
+        expect(multihog.getGenerationRun(queued.runId).status).toBe('finalized');
+        expect(tracker().value.currentMemo.match(/\[XP\]/g)).toHaveLength(1);
+        expect(tracker().value.currentMemo).toContain(xpBlock(expectedXp));
+        expect(tracker().value.progressionQueue || []).toEqual([]);
     });
 
     test.each([1, 0])('preserves character setup after deleting turns and retaining %i messages', async keepCount => {

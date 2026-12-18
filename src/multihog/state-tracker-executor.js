@@ -138,6 +138,7 @@ function composeManualTrackerMessages(repository, run, job) {
     const creation = plan.options.mode === 'character-setup';
     const settings = creation ? generationSettings(repository, run, []) : {};
     const user = [creation ? guidanceText(guidance(settings.progressionLibrary, settings.progressionSettings)) : '',
+        plan.options.mode === 'direct' && plan.options.attachProgressionDocs ? plan.progressionGuidance : '',
         creation ? 'Preserve every custom memo fact and user exception. Suggest cumulative XP in the starting level range only when unspecified.' : '',
         plan.lore ? `## WORLD LORE (Active campaign scope)\n${plan.lore}` : '',
         history,
@@ -233,8 +234,9 @@ export async function executeStateTrackerJob({
     }
 
     const parsed = extractStateTrackerRelationshipCommands(hasTaggedSection || hasBenchCommands ? cleaned : '');
-    const setup = run.mode === 'manual' && run.promptSnapshot.manualPlan?.options?.mode === 'character-setup';
-    const memo = setup ? parsed.memo : parsed.memo.replace(/\[XP\][\s\S]*?\[\/XP\]/gi, '');
+    const manualMode = run.mode === 'manual' ? run.promptSnapshot.manualPlan.options.mode : null;
+    const canEditPlayerXp = manualMode === 'direct' || manualMode === 'character-setup';
+    const memo = canEditPlayerXp ? parsed.memo : parsed.memo.replace(/\[XP\][\s\S]*?\[\/XP\]/gi, '');
     const commands = composed.relationshipCommands === false ? [] : parsed.commands;
     const trackerMemo = endCombat ? memo.replace(/\[COMBAT\][\s\S]*?\[\/COMBAT\]/gi, '') + '\n[COMBAT]END_COMBAT[/COMBAT]' : memo;
     const merge = mergeTrackerMemo(composed.currentMemo, trackerMemo, { ...composed.memoPolicy, allowBench: false,
@@ -242,7 +244,7 @@ export async function executeStateTrackerJob({
     const reconciled = reconcileTrackerMemo(merge.memo,
         composed.quests, { ...composed.memoPolicy, checkDeadlines: true });
     const tracker = composed.trackerDocument;
-    const merged = setup || run.mode === 'manual' ? reconciled.memo : preserveTrackedXp(tracker.value, reconciled.memo);
+    const merged = run.mode === 'manual' ? reconciled.memo : preserveTrackedXp(tracker.value, reconciled.memo);
     const priorMemo = String(tracker.value.currentMemo || '').trim();
     const operations = [];
     if (JSON.stringify(merge.combatDefeatedUi) !== JSON.stringify(tracker.value.combatDefeatedUi || [])) {

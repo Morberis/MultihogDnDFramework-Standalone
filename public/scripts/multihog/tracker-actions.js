@@ -3,6 +3,7 @@ import { submitTrackerTask } from '../chat-submission-service.js';
 /** Submit a direct Tracker instruction; report only the acknowledged outcome. */
 export async function sendDirectPrompt(message, options = {}) {
     const result = await runManualTracker({ mode: 'direct', instruction: String(message || ''),
+        ...(options.attachProgressionDocs === true ? { attachProgressionDocs: true } : {}),
         ...(options.systemPromptMode ? { systemPromptMode: options.systemPromptMode } : {}) }, options.connectionSettings);
     if (result.success) toastr[result.changed ? 'success' : 'info'](result.message, 'State Tracker');
     else if (result.status !== 'detached') toastr.error(result.message, 'State Tracker');
