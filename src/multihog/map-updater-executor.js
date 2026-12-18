@@ -723,9 +723,12 @@ export async function executeMapUpdaterJob({
                 parentPromotion,
             });
 
+            const reportArchitectProgress = stage => repository.recordGenerationActivity({ job, source: 'map-architect', stage });
             reportProgress('updater-create');
-            const resolvedCreateArgs = effectiveCreateArgs.needsBrief
-                ? await synthesizePostTurnCreateBrief({
+            let resolvedCreateArgs = effectiveCreateArgs;
+            if (effectiveCreateArgs.needsBrief) {
+                reportArchitectProgress('brief');
+                resolvedCreateArgs = await synthesizePostTurnCreateBrief({
                     createSpec: effectiveCreateArgs,
                     hydrated,
                     turnInfo,
@@ -737,8 +740,8 @@ export async function executeMapUpdaterJob({
                     run,
                     job,
                     signal,
-                })
-                : effectiveCreateArgs;
+                });
+            }
 
             const basePrompt = manual?.instruction && !effectiveCreateArgs.needsBrief
                 ? `${resolvedCreateArgs.prompt}\n\nDirect user instruction: ${manual.instruction}`
@@ -766,7 +769,7 @@ export async function executeMapUpdaterJob({
                 run,
                 job,
                 signal,
-                reportProgress: stage => repository.recordGenerationActivity({ job, source: 'map-architect', stage }),
+                reportProgress: reportArchitectProgress,
                 activeEntry: true,
                 playerMessage: turnInfo.playerMessage,
                 narratorMessage: turnInfo.narratorMessage,
