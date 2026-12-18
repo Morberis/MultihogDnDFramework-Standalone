@@ -388,5 +388,9 @@ gemini:
     personGeneration: 'allow_adult'
 # -- SERVER PLUGIN CONFIGURATION --
 enableServerPlugins: false
+# Optional server plugin ID for Narrator recall on Send. See docs/narrator-recall.md.
+narratorRecallPlugin: ''
+# Reference tokens for the complete quoted recall section (positive safe integer, default 1024).
+narratorRecallMaxTokens: 1024
 # Attempt to automatically update server plugins on startup
 enableServerPluginsAutoUpdate: true

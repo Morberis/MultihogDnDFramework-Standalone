@@ -1,0 +1,88 @@
+# Narrator recall for server plugins
+
+A campaign can refer back to a detail from many turns ago. A server plugin can look up
+that detail on Send and return a short passage for the Narrator. The same callback works
+with a local journal, a full-text index or a remote search service. The plugin owns search,
+storage and any credentials. Multihog assembles the prompt and saves the turn.
+
+## Enable one provider
+
+Install a trusted server plugin and set its `info.id` in `config.yaml`, then restart the server.
+
+```yaml
+enableServerPlugins: true
+narratorRecallPlugin: archive
+narratorRecallMaxTokens: 1024
+```
+
+An empty ID (the default) disables recall. A missing plugin or export leaves Send unchanged.
+Only the selected plugin receives this callback. The setting applies to all users of this
+server. A plugin can opt out per chat by returning `null`. Server plugins are trusted
+in-process code. Review how a plugin stores and shares chat text before enabling it.
+The hook itself makes no network requests.
+
+`narratorRecallMaxTokens` limits the complete recall section, including the heading
+and quote markers. The default is 1,024 `cl100k_base` reference tokens. Any positive
+JavaScript safe integer is valid (1 through 9,007,199,254,740,991). An invalid value
+falls back to 1,024 and logs one warning per server process on the first affected lookup.
+An omitted setting uses the default silently.
+
+This allowance applies only to recall. The model's tokenizer and available context can
+differ. Leave room for the rest of the prompt, tools and the reply. Including more
+history can increase latency and cost or cause the provider to reject the request.
+
+## Plugin example
+
+Add this export alongside the plugin's existing `info` and `init`. The example searches
+recent mentions of a treaty, preferring the newest complete passages that fit.
+For an external index, scope searches by user and chat and account for edits, deleted
+messages and changes to the selected variant.
+
+```js
+export function provideNarratorRecall({ currentInput, history, fits }) {
+    const topic = /\btreaty\b/i;
+    if (!topic.test(currentInput.text)) return null;
+    const matches = history.filter(row => topic.test(row.text)).slice(-3);
+    let passage = '';
+    for (const { text } of matches.reverse()) {
+        const candidate = passage ? text + '\n\n' + passage : text;
+        if (fits(candidate)) passage = candidate;
+    }
+    return passage || null;
+}
+```
+
+The hook runs on a new text message from the player in a character chat. It skips groups, swipes,
+continuations and replies without a new player message. The callback receives a plain
+object with these fields.
+
+- `userRoot` is the local user directory. Keep it on the server.
+- `chatId`, `chatRevision`, `runId`, `ownerKey` and `scenarioId` identify the turn.
+  The scenario ID can be null. Copies and branches have their own chat IDs.
+- `currentInput` is the saved player message. `history` contains earlier selected messages,
+  oldest first. Both use `messageId`, `variantId` (nullable), `ordinal`, `revision`,
+  `role` (`user` or `assistant`), `speaker` and `text`. The window scans the newest 3,000
+  rows including the current message and keeps up to 1 MiB of whole messages by speaker
+  and text. It skips system, hidden, private, tool, summary and level-up messages.
+  Narrator text uses the same bench timing and difficulty concealment as the prompt.
+- `maxTokens` is the server's reference token limit for this lookup. Call `fits(text)`
+  with the complete proposed string, including separators. It returns a boolean
+  synchronously using the same formatting and limits as the final check.
+- `signal` is an AbortSignal. Pass it to any asynchronous lookup and stop work on abort.
+
+Return the passage as a string, or return `null` when there is no match. The callback
+may be asynchronous. Keep it read-only and avoid blocking the event loop.
+Multihog stops waiting after two seconds. Errors and empty results leave the prompt unchanged.
+Multihog checks the final return independently and skips the whole passage if it exceeds
+the token limit. Both the raw return and the quoted section must fit in 256 KiB of
+UTF-8 text. Very long uninterrupted runs of letters, whitespace or symbols can also
+block the server while it counts tokens. A separate check estimates their combined
+cost before tokenization. If either safeguard rejects a candidate, `fits(text)`
+returns `false`. Try fewer whole passages. Neither check changes the configured allowance.
+Stop cancels the turn. A late result cannot change the committed prompt.
+
+The passage goes to the configured Narrator model as quoted history before the current input.
+Include only text suitable for that model and this user. The passage is retained in the
+prompt snapshot and visible in prompt inspection. Narrator retries reuse that snapshot,
+even if the budget changes. An interruption before the snapshot commits can run the
+lookup again.

@@ -2579,7 +2579,7 @@ export class MultihogRepository {
             } });
     }
 
-    completePromptSnapshotJob({ jobId, leaseToken }) {
+    completePromptSnapshotJob({ jobId, leaseToken, recall }) {
         const now = Date.now();
         const result = commitGenerationMutation(this, {
             mutationId: `prompt-snapshot:${jobId}:${leaseToken}`,
@@ -2775,6 +2775,12 @@ export class MultihogRepository {
                     ...(queuedPrompt.groupVariantName ? { groupVariantName: queuedPrompt.groupVariantName } : {}),
                 };
                 const composed = composePromptContributions(snapshotDraft, { now });
+                // Keep recalled text literal and freeze it with the same turn as the other contributions.
+                if (recall && recall.runId === run.id && recall.chatId === chat.id && recall.chatRevision === chat.revision
+                    && recall.ownerKey === chat.owner_external_key && recall.userMessageId === run.user_message_id
+                    && snapshotDraft.mode === 'append' && chat.owner_kind === 'character' && messages.at(-1)?.id === run.user_message_id) {
+                    composed.contributions.push({ kind: 'narrator-recall', content: recall.content });
+                }
                 snapshotDraft.contributions = composed.contributions;
                 snapshotDraft.rng = composed.rng;
                 const resolvedSettings = resolvePromptSettings(composed.settings);

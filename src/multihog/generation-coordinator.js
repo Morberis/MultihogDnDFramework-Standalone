@@ -1,6 +1,7 @@
 import { executeManualArchitectJob } from './map-architect-executor.js';
 import { chatReaderForRebuild, getJobGenerationRun } from './derived-rebuild.js';
 import { MultihogStateError } from './errors.js';
+import { prepareNarratorRecall } from './narrator-recall.js';
 import { executeNarratorJob, NARRATOR_LEASE_MS } from './narrator-executor.js';
 import { DETERMINISTIC_POST_TURN_KINDS, executePostTurnJob } from './post-turn-executor.js';
 import { executeMapUpdaterJob, MAP_UPDATER_LEASE_MS } from './map-updater-executor.js';
@@ -51,6 +52,7 @@ export class GenerationCoordinator {
         this.tools = { ...options.tools };
         this.readSecret = options.readSecret;
         this.imageFetch = options.imageFetch;
+        this.getNarratorRecallProvider = options.getNarratorRecallProvider;
         this.invokeNativeEndpoint = options.invokeNativeEndpoint;
         this.testHooks = options.testHooks || {};
         this.pollIntervalMs = Math.max(25, Number(options.pollIntervalMs) || 100);
@@ -129,7 +131,12 @@ export class GenerationCoordinator {
                 } else if (job.kind === 'derived-rebuild-context') {
                     this.repository.completeRebuildContextJob({ jobId: job.id, leaseToken: job.leaseToken });
                 } else {
-                    this.repository.completePromptSnapshotJob({ jobId: job.id, leaseToken: job.leaseToken });
+                    const recall = prepareNarratorRecall(this.repository, job, this.getNarratorRecallProvider);
+                    if (recall) {
+                        this.#launchJob(job, recall, 'Narrator recall', 'GENERATION_CONTEXT_FAILED');
+                    } else {
+                        this.repository.completePromptSnapshotJob({ jobId: job.id, leaseToken: job.leaseToken });
+                    }
                 }
             } catch (error) {
                 this.repository.completeJob({

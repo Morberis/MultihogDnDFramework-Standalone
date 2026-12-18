@@ -16,6 +16,14 @@ const enableServerPluginsAutoUpdate = !!getConfigValue('enableServerPluginsAutoU
  */
 const loadedPlugins = new Map();
 
+/** Resolve on Send because generation workers start before server plugins finish loading. */
+export function getNarratorRecallProvider() {
+    const id = getConfigValue('narratorRecallPlugin', '');
+    const plugin = id && loadedPlugins.get(id);
+    const provider = plugin?.provideNarratorRecall ?? plugin?.default?.provideNarratorRecall;
+    return typeof provider === 'function' ? provider : null;
+}
+
 /**
  * Determine if a file is a CommonJS module.
  * @param {string} file Path to file

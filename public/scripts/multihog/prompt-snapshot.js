@@ -41,7 +41,7 @@ export const SYSTEM_CONTRIBUTION_KINDS = Object.freeze([
 export const POST_HISTORY_CONTRIBUTION_KINDS = Object.freeze(['jailbreak', 'bench-returns']);
 export const USER_CORE_CONTRIBUTION_KINDS = Object.freeze([
     'player-character', 'npc-relations', 'narrative-pacing', 'cyoa', 'rng',
-    'memo', 'quests', 'maps', 'lore', 'world-progression', 'footer-reminder',
+    'memo', 'quests', 'maps', 'lore', 'world-progression', 'narrator-recall', 'footer-reminder',
 ]);
 
 function asObject(value) {
