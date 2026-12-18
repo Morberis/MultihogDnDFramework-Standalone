@@ -207,6 +207,17 @@ function unwrapSectionBody(tag, body) {
  */
 export function applyLevelUpMemoSections(currentMemo, updatedMemoSections = {}, xpState = {}) {
     const sections = asObject(updatedMemoSections) || {};
+    if (xpState.actor) {
+        let memo = currentMemo;
+        for (const tag of LEVEL_UP_SECTION_TAGS) {
+            const body = unwrapSectionBody(tag, sections[tag]);
+            if (!body || (tag === 'XP' && !xpState.actor.player)) continue;
+            const pattern = new RegExp('\\[' + tag + '\\][\\s\\S]*?\\[/' + tag + '\\]', 'i');
+            const replacement = '[' + tag + ']\n' + body + '\n[/' + tag + ']';
+            memo = pattern.test(memo) ? memo.replace(pattern, () => replacement) : memo + '\n' + replacement;
+        }
+        return memo;
+    }
     const blocks = [];
 
     for (const tag of LEVEL_UP_SECTION_TAGS) {
@@ -257,7 +268,7 @@ export function isAsiFeatLevel(level) {
 
 /** Validate global/campaign Level-Up Reference Documents array for SQLite commits. */
 export function invalidLevelUpReferenceDocs(value, changed = []) {
-    for (const key of ['levelUpReferenceDocs', 'campaignLevelUpReferenceDocs']) {
+    for (const key of ['levelUpReferenceDocs', 'campaignLevelUpReferenceDocs', 'progressionLibrary']) {
         if (!changed.includes(key) || value[key] === undefined) continue;
         const docs = value[key];
         if (!Array.isArray(docs)) return `${key} must be an array of reference documents.`;

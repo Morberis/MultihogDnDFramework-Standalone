@@ -1,3 +1,4 @@
+import { commitAwards } from '../multihog/progression.js';
 import crypto from 'node:crypto';
 import { captureGroupSpeaker, loadCharacter, resolveNarratorName } from '../multihog/prompt-sources.js';
 import { validForegroundInstruction } from '../../public/scripts/multihog/foreground-instruction.js';
@@ -2031,9 +2032,11 @@ export class ChatStateRepository {
                 const benchRequests = committedBenchRequests(this.database, runId, snapshot, newText);
                 const permanentDepartures = parsePermanentDepartures(newText);
                 const nextRevision = Number(chat.revision) + 1;
+                const awardRevision = commitAwards(this.database, { chatId: chat.id, messageId: run.assistant_message_id,
+                    variantId, text: cleanAssistantPayload.mes, returns: snapshot.benchReturns, mutationId, now });
                 const trackerRevision = commitPartyDepartures(this.database, { chatId: chat.id, variantId,
                     requests: benchRequests, departures: permanentDepartures, mutationId, runId,
-                    messageId: run.assistant_message_id, chatRevision: nextRevision, now });
+                    messageId: run.assistant_message_id, chatRevision: nextRevision, now }) ?? awardRevision;
                 promoteNarratorToolEffects(this.database, { runId, chatId: chat.id, variantId, now });
                 this.database.prepare('DELETE FROM chat_stream_drafts WHERE draft_id = ?').run(draft.draft_id);
                 this.database.prepare(`UPDATE chats SET revision = ?, projection_dirty = 1, updated_at = ? WHERE id = ?`)

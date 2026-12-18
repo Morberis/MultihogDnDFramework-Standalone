@@ -171,6 +171,13 @@ function writeEffect(database, { variantId, chatId, effect, now }) {
         AND NOT EXISTS (SELECT 1 FROM multihog_variant_effect_sets WHERE checksum = ?)`).run(prior, prior);
 }
 
+export function recordProgression(database, { variantId, chatId, progression, now }) {
+    assertSelectedVariant(database, variantId, chatId);
+    const effect = ensureEffect(database, variantId, chatId, now);
+    effect.progression = progression;
+    writeEffect(database, { variantId, chatId, effect, now });
+}
+
 function siblingVariantIds(database, variantId) {
     return database.prepare(`SELECT id FROM multihog_message_variants
         WHERE message_id = (SELECT message_id FROM multihog_message_variants WHERE id = ?) AND id <> ?`)

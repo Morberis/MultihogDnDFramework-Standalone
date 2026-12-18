@@ -1,3 +1,4 @@
+import { stripAwards } from '../../public/scripts/multihog/xp-awards.js';
 import { randomInt } from 'node:crypto';
 import { buildRngBlock, combatFooterReminder, makeRngQueue, mergeSnapshotSettings, RNG_QUEUE_LEN } from '../../public/scripts/multihog/prompt-snapshot.js';
 import { planCombat, combatDirective, MAX_COMBAT_SLICES } from '../../public/scripts/multihog/combat-batches.js';
@@ -48,7 +49,7 @@ export function prepareBatch(repository, run, job, draft, used) {
     repository.recordGenerationActivity({ job, source: 'combat-initializer', stage: 'combat-batch', detail });
     return { plan, closing, prefix, count, revision: tracker.revision, progress, rolls, instruction: {
         role: 'system', content: [directive, 'Latest authoritative state:', tracker.value.currentMemo,
-            prefix && 'Already narrated (continue without replay):\n' + prefix.slice(-8000),
+            prefix && 'Already narrated (continue without replay):\n' + stripAwards(prefix).slice(-8000),
             rolls && 'Only the queues below apply to these actions. Start each at line 1. Earlier narration consumes no lines here. Never infer offsets from previous attacks or damage. Use these queues instead of dice tools.',
             rolls, (closing || plan.final) && combatFooterReminder(run.promptSnapshot)].filter(Boolean).join('\n'),
     } };

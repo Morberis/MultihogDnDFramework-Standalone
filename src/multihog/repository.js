@@ -1338,6 +1338,25 @@ export class MultihogRepository {
             throw new MultihogStateError('The owning swipe is no longer selected for this chat.',
                 'VARIANT_TARGET_CONFLICT', 409, { variantId, chatId: scopeId });
         }
+        if (scope === CAMPAIGN_SCOPE && operations.some(op =>
+            ['progressionSettings', 'progressionQueue', 'pendingLevelUp', 'lastProcessedLevel', 'unallocatedXp'].includes(pathParts(op.path)[0]))) {
+            const origin = this.database.prepare('SELECT metadata_json FROM chats WHERE id = ?').get(scopeId);
+            if (JSON.parse(origin?.metadata_json || '{}').multihogProgression?.version !== 1) {
+                throw new MultihogStateError('Start a new campaign to use progression.', 'UNSUPPORTED_CAMPAIGN', 409);
+            }
+            const queue = stored?.value?.progressionQueue || [];
+            const advance = operations.find(op => pathParts(op.path)[0] === 'progressionQueue');
+            if (advance && (!queue.length || advance.path !== 'progressionQueue' || advance.type !== 'set'
+                || serialize(advance.value) !== serialize(queue.slice(1)) || !operations.some(op => op.path === 'currentMemo'))) {
+                throw new MultihogStateError('The selected level changed.', 'REVISION_CONFLICT', 409);
+            }
+            if (queue.length && component === MULTIHOG_COMPONENTS.TRACKER) {
+                variantId = queue[0].variantId;
+                if (!isSelectedVariantForChat(this.database, variantId, scopeId)) {
+                    throw new MultihogStateError('The selected response changed.', 'VARIANT_TARGET_CONFLICT', 409);
+                }
+            }
+        }
         const incomingCredentials = credentialConfigPaths(operations);
         // Paths themselves also need checking: {type:'set', path:'openaiKey', value:...}.
         const forbiddenPaths = operations.filter(op => op.type !== 'delete'
@@ -1347,6 +1366,14 @@ export class MultihogRepository {
                 'SECRET_VALUE_REJECTED', 400);
         }
         const value = applyOperations(stripRetiredConnections(stored?.value || {}), operations);
+        const completedLevel = component === MULTIHOG_COMPONENTS.TRACKER && operations.some(op => op.path === 'progressionQueue');
+        if (completedLevel) {
+            const item = stored.value.progressionQueue[0];
+            const records = (value.earnedLevels?.[item.actorId] || []).filter(record => record.newLevel !== item.newLevel);
+            if (!item.reverse) records.push({ previousLevel: item.previousLevel, newLevel: item.newLevel,
+                advice: item.advice, gains: stored.value.pendingLevelUp?.precomputedGains });
+            value.earnedLevels = { ...value.earnedLevels, [item.actorId]: records };
+        }
         if (component === MULTIHOG_COMPONENTS.SCHEDULER && Object.hasOwn(value, 'mapEvolutionNextDueBySite')) {
             const due = value.mapEvolutionNextDueBySite;
             if (!due || typeof due !== 'object' || Array.isArray(due) || Object.keys(due).length > 4096
@@ -1505,6 +1532,7 @@ export class MultihogRepository {
             recordComponentEffect(this.database, {
                 variantId, chatId: scopeId, component, before: priorValue, after: value,
                 paths: [...operations.map(operation => operation.path),
+                    ...(completedLevel ? ['earnedLevels'] : []),
                     ...(writesMemo ? ['memoActorBindings', 'benchTimerIds', 'combatSchedule', 'combatAftermath'] : [])], now,
             });
         }
@@ -1732,7 +1760,7 @@ export class MultihogRepository {
             throw new MultihogStateError('Skeleton source choices require inspected immutable-book intents.', 'SKELETON_SOURCE_INTENT_REQUIRED', 410);
         }
         if (component === MULTIHOG_COMPONENTS.TRACKER && Array.isArray(operations)
-            && operations.some(operation => ['combatSchedule', 'combatAftermath', 'memoActorBindings', 'benchTimerIds', 'benchEtaByActorId', 'debugBenchEtaByActorId'].includes(pathParts(operation.path)[0]))) {
+            && operations.some(operation => ['earnedLevels', 'unallocatedXp', 'combatSchedule', 'combatAftermath', 'memoActorBindings', 'benchTimerIds', 'benchEtaByActorId', 'debugBenchEtaByActorId'].includes(pathParts(operation.path)[0]))) {
             throw new MultihogStateError('Memo actor bindings belong to the owning memo writer.', 'MEMO_ACTOR_INTENT_REQUIRED', 410);
         }
         if (component === MULTIHOG_COMPONENTS.VISUAL && Array.isArray(operations)
@@ -2243,50 +2271,10 @@ export class MultihogRepository {
         return result ? { ...this.getUtilityRun(result.runId), leaseToken: result.leaseToken, previousError: result.previousError } : null;
     }
 
-    /**
-     * Report whether a Level-Up Agent pass is active, queued, or waiting for the
-     * client handoff right after State Tracker detects a level-up trigger.
-     */
-    hasPendingLevelUpWork(now = Date.now(), { deferWindowMs = 15_000 } = {}) {
-        const activeUtility = this.database.prepare(`SELECT 1 FROM multihog_utility_runs
-            WHERE caller_id = 'level-up-agent'
-              AND status IN ('queued', 'running', 'waiting_retry')
-            LIMIT 1`).get();
-        if (activeUtility) return true;
-
-        const rows = this.database.prepare(`
-            SELECT r.id AS run_id, r.chat_id, r.status AS run_status, r.finalized_at,
-                   j.output_json, j.completed_at
-            FROM multihog_generation_jobs j
-            JOIN multihog_generation_runs r ON r.id = j.run_id
-            WHERE j.kind = 'state-tracker'
-              AND j.status = 'succeeded'
-              AND json_extract(j.output_json, '$.levelUp') = 1
-              AND (
-                  r.status IN ('queued', 'streaming')
-                  OR (r.status = 'finalized' AND r.finalized_at >= ?)
-              )
-            ORDER BY j.completed_at DESC
-            LIMIT 8
-        `).all(now - deferWindowMs);
-
-        for (const row of rows) {
-            const output = parse(row.output_json, {});
-            const newLevel = Number(output?.levelUpTrigger?.newLevel);
-            if (!Number.isInteger(newLevel)) continue;
-            const tracker = this.getComponent(CAMPAIGN_SCOPE, row.chat_id, MULTIHOG_COMPONENTS.TRACKER)?.value;
-            if (Number.isInteger(tracker?.lastProcessedLevel) && tracker.lastProcessedLevel >= newLevel) continue;
-            if (tracker?.pendingLevelUp && Number.isInteger(tracker.pendingLevelUp.targetLevel)) continue;
-            const handledUtility = this.database.prepare(`SELECT 1 FROM multihog_utility_runs
-                WHERE chat_id = ?
-                  AND caller_id = 'level-up-agent'
-                  AND status IN ('succeeded', 'failed', 'cancelled')
-                  AND created_at >= ?
-                LIMIT 1`).get(row.chat_id, Number(row.completed_at || 0));
-            if (handledUtility) continue;
-            return true;
-        }
-        return false;
+    // Awaiting player acceptance must not block unrelated background work.
+    hasPendingLevelUpWork() {
+        return Boolean(this.database.prepare(`SELECT 1 FROM multihog_utility_runs
+            WHERE caller_id = 'level-up-agent' AND status IN ('queued', 'running', 'waiting_retry') LIMIT 1`).get());
     }
 
     #failUtilityWithinTransaction(run, error, now) {

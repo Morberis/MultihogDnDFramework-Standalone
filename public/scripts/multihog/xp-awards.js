@@ -1,6 +1,6 @@
 import { actorName } from './memo-actor-identity.js';
 
-const tag = /\[XP:([^:|\[\]\r\n]+):(\d+)\|([^\[\]\r\n]+)\]/gi;
+const tag = /\[XP:([^:|[\]\r\n]+):(\d+)\|([^[\]\r\n]+)\]/gi;
 
 export function stripAwards(text) {
     return String(text).replace(tag, (source, target, amount, reason) =>

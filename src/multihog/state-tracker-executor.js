@@ -1,3 +1,4 @@
+import { stripAwards } from '../../public/scripts/multihog/xp-awards.js';
 import { isCombatMemoActive } from '../../public/scripts/multihog/combat-state.js';
 import { modelCorrection } from './model-correction.js';
 import { normalizeCalendarDates } from '../../public/scripts/multihog/calendar-date.js';
@@ -22,7 +23,6 @@ import { buildRelationshipEffects } from './relationship-effects.js';
 import { getNpcRelationshipMax } from '../../public/scripts/extensions/multihog/src/state/relationship-math.js';
 import { buildStateTrackerRelationshipCommandInstruction, getRelationshipUpdateMode, RELATIONSHIP_UPDATE_MODES }
     from '../../public/scripts/extensions/multihog/src/state/relationship-prompts.js';
-import { detectLevelUpTrigger, normalizeTrackerMemoXp } from '../../public/scripts/multihog/level-up-contract.js';
 
 export const STATE_TRACKER_JOB_KIND = 'state-tracker';
 export const STATE_TRACKER_LEASE_MS = 3 * 60 * 1000;
@@ -88,8 +88,9 @@ export function composeStateTrackerMessages(repository, chats, run, sliceText) {
     if (settings.useDdMmYyFormat) systemPrompt = normalizeCalendarDates(systemPrompt.replace(/DD\/MM\/YYYY/gi, 'DD MMM YYYY'));
     const direct = text(settings.stateTrackerDirectPrompt);
     const economyAnchor = text(settings.economyAnchor);
-    const history = sliceText || turnLines(chats, run).join('\n\n') || '(no committed turn text)';
+    const history = stripAwards(sliceText || turnLines(chats, run).join('\n\n') || '(no committed turn text)');
     const userPrompt = [
+        'The framework alone accounts for XP and levels. Preserve existing party XP and level values verbatim.',
         `## TRACKER STATE 0 (Current)\n${currentMemo || '(empty)'}`,
         `## NARRATIVE HISTORY (This turn)\n${history}`,
         direct ? `## DIRECT PROMPT\n${direct}` : '',
@@ -225,13 +226,14 @@ export async function executeStateTrackerJob({
     }
 
     const parsed = extractStateTrackerRelationshipCommands(hasTaggedSection || hasBenchCommands ? cleaned : '');
-    const memo = parsed.memo;
+    const setup = run.mode === 'manual' && run.promptSnapshot.manualPlan?.options?.mode === 'character-setup';
+    const memo = setup ? parsed.memo : parsed.memo.replace(/\[XP\][\s\S]*?\[\/XP\]/gi, '');
     const commands = composed.relationshipCommands === false ? [] : parsed.commands;
     const merge = mergeTrackerMemo(composed.currentMemo, memo, { ...composed.memoPolicy, allowBench: false,
         combatDefeatedUi: composed.trackerDocument.value.combatDefeatedUi || [] });
     const reconciled = reconcileTrackerMemo(merge.memo,
         composed.quests, { ...composed.memoPolicy, checkDeadlines: true });
-    const merged = normalizeTrackerMemoXp(reconciled.memo);
+    const merged = reconciled.memo;
     const tracker = composed.trackerDocument;
     const priorMemo = String(tracker.value.currentMemo || '').trim();
     const operations = [];
@@ -255,13 +257,6 @@ export async function executeStateTrackerJob({
         lore?.catalog?.({ scopeId: composed.scopeId }) || [], composed.relationshipSettings);
     operations.push(...relationships.operations);
     if (sliceText) return { operations, revision: tracker.revision };
-    const isCharacterSetup = run.mode === 'manual' && run.promptSnapshot.manualPlan?.options?.mode === 'character-setup';
-    const levelUpTrigger = isCharacterSetup ? null : detectLevelUpTrigger({
-        previousMemo: priorMemo,
-        nextMemo: merged,
-        lastProcessedLevel: tracker.value.lastProcessedLevel ?? null,
-        pendingLevelUp: tracker.value.pendingLevelUp ?? null,
-    });
     return repository.completeJob({
         jobId: job.id,
         leaseToken: job.leaseToken,
@@ -276,8 +271,8 @@ export async function executeStateTrackerJob({
             relationshipApplied: relationships.applied,
             unresolvedRelationships: relationships.unresolved,
             memoLength: merged.length,
-            levelUp: Boolean(levelUpTrigger),
-            levelUpTrigger: levelUpTrigger || null,
+            levelUp: false,
+            levelUpTrigger: null,
         },
     });
 }

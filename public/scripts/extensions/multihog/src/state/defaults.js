@@ -169,6 +169,7 @@ export function buildDefaultSettings() {
         levelUpCompletionPresetId: "",
         levelUpMaxTokens: 0,
         levelUpReferenceDocs: [],
+        progressionLibrary: [],
 
 
         panelLayoutMode: 'stack',   // 'stack' = classic vertical stack | 'tabs' = compact tab mode (Character/Combat pinned, rest behind tabs)

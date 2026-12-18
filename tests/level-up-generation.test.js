@@ -72,7 +72,7 @@ describe('server-owned Level-Up Agent pipeline', () => {
         fs.rmSync(directories.root, { recursive: true, force: true });
     });
 
-    async function finalizeTrackerTurn(memoBefore, trackerOutput) {
+    async function finalizeTrackerTurn(memoBefore, trackerOutput, narration = 'Battle ends.') {
         const trackerBefore = multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER);
         if (memoBefore !== undefined) {
             multihog.commitComponent({
@@ -102,7 +102,7 @@ describe('server-owned Level-Up Agent pipeline', () => {
             jobId: narrator.id,
             leaseToken: narrator.leaseToken,
             mutationId: `fin-${Date.now()}-${Math.random()}`,
-            payload: { name: 'Narrator', is_user: false, mes: 'Battle ends.' },
+            payload: { name: 'Narrator', is_user: false, mes: narration },
         });
         for (const kind of ['map-and-relationships', 'keyword-activation']) {
             const job = multihog.claimNextJob({ kinds: [kind] });
@@ -131,7 +131,7 @@ describe('server-owned Level-Up Agent pipeline', () => {
         return result;
     }
 
-    test('commits normalized opening XP for the player and party', () => {
+    test('preserves hand-edited opening XP for the player and party', () => {
         const tracker = multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER);
         multihog.commitComponent({
             scope: 'campaign',
@@ -146,44 +146,21 @@ describe('server-owned Level-Up Agent pipeline', () => {
             }],
         });
         const saved = multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER);
-        expect(saved.value.currentMemo).toContain('[XP]\nLevel: 4 | XP: 2,700/6,500\n[/XP]');
-        expect(saved.value.currentMemo).toContain('Lyra: 21/21 HP\nLevel: 4 | XP: 2,700/6,500');
+        expect(saved.value.currentMemo).toContain('[XP]Level: 4 | XP: 0/300[/XP]');
+        expect(saved.value.currentMemo).toContain('Lyra: 21/21 HP\nLevel: 4 | XP: 500/300');
     });
 
-    test('State Tracker deterministically detects [XP] threshold crossings and level increases without double-firing', async () => {
+    test('only final Narrator awards queue levels and the tracker cannot duplicate them', async () => {
         const result = await finalizeTrackerTurn(
-            '[XP]\nLevel: 2 | XP: 700/900\n[/XP]\n\n[CHARACTER]\nAlden (Fighter): 20/20 HP\n[/CHARACTER]',
-            '[XP]\nLevel: 2 | XP: 1,050/900\n[/XP]',
+            '[XP]Level: 1 | XP: 0/300[/XP]\n[CHARACTER]Alden: 20/20 HP[/CHARACTER]\n[PARTY]Lyra: 10/10 HP\nLevel: 1 | XP: 0/300[/PARTY]',
+            '[XP]Level: 9 | XP: 48000/64000[/XP]',
+            'First [XP:PARTY:300|Door] then [XP:PARTY:600|Vault]',
         );
-        const trackerJob = result.jobs.find(j => j.kind === 'state-tracker');
-        expect(trackerJob.output.levelUp).toBe(true);
-        expect(trackerJob.output.levelUpTrigger).toMatchObject({
-            previousLevel: 2,
-            newLevel: 3,
-            rolledXp: 1050,
-            nextThreshold: 2700,
-        });
-
-        // Mark Level 3 as processed and verify subsequent save does not re-trigger
-        const tracker = multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER);
-        multihog.commitComponent({
-            scope: 'campaign',
-            scopeId: chat.chatId,
-            component: MULTIHOG_COMPONENTS.TRACKER,
-            expectedRevision: tracker.revision,
-            mutationId: 'mark-processed-3',
-            operations: [
-                { type: 'set', path: 'lastProcessedLevel', value: 3 },
-                { type: 'set', path: 'currentMemo', value: '[XP]\nLevel: 3 | XP: 150/2,700\n[/XP]' },
-            ],
-        });
-        const secondResult = await finalizeTrackerTurn(
-            undefined,
-            '[XP]\nLevel: 3 | XP: 400/2,700\n[/XP]',
-        );
-        const secondTracker = secondResult.jobs.find(j => j.kind === 'state-tracker');
-        expect(secondTracker.output.levelUp).toBe(false);
-        expect(secondTracker.output.levelUpTrigger).toBeNull();
+        expect(result.jobs.find(j => j.kind === 'state-tracker').output.levelUp).toBe(false);
+        const { value } = multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER);
+        expect(value.currentMemo.match(/XP: 900/g)).toHaveLength(2);
+        expect(value.progressionQueue.map(item => item.newLevel)).toEqual([2, 3, 2, 3]);
+        expect(new Set(value.progressionQueue.map(item => item.actorId)).size).toBe(2);
     });
 
     test('queues isolated level-up & level-up-resolve runs with reference docs and excludes unrelated lore', async () => {
@@ -208,8 +185,9 @@ describe('server-owned Level-Up Agent pipeline', () => {
             mutationId: 'seed-global-docs',
             operations: [{
                 type: 'set',
-                path: 'levelUpReferenceDocs',
-                value: [{ id: 'g1', title: 'Global Feat Rules', content: 'GLOBAL_LEVEL_UP_RULE_TEXT', enabled: true, updatedAt: 1 }],
+                path: 'progressionLibrary',
+                value: [{ id: 'g1', title: 'Global Feat Rules', content: 'GLOBAL_LEVEL_UP_RULE_TEXT' },
+                    { id: 'c1', title: 'Fighter Trajectory', content: 'CAMPAIGN_LEVEL_UP_RULE_TEXT' }],
             }],
         });
         const campaign = multihog.commitComponent({
@@ -220,8 +198,8 @@ describe('server-owned Level-Up Agent pipeline', () => {
             mutationId: 'seed-campaign-docs',
             operations: [{
                 type: 'set',
-                path: 'campaignLevelUpReferenceDocs',
-                value: [{ id: 'c1', title: 'Fighter Trajectory', content: 'CAMPAIGN_LEVEL_UP_RULE_TEXT', enabled: true, updatedAt: 2 }],
+                path: 'progressionSettings',
+                value: { shared: ['g1', 'c1'] },
             }],
         });
         const tracker = multihog.commitComponent({
@@ -323,9 +301,7 @@ describe('server-owned Level-Up Agent pipeline', () => {
         );
         expect(multihog.getGenerationRun(result.id).status).toBe('finalized');
 
-        // Immediately after State Tracker succeeds with a level-up trigger (and before
-        // client calls /api/multihog/utility/start), image jobs must be deferred.
-        expect(multihog.hasPendingLevelUpWork()).toBe(true);
+        expect(multihog.hasPendingLevelUpWork()).toBe(false);
 
         const refreshedChat = chats.getChat(chat.chatId);
         const queuedImage = multihog.images.queue({
@@ -347,9 +323,6 @@ describe('server-owned Level-Up Agent pipeline', () => {
                 throw new Error('Image fetch should not execute before Level-Up completes');
             },
         });
-        coordinator.runOnce();
-        expect(coordinator.imageInFlight.size).toBe(0);
-        expect(multihog.images.get(queuedImage.jobId).status).toBe('queued');
 
         // Queue a Level-Up utility run (choice level 4) and verify prompt requires <choices><button> + emojis.
         const global = multihog.getComponent('global', 'current', MULTIHOG_COMPONENTS.GLOBAL_CONFIG);
@@ -378,6 +351,8 @@ describe('server-owned Level-Up Agent pipeline', () => {
             mutationId: 'queue-levelup-before-image',
         });
 
+        coordinator.runOnce();
+        expect(coordinator.imageInFlight.size).toBe(0);
         const runRecord = multihog.getUtilityRun(levelUpRun.runId);
         expect(runRecord.messages[0].content).toContain('<choices>');
         expect(runRecord.messages[0].content).toContain('<button>');

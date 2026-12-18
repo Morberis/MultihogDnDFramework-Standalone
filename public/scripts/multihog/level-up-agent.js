@@ -146,9 +146,10 @@ export async function runLevelUpAgent({
         }
         const tracker = read('tracker', {
             chatId,
-            fields: ['currentMemo', 'lastProcessedLevel', 'pendingLevelUp'],
+            fields: ['currentMemo', 'progressionQueue', 'lastProcessedLevel', 'pendingLevelUp'],
         });
-        if (Number.isInteger(tracker.value?.lastProcessedLevel)
+        if (trigger.actorId && JSON.stringify(tracker.value.progressionQueue?.[0]) !== JSON.stringify(trigger)) return { skipped: 'stale' };
+        if (!trigger.actorId && Number.isInteger(tracker.value?.lastProcessedLevel)
             && tracker.value.lastProcessedLevel >= trigger.newLevel) {
             clearLevelUpWorkingState(chatId);
             chatRenderBridge?.onBannerStateChanged?.();
@@ -204,19 +205,20 @@ export async function runLevelUpAgent({
         if (!result) throw new Error('Level-Up Agent returned no structured progression output.');
         if (viewSignal.aborted || identity().chatId !== chatId) return { skipped: 'chat-changed' };
 
-        const latestTracker = read('tracker', { chatId, fields: ['currentMemo', 'lastProcessedLevel', 'pendingLevelUp'] });
+        const latestTracker = read('tracker', { chatId, fields: ['currentMemo', 'progressionQueue', 'lastProcessedLevel', 'pendingLevelUp'] });
+        if (latestTracker.revision !== tracker.revision || identity().revision !== currentIdentity.revision) throw new Error('The campaign changed during advancement.');
         const priorMemo = String(latestTracker.value?.currentMemo || '');
 
         if (!result.requiresChoice) {
             const nextMemo = applyLevelUpMemoSections(priorMemo, result.updatedMemoSections, {
-                newLevel: trigger.newLevel,
+                newLevel: trigger.newLevel, actor: trigger.actorId ? trigger : null,
                 rolledXp: trigger.currentXp,
             });
             const lastDelta = computeDelta(priorMemo, nextMemo);
             await commit({
                 currentMemo: nextMemo,
                 lastDelta,
-                lastProcessedLevel: trigger.newLevel,
+                ...(trigger.actorId ? { progressionQueue: tracker.value.progressionQueue.slice(1) } : { lastProcessedLevel: trigger.newLevel }),
                 pendingLevelUp: null,
             }, {
                 chatId,
@@ -245,6 +247,7 @@ export async function runLevelUpAgent({
         }
 
         const pendingLevelUp = {
+            ...(trigger.actorId ? { actor: trigger } : {}),
             previousLevel: trigger.previousLevel,
             targetLevel: trigger.newLevel,
             currentXp: trigger.currentXp,
@@ -318,7 +321,7 @@ export async function resolvePendingLevelUp({
 
     const tracker = read('tracker', {
         chatId: activeChatId,
-        fields: ['currentMemo', 'pendingLevelUp', 'lastProcessedLevel'],
+        fields: ['currentMemo', 'progressionQueue', 'pendingLevelUp', 'lastProcessedLevel'],
     });
     const pending = tracker.value?.pendingLevelUp;
     if (!pending || !Number.isInteger(pending.targetLevel)) return { intercepted: false };
@@ -359,7 +362,7 @@ export async function resolvePendingLevelUp({
         const freshIdentity = identity();
         const global = read('global-config', { fields: [] });
         const campaign = read('campaign-config', { chatId: activeChatId, fields: [] });
-        const freshTracker = read('tracker', { chatId: activeChatId, fields: ['currentMemo', 'pendingLevelUp'] });
+        const freshTracker = read('tracker', { chatId: activeChatId, fields: ['currentMemo', 'progressionQueue', 'pendingLevelUp'] });
 
         const run = await runUtility({
             callerId: 'level-up-agent',
@@ -387,17 +390,18 @@ export async function resolvePendingLevelUp({
         }
 
         if (result.resolved) {
-            const latestTracker = read('tracker', { chatId: activeChatId, fields: ['currentMemo'] });
+            const latestTracker = read('tracker', { chatId: activeChatId, fields: ['currentMemo', 'progressionQueue'] });
+            if (latestTracker.revision !== freshTracker.revision || identity().revision !== freshIdentity.revision) throw new Error('The campaign changed during advancement.');
             const priorMemo = String(latestTracker.value?.currentMemo || '');
             const nextMemo = applyLevelUpMemoSections(priorMemo, result.updatedMemoSections, {
-                newLevel: pending.targetLevel,
+                newLevel: pending.targetLevel, actor: pending.actor,
                 rolledXp: pending.currentXp ?? pending.rolledXp,
             });
             const lastDelta = computeDelta(priorMemo, nextMemo);
             await commit({
                 currentMemo: nextMemo,
                 lastDelta,
-                lastProcessedLevel: pending.targetLevel,
+                ...(pending.actor ? { progressionQueue: latestTracker.value.progressionQueue.slice(1) } : { lastProcessedLevel: pending.targetLevel }),
                 pendingLevelUp: null,
             }, {
                 chatId: activeChatId,
@@ -467,7 +471,7 @@ export async function dismissPendingLevelUp({
     ) || null;
     await commit({
         pendingLevelUp: null,
-        ...(nextProcessed ? { lastProcessedLevel: nextProcessed } : {}),
+        ...(!pending.actor && nextProcessed ? { lastProcessedLevel: nextProcessed } : {}),
     }, {
         chatId: activeChatId,
         component: 'tracker',

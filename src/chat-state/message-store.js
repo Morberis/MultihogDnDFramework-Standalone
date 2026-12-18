@@ -1,3 +1,4 @@
+import { commitAwards } from '../multihog/progression.js';
 import crypto from 'node:crypto';
 import { ChatStateError } from './errors.js';
 import { applyVariantDerivedState, inheritVariantEffect, resetVariantEffectForRebuild } from '../multihog/variant-effects.js';
@@ -87,7 +88,10 @@ export function replaceMessage(database, chatId, messageId, payload, now, option
         WHERE chat_id = ? AND message_id = ?`)
         .run(serialized, checksum(serialized), messageSearchText(clean), String(clean.name || ''), now, chatId, messageId);
     if (!result.changes) throw new ChatStateError(`Message not found: ${messageId}`, 'MESSAGE_NOT_FOUND', 404);
-    insertVariant(database, chatId, messageId, serialized, now, options);
+    const variantId = insertVariant(database, chatId, messageId, serialized, now, options);
+    if (!options && !clean.is_user && !clean.is_system) {
+        commitAwards(database, { chatId, messageId, variantId, text: clean.mes, edit: true, mutationId: crypto.randomUUID(), now });
+    }
 }
 
 export function commitNarratorMessage(database, { runId, chat, messageId, mode, payload, interrupts, now }) {

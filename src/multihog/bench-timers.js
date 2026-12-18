@@ -287,7 +287,8 @@ export function captureBenchReturns(database, { chatId, tracker, mode, targetMes
             if (roll === 20 || (roll !== 1 && margin >= 10)) tier = 'CRITICAL SUCCESS';
             else if (roll === 1 || margin <= -10) tier = 'CRITICAL FAILURE';
             const early = timer.is_early === 1 && time !== null && time < timer.original_return_at;
-            result = { roll, modifier: timer.modifier, total, dc: timer.dc, tier, ...(early ? { early } : {}) };
+            const weight = timer.task.match(/^\[(routine|minor|standard|major)\]/i)?.[1]?.toLowerCase() || 'standard';
+            result = { roll, modifier: timer.modifier, total, dc: timer.dc, tier, weight, ...(early ? { early } : {}) };
             result.text = directive(timer, name, result, time - timer.benched_at);
             database.prepare(`UPDATE multihog_bench_timers SET roll_result_json = ?, status = 'PENDING_RESOLUTION',
                 updated_at = ? WHERE chat_id = ? AND id = ?`).run(JSON.stringify(result), Date.now(), chatId, timer.id);

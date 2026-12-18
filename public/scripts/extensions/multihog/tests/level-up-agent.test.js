@@ -380,7 +380,8 @@ describe('managed main prompt & reference doc isolation', () => {
             components: {
                 'global-config': {
                     value: {
-                        levelUpReferenceDocs: [
+                        progressionLibrary: [
+                            { id: 'c1', title: 'Campaign House Rules', content: 'Use fixed average HP + CON.' },
                             { id: 'd1', title: 'Homebrew Fighter', content: 'Grant Weapon Mastery at Level 3.', enabled: true },
                             { id: 'd2', title: 'Disabled Doc', content: 'DO_NOT_INJECT_DISABLED', enabled: false },
                         ],
@@ -388,9 +389,7 @@ describe('managed main prompt & reference doc isolation', () => {
                 },
                 'campaign-config': {
                     value: {
-                        campaignLevelUpReferenceDocs: [
-                            { id: 'c1', title: 'Campaign House Rules', content: 'Use fixed average HP + CON.', enabled: true },
-                        ],
+                        progressionSettings: { shared: ['d1', 'c1'] },
                     },
                 },
                 tracker: {
@@ -415,15 +414,13 @@ describe('managed main prompt & reference doc isolation', () => {
         expect(resolution.messages[0].content).toContain('Level: 4 | XP: 2,750/6,500');
         const system = payload.messages[0].content;
         const user = payload.messages[1].content;
-        expect(system).toContain('HD = character level');
-        expect(system).toContain('max HD to 3');
-        expect(system).toContain('<level_up_reference_documents>');
+        expect(system).toContain('Optional guidance in priority order');
         expect(system).toContain('Homebrew Fighter');
         expect(system).toContain('Grant Weapon Mastery at Level 3.');
         expect(system).toContain('Use fixed average HP + CON.');
         expect(system).not.toContain('DO_NOT_INJECT_DISABLED');
         expect(user).toContain('Greatsword');
-        expect(user).not.toContain('Torch');
+        expect(user).toContain('Torch');
         expect(user).toContain('I cleave the orc');
     });
 });

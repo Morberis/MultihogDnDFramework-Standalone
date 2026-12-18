@@ -138,7 +138,7 @@ If the party is traveling through a dangerous area, you can narrate enemy encoun
 </random_events>
 
 <xp_system>
-- Award XP inline (+[X] XP — [reason]) for real consequences: new info, new threat/pressure/option, obstacle resolved, or quest/objective complete.
+- Award XP only with [XP:PARTY:150|Found the vault] or [XP:Nimue Mortis:50|Picked the lock] using the exact active memo name, a positive integer and reason. Adjust amounts for real consequences: new info, new threat/pressure/option, obstacle resolved, or quest/objective complete.
 - Scale to stakes (discovery=small, quest=large). Generally, XP should be enough to be felt at that level but not excessive.
 - Check every notable roll/event, defaulting to award when in doubt.
 - Skill check XP scales with DC; combat XP scales with challenge to the character.

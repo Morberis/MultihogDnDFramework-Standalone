@@ -22,7 +22,7 @@ export function applyBenchPromptRules(prompt, mode) {
         ? 'When a party member leaves temporarily on an errand, call BenchPartyMember with their name, task, estimated duration in world hours, and DC.'
         : 'When a party member leaves temporarily on an errand, annotate the departure with *(Benched: Name — task | ETA: 6h | DC: 14)*. Choose the world-hour duration and DC for that errand.';
     const returnRule = 'Do NOT spontaneously return or unbench a benched party member. Keep them off-screen until a [BENCH RETURN DUE — MANDATORY] directive for that member. The only exception is when the player physically travels to their location to intercept them early.';
-    const rules = `<bench_rules>\n${trigger}\n${returnRule}\n</bench_rules>`;
+    const rules = `<bench_rules>\n${trigger}\nPrefix the task with [routine], [minor], [standard] or [major] according to its stakes. On return interpret the recorded outcome. The engine grants assignment XP separately.\n${returnRule}\n</bench_rules>`;
     return /<\/leaving_vs_benching>/i.test(main)
         ? main.replace(/\s*<\/leaving_vs_benching>/i, `\n${rules}\n</leaving_vs_benching>`)
         : [main, `<leaving_vs_benching>\n${rules}\n</leaving_vs_benching>`].filter(Boolean).join('\n\n');

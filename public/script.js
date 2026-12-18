@@ -200,6 +200,7 @@ import {
 } from './scripts/chat-state-client.js';
 
 import { applyExtensionSettings, cancelDebouncedMetadataSave, doDailyExtensionUpdatesCheck, extension_settings, initExtensions, loadExtensionSettings, runGenerationInterceptors } from './scripts/extensions.js';
+import { stripAwards } from './scripts/multihog/xp-awards.js';
 import { flushFirstPartyMultihogState, readFirstPartyGenerationConfiguration, readFirstPartyAgentConnection, initFirstPartyMultihog, notifyFirstPartyChatOpened, refreshFirstPartyCampaign, syncFirstPartyServerRun, maybeInterceptPendingLevelUp } from './scripts/multihog/runtime.js';
 import { COMMENT_NAME_DEFAULT, CONNECT_API_MAP, executeSlashCommandsOnChatInput, initDefaultSlashCommands, initSlashCommandAutoComplete, isExecutingCommandsFromChatInput, pauseScriptExecution, stopScriptExecution, UNIQUE_APIS } from './scripts/slash-commands.js';
 import { initMacroAutoComplete } from './scripts/autocomplete/MacroAutoComplete.js';
@@ -2250,7 +2251,8 @@ async function submitThroughServerGeneration({ text, source, mode = 'append', ta
         callerSignal?.throwIfAborted();
         if (mode === 'append' && typeof text === 'string' && text.trim()) {
             const player = readCampaignChatPlayer();
-            const hasPendingLevelUp = Boolean(readStateComponent('tracker', { chatId: identity.chatId, fields: ['pendingLevelUp'] })?.value?.pendingLevelUp);
+            const progression = readStateComponent('tracker', { chatId: identity.chatId, fields: ['pendingLevelUp', 'progressionQueue'] })?.value;
+            const hasPendingLevelUp = progression?.pendingLevelUp || progression?.progressionQueue?.length;
             if (hasPendingLevelUp) {
                 is_send_press = true;
                 deactivateSendButtons();
@@ -2453,6 +2455,7 @@ registerWorldTaskController(createManualTaskController({
  * @returns {string} Sanitized HTML string ready to assign to `innerHTML`.
  */
 export function messageFormatting(mes, ch_name, isSystem, isUser, messageId, sanitizerOverrides = {}, isReasoning = false) {
+    if (!isSystem && !isUser && typeof mes === 'string') mes = stripAwards(mes);
     if (!mes) {
         return '';
     }
