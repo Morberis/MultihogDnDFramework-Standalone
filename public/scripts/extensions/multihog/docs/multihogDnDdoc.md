@@ -233,6 +233,14 @@ The prompt is modular XML-style sections, including among others:
 | Simulation | `<narrative>`, `<world_progression>`, `<dungeon_reality_and_hidden_mapping>`, `<resting>`, `<leaving_vs_benching>`, `<relationship_tracking>` |
 | Output contract | `<state_memo>`, `<end_of_output_footer>`, `<CYOA_mode>`, various `<constraints>` |
 
+### Combat initialization and batches
+
+When combat begins, the Narrator can call `start_combat` with the encounter cast and tactical context. The Combat Initializer creates individual stat blocks and the server rolls initiative. Each combatant has a separate turn and status; party sheets remain in `[PARTY]`, enemies in `[COMBAT]`. Avoid combining multiple creatures into one stat block.
+
+Large encounters can resolve NPC turns in batches in initiative order, updating the tracker between batches and returning control at the player's turn. The server retains progress so a paused or interrupted chain can resume. Combat can end early through defeat, surrender or successful escape; incapacitated actors may need recovery or death saves. Ambiguous initiative can fall back to normal resolution.
+
+**Combat batch size** in Multihog Settings controls NPCs per batch (1–24, default 6). Smaller batches reduce the actions each model call must track; larger batches reduce calls. The combat progress banner offers **Auto / Manual** continuation and **Next batch** when paused. Manual mode is remembered per chat. Changing batch size applies to future turns. Wait for the chain to finish before expecting the player's next choices or level-up prompts.
+
 ### Combat rules the GM is taught (summary)
 
 `<combat_start>` — Declare previously-unknown NPC stats (AC, saves, HP, combat line, resistances, etc.), then roll initiative. Caster enemies list spells by level + slots at introduction (e.g. `Cantrips: Fire Bolt; Level 1 (2/2): Magic Missile, Shield`) — never a flat comma list.
@@ -419,7 +427,7 @@ Clock + last long rest. Format variants exist (12h/24h, Day N vs DD MMM YYYY). U
 
 #### `[XP]`
 
-`Level: X | XP: current/max` whenever XP or level-up is narrated.
+The memo displays level and XP; the framework accounts for awards when the Narrator's completed response commits. The Narrator can award `[XP:PARTY:150|Found the vault]` or `[XP:Name:50|Picked the lock]` using the actor's unique memo name. Valid tags are hidden in rendered prose. Plain narration alone grants no XP. Unknown or ambiguous individual names cannot receive an award.
 
 #### `[QUESTS]`
 
@@ -431,6 +439,18 @@ Narrator acceptance markers:
 - `*(Emergent Quest Active: Name)*`
 
 With Deadlines + Frustration enabled, overdue NPC quests decay giver mood via `FRUSTRATION_COEFF` (≈0.4 patient → 3.0 volatile) instead of hard auto-fail. Without Frustration, deadline expiry can auto-fail.
+
+### Character progression and Level-Up Agent
+
+Open **Progression Manager** from Multihog Settings, Character Creator, Quick Start, the character sheet, party panel or level-up window. Settings also manages the reusable document library. Guidance is optional, including **Multihog Core**. Create or select text documents, set personal guidance ahead of shared party guidance, or opt an actor out of shared guidance. With no documents selected, creation, recruitment and level-up still work from the memo and available suggestions. Documents guide AI decisions and do not enforce a character schema. Explicit memo edits and player choices take precedence.
+
+**Party XP** can be Shared (full award to each eligible member), Split (divide among eligible members), or Player only. Individual awards bypass distribution. Benched members receive no party share. Returning from a timed assignment can award level-scaled XP once, based on task weight and outcome (critical success 150%, success 100%, failure 25%, critical failure 0%). Ordinary failed checks grant no XP.
+
+Each actor has an Assisted, Automatic or Manual level-up mode. Players default to Assisted (choose or edit suggestions), companions to Automatic, and Manual allows direct allocation. The Level-Up Agent uses the current memo, selected guidance and advisory calculations; it can request a choice for a feat or attribute milestone. The banner above chat shows pending advancement and opens Progression Manager. Review or regenerate pending choices when needed. Earned levels are resolved in order, and queued advancement waits for the selected response to be accepted by continuing play or opening the flow.
+
+**Multihog Core** suggests hybrid BAB tracks, saves, HP, skill ranks, features, feats and spell slots. Features occur at level 1 and even levels, feats at 1, 3 and multiples of 3, and attribute points every 4 levels. Casting progression is independent of combat archetype. HP gains preserve damage taken; permanent CON changes account for each recorded level with a minimum 1 HP contribution. Permanent INT changes affect future skill ranks. Custom abilities and exceptions remain valid memo facts.
+
+Swipes and edits reconcile awards against the selected response. Switching back restores recorded recipients, rolls and choices without duplicate XP. If an award is removed, only advancement no longer earned is reversed. Document changes affect future advancement; explicitly regenerate pending choices to use new guidance. Use Raw View or State Tracker Direct Prompt for corrections, preserving unrelated custom facts.
 
 ### Tracker UI essentials
 
