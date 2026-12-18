@@ -1,10 +1,49 @@
 export const coreRules = {
     id: 'core', title: 'Multihog Core',
-    content: `Use these defaults only where they fit the memo. Heavy Martial d12 full Fortitude, Martial d10 full Fortitude, Skirmisher d8 moderate Reflex, Hybrid d8 moderate Fortitude/Will, Specialist d8 moderate Reflex/Will, Spellcaster d6 slow Will, Noncombatant d6 minimal Will.
-Floor level times 100%, 75%, 50% or 15% for full, moderate, slow or minimal BAB. At +8 add one attack at -5. Dual wield adds one offhand attack at -5 without ability damage unless granted. Maximum three attacks. Strong saves 2 + floor(level/2), weak floor(level/3), plus CON/DEX/WIS respectively for Fortitude/Reflex/Will.
-At level 1 maximize hit die. Add CON after each gain with minimum one HP per level. Preserve damage and rolls. Recalculate each old contribution separately for permanent CON changes. Grant a feature at level 1 and even levels, feat at 1, 3 and each multiple of 3, attribute point every fourth level. No universal attribute cap.
-Each level including first grants 2 skill ranks (Skirmisher and Noncombatant 4, Specialist 6) plus floor(INT modifier/2), minimum one. INT changes affect future ranks only. Cap invested ranks at level before bonuses.
-Casting is independent. Use 2014 Wizard, Paladin or Eldritch Knight slots only for full, half or third. No preparation or bonus slots. Full learns 4 spells and 3 cantrips at 1 then 2 spells per level. Half learns 2 spells and 2 cantrips at 2 then 1 spell per level. Third learns 2 spells and 2 cantrips at 3 then 1 spell at odd levels from 5. All gain a cantrip at 4 and 10. Preserve spells learned in play.`,
+    content: `# Multihog Core
+
+Use these defaults only where they fit the memo.
+
+**Archetypes (Hit Die / BAB / Strong Saves — all other saves are weak):**
+- Heavy Martial: d12, full, Fortitude
+- Martial: d10, full, Fortitude
+- Skirmisher: d8, moderate, Reflex
+- Hybrid: d8, moderate, Fortitude/Will
+- Specialist: d8, moderate, Reflex/Will
+- Spellcaster: d6, slow, Will
+- Noncombatant: d6, minimal, Will
+
+**BAB & Attacks:**
+- BAB = floor(level × track rate): full 100%, moderate 75%, slow 50%, minimal 15%.
+- At BAB +8, gain one extra attack at -5. Higher BAB never grants a third attack.
+- Dual wielding adds one offhand attack at -5 from base BAB, with no ability modifier to offhand damage unless granted.
+- Cap total attacks at three.
+
+**Saves:**
+- Strong = 2 + floor(level / 2); weak = floor(level / 3).
+- Add CON (Fortitude), DEX (Reflex), WIS (Will), plus applicable bonuses.
+
+**Hit Points:**
+- Level 1: maximum hit die + CON.
+- Levels 2+: fixed die average rounded up (unless another HP method is active) + CON. Minimum 1 HP gained per level.
+- Preserve existing damage taken and recorded rolls.
+- Permanent CON changes: recalculate each level's contribution separately (min 1 HP/level), or adjust max HP by (CON modifier change × level) if past rolls are not recorded.
+
+**Advancement & Skills:**
+- Feature/upgrade: level 1 and every even level.
+- General feat: level 1, 3, and every multiple of 3 (1, 3, 6, 9, 12, 15, 18).
+- Attribute point: every 4th level (4, 8, 12, 16, 20). No universal attribute cap.
+- Skill ranks per level (including level 1): 2 base (Skirmisher/Noncombatant 4, Specialist 6) + floor(INT modifier / 2), minimum 1.
+- Permanent INT changes affect future ranks only. Cap invested ranks per skill at character level before bonuses.
+
+**Spellcasting (independent of archetype):**
+- Use 2014 D&D 5e slot tables only: Wizard (full), Paladin (half), Eldritch Knight (third). No daily preparation or casting-stat bonus slots.
+- Full: 4 spells and 3 cantrips at 1, then +2 spells per level.
+- Half: 2 spells and 2 cantrips at 2, then +1 spell per level.
+- Third: 2 spells and 2 cantrips at 3, then +1 spell at odd levels from 5.
+- All casters gain +1 cantrip at levels 4 and 10. Preserve spells learned through play as additional.
+
+---`,
 };
 
 export function guidance(library = [], settings = {}, key = 'player') {
