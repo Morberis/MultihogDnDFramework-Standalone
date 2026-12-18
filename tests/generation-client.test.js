@@ -601,7 +601,7 @@ describe('browser generation subscriber', () => {
             temp_openai: 0.2, openai_max_tokens: 1200, top_p_openai: 0.8, reasoning_effort: 'low',
         });
         expect(config).toEqual({ model: 'small/model', stream: false, temperature: 0.2, max_tokens: 1200,
-            top_p: 0.8, reasoning: { effort: 'low', exclude: false } });
+            reasoning: { effort: 'low', exclude: false } });
 
         const requests = [];
         const fetchImpl = async (url, init) => {

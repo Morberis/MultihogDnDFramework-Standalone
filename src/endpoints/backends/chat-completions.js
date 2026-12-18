@@ -13,6 +13,7 @@ import {
     supportsResponsesApiFormat,
 } from '../../../public/scripts/multihog/api-format.js';
 import { mergeExtraRequestParams } from '../../../public/scripts/multihog/extra-request-params.js';
+import { sanitizeOutboundTopP } from '../../../public/scripts/multihog/top-p.js';
 import {
     buildResponsesRequestBody,
     createResponsesStreamDecoder,
@@ -338,6 +339,7 @@ async function sendClaudeRequest(request, response) {
             betaHeaders.push('extended-cache-ttl-2025-04-11');
         }
 
+        sanitizeOutboundTopP(requestBody, { reasoningEffort: request.body.reasoning_effort });
         if (isLimitedSampling) {
             if (requestBody.top_p < 1) {
                 delete requestBody.temperature;
@@ -403,6 +405,7 @@ async function sendClaudeRequest(request, response) {
             requestBody.output_config.effort = request.body.verbosity;
         }
 
+        sanitizeOutboundTopP(requestBody, { reasoningEffort });
         if (betaHeaders.length) {
             additionalHeaders['anthropic-beta'] = betaHeaders.join(',');
         }
@@ -511,6 +514,7 @@ async function sendMakerSuiteRequest(request, response) {
         responseMimeType: responseMimeType,
         responseSchema: responseSchema,
     };
+    sanitizeOutboundTopP(generationConfig, { key: 'topP', reasoningEffort: request.body.reasoning_effort });
 
     function getGeminiBody() {
         // #region UGLY MODEL LISTS AREA
@@ -836,6 +840,7 @@ async function sendAI21Request(request, response) {
         tools: request.body.tools,
         ...bodyParams,
     };
+    sanitizeOutboundTopP(body, { reasoningEffort: body.reasoning_effort ?? request.body.reasoning_effort });
     const options = {
         method: 'POST',
         headers: {
@@ -908,6 +913,7 @@ async function sendMistralAIRequest(request, response) {
             'safe_prompt': request.body.safe_prompt,
             'stop': Array.isArray(request.body.stop) && request.body.stop.length > 0 ? request.body.stop : undefined,
         };
+        sanitizeOutboundTopP(requestBody, { reasoningEffort: request.body.reasoning_effort });
 
         if (Array.isArray(request.body.tools) && request.body.tools.length > 0) {
             requestBody['tools'] = request.body.tools;
@@ -1009,6 +1015,7 @@ async function sendCohereRequest(request, response) {
             documents: [],
             tools: tools,
         };
+        sanitizeOutboundTopP(requestBody, { key: 'p', reasoningEffort: request.body.reasoning_effort });
 
         const canDoSafetyMode = String(request.body.model).endsWith('08-2024');
         if (canDoSafetyMode) {
@@ -1139,6 +1146,7 @@ async function sendDeepSeekRequest(request, response) {
             'thinking': { type: request.body.include_reasoning ? 'enabled' : 'disabled' },
             ...bodyParams,
         };
+        sanitizeOutboundTopP(requestBody, { reasoningEffort: requestBody.reasoning_effort ?? request.body.reasoning_effort });
 
         const config = {
             method: 'POST',
@@ -1238,6 +1246,7 @@ async function sendXaiRequest(request, response) {
             'top_p': request.body.top_p,
             ...bodyParams,
         };
+        sanitizeOutboundTopP(requestBody, { reasoningEffort: requestBody.reasoning_effort ?? request.body.reasoning_effort });
 
         const config = {
             method: 'POST',
@@ -1335,6 +1344,7 @@ async function sendAimlapiRequest(request, response) {
             'top_p': request.body.top_p,
             ...bodyParams,
         };
+        sanitizeOutboundTopP(requestBody, { reasoningEffort: requestBody.reasoning_effort ?? request.body.reasoning_effort });
 
         const config = {
             method: 'POST',
@@ -1446,6 +1456,7 @@ async function sendElectronHubRequest(request, response) {
             'top_k': request.body.top_k,
             ...bodyParams,
         };
+        sanitizeOutboundTopP(requestBody, { reasoningEffort: requestBody.reasoning_effort ?? request.body.reasoning_effort });
 
         const config = {
             method: 'POST',
@@ -1540,6 +1551,7 @@ async function sendChutesRequest(request, response) {
             'reasoning_effort': request.body.reasoning_effort,
             ...bodyParams,
         };
+        sanitizeOutboundTopP(requestBody, { reasoningEffort: requestBody.reasoning_effort ?? request.body.reasoning_effort });
 
         const config = {
             method: 'POST',
@@ -1621,6 +1633,7 @@ async function sendMinimaxRequest(request, response) {
             'stop': request.body.stop,
             ...bodyParams,
         };
+        sanitizeOutboundTopP(requestBody, { reasoningEffort: requestBody.reasoning_effort ?? request.body.reasoning_effort });
 
         const config = {
             method: 'POST',
@@ -2186,14 +2199,14 @@ export async function sendResponsesBackendRequest(request, response, { apiUrl, a
         excludeKeysByYaml(responsesBody, request.body.custom_exclude_body);
     }
     const hasResponsesStructuredOutput = Boolean(bodyParams.response_format || request.body.json_schema || responsesBody.text?.format);
-    const finalResponsesBody = mergeExtraRequestParams(responsesBody, request.body.extra_request_params, {
+    const finalResponsesBody = sanitizeOutboundTopP(mergeExtraRequestParams(responsesBody, request.body.extra_request_params, {
         protectResponseFormat: hasResponsesStructuredOutput,
         additionalReservedKeys: [
             'input',
             'instructions',
             ...(hasResponsesStructuredOutput ? ['text'] : []),
         ],
-    });
+    }));
     delete finalResponsesBody.responses_item_order;
 
     const controller = new AbortController();
@@ -2804,9 +2817,9 @@ export async function handleChatCompletionsGenerate(request, response, { fetchIm
         if (request.body.chat_completion_source === CHAT_COMPLETION_SOURCES.CUSTOM) {
             excludeKeysByYaml(baseRequestBody, request.body.custom_exclude_body);
         }
-        const requestBody = mergeExtraRequestParams(baseRequestBody, request.body.extra_request_params, {
+        const requestBody = sanitizeOutboundTopP(mergeExtraRequestParams(baseRequestBody, request.body.extra_request_params, {
             protectResponseFormat: Boolean(baseRequestBody.response_format || request.body.json_schema),
-        });
+        }));
         delete requestBody.responses_item_order;
 
         /** @type {import('node-fetch').RequestInit} */

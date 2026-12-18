@@ -1,3 +1,4 @@
+import { normalizeTopP, sanitizeOutboundTopP } from './multihog/top-p.js';
 import {
     abortStatusCheck,
     eventSource,
@@ -144,7 +145,7 @@ const KOBOLDCPP_ORDER = [6, 0, 1, 3, 4, 2, 5];
 export const textgenerationwebui_settings = {
     temp: 0.7,
     temperature_last: true,
-    top_p: 0.5,
+    top_p: null,
     top_k: 40,
     top_a: 0,
     tfs: 1,
@@ -1656,7 +1657,12 @@ export function createTextGenGenerationData(settings, model, finalPrompt = null,
     }
 
     if (settings.type === HUGGINGFACE) {
-        params.top_p = Math.min(Math.max(Number(params.top_p), 0.0), 0.999);
+        const hfTopP = normalizeTopP(params.top_p);
+        if (hfTopP !== undefined) {
+            params.top_p = Math.min(Math.max(hfTopP, 0.0), 0.999);
+        } else {
+            delete params.top_p;
+        }
         params.stop = Array.isArray(params.stop) ? params.stop.slice(0, 4) : [];
         nonAphroditeParams.seed = settings.seed >= 0 ? settings.seed : Math.floor(Math.random() * Math.pow(2, 32));
     }
@@ -1731,6 +1737,7 @@ export function createTextGenGenerationData(settings, model, finalPrompt = null,
             delete params.guided_json;
         }
     }
+    sanitizeOutboundTopP(params);
     return params;
 }
 
@@ -1738,5 +1745,6 @@ export async function getTextGenGenerationData(finalPrompt, maxTokens, isImperso
     const model = getTextGenModel(textgenerationwebui_settings);
     const params = createTextGenGenerationData(textgenerationwebui_settings, model, finalPrompt, maxTokens, isImpersonate, isContinue, type);
     await eventSource.emit(event_types.TEXT_COMPLETION_SETTINGS_READY, params);
+    sanitizeOutboundTopP(params);
     return params;
 }

@@ -9,6 +9,7 @@ import { API_FORMAT_FIELDS, OPENAI_API_FORMATS, normalizeApiFormat, readApiForma
 import { getCompletionMediaSupport } from './multihog/completion-media.js';
 import { CHAT_COMPLETION_ORDER_ID, LEGACY_PROMPT_PRESET_DEFAULTS, formatLegacyField, legacyPromptText } from './multihog/sillytavern-legacy-prompts.js';
 import { bindExtraRequestParamsControl, validateExtraRequestParamsControl } from './multihog/extra-request-params-ui.js';
+import { normalizeTopP, sanitizeOutboundTopP } from './multihog/top-p.js';
 
 import {
     abortStatusCheck,
@@ -316,7 +317,7 @@ const default_settings = {
     temp_openai: 1.0,
     freq_pen_openai: 0,
     pres_pen_openai: 0,
-    top_p_openai: 1.0,
+    top_p_openai: null,
     top_k_openai: 0,
     min_p_openai: 0,
     top_a_openai: 0,
@@ -2382,7 +2383,6 @@ export async function createGenerationParameters(settings, model, type, messages
         'temperature': Number(settings.temp_openai),
         'frequency_penalty': Number(settings.freq_pen_openai),
         'presence_penalty': Number(settings.pres_pen_openai),
-        'top_p': Number(settings.top_p_openai),
         'max_tokens': settings.openai_max_tokens,
         'stream': stream,
         'stop': getCustomStoppingStrings(openai_max_stop_strings),
@@ -2396,6 +2396,11 @@ export async function createGenerationParameters(settings, model, type, messages
         'custom_prompt_post_processing': settings.custom_prompt_post_processing,
         'verbosity': getVerbosity(settings),
     };
+
+    const initialTopP = normalizeTopP(settings.top_p_openai);
+    if (initialTopP !== undefined) {
+        generate_data.top_p = initialTopP;
+    }
 
     const apiFormat = readApiFormat(settings, settings.chat_completion_source);
     if (apiFormat === OPENAI_API_FORMATS.RESPONSES) {
@@ -2487,8 +2492,10 @@ export async function createGenerationParameters(settings, model, type, messages
     }
 
     if (settings.chat_completion_source === chat_completion_sources.COHERE) {
-        // Clamp to 0.01 -> 0.99
-        generate_data.top_p = Math.min(Math.max(Number(settings.top_p_openai), 0.01), 0.99);
+        const cohereTopP = normalizeTopP(settings.top_p_openai);
+        if (cohereTopP !== undefined) {
+            generate_data.top_p = Math.min(Math.max(cohereTopP, 0.01), 0.99);
+        }
         generate_data.top_k = Number(settings.top_k_openai);
         // Clamp to 0 -> 1
         generate_data.frequency_penalty = Math.min(Math.max(Number(settings.freq_pen_openai), 0), 1);
@@ -2505,7 +2512,10 @@ export async function createGenerationParameters(settings, model, type, messages
 
     // https://api-docs.deepseek.com/api/create-chat-completion
     if (settings.chat_completion_source === chat_completion_sources.DEEPSEEK) {
-        generate_data.top_p = generate_data.top_p || Number.EPSILON;
+        const deepseekTopP = normalizeTopP(settings.top_p_openai);
+        if (deepseekTopP !== undefined) {
+            generate_data.top_p = deepseekTopP || Number.EPSILON;
+        }
     }
 
     if (settings.chat_completion_source === chat_completion_sources.XAI) {
@@ -2543,7 +2553,10 @@ export async function createGenerationParameters(settings, model, type, messages
 
     // https://docs.z.ai/api-reference/llm/chat-completion
     if (settings.chat_completion_source === chat_completion_sources.ZAI) {
-        generate_data.top_p = generate_data.top_p || 0.01;
+        const zaiTopP = normalizeTopP(settings.top_p_openai);
+        if (zaiTopP !== undefined) {
+            generate_data.top_p = zaiTopP || 0.01;
+        }
         generate_data.stop = getCustomStoppingStrings(1);
         generate_data.zai_endpoint = settings.zai_endpoint || ZAI_ENDPOINT.COMMON;
         delete generate_data.presence_penalty;
@@ -2570,7 +2583,10 @@ export async function createGenerationParameters(settings, model, type, messages
         generate_data.workers_ai_account_id = settings.workers_ai_account_id;
         generate_data.top_k = settings.top_k_openai > 0 ? Math.min(Number(settings.top_k_openai), 50) : undefined;
         generate_data.repetition_penalty = Number(settings.repetition_penalty_openai);
-        generate_data.top_p = Math.max(Number(settings.top_p_openai), 0.001);
+        const workersTopP = normalizeTopP(settings.top_p_openai);
+        if (workersTopP !== undefined) {
+            generate_data.top_p = Math.max(workersTopP, 0.001);
+        }
     }
 
     // https://docs.nano-gpt.com/api-reference/endpoint/chat-completion#temperature-&-nucleus
@@ -2655,6 +2671,8 @@ export async function createGenerationParameters(settings, model, type, messages
         generate_data.extra_request_params = settings.extraRequestParams;
     }
 
+    sanitizeOutboundTopP(generate_data);
+
     return { generate_data, stream };
 }
 
@@ -2676,6 +2694,7 @@ async function sendOpenAIRequest(type, messages, signal, { jsonSchema = null } =
     const model = getChatCompletionModel(oai_settings);
     const { generate_data, stream } = await createGenerationParameters(oai_settings, model, type, messages, { jsonSchema });
     await eventSource.emit(event_types.CHAT_COMPLETION_SETTINGS_READY, generate_data);
+    sanitizeOutboundTopP(generate_data);
 
     const generate_url = '/api/backends/chat-completions/generate';
     const response = await fetch(generate_url, {
@@ -5178,12 +5197,6 @@ export function initOpenAI() {
     $('#pres_pen_openai').on('input', function () {
         oai_settings.pres_pen_openai = Number($(this).val());
         $('#pres_pen_counter_openai').val(Number($(this).val()).toFixed(2));
-        saveSettingsDebounced();
-    });
-
-    $('#top_p_openai').on('input', function () {
-        oai_settings.top_p_openai = Number($(this).val());
-        $('#top_p_counter_openai').val(Number($(this).val()).toFixed(2));
         saveSettingsDebounced();
     });
 

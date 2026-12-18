@@ -19,6 +19,7 @@
  */
 
 import { MultihogStateError } from './multihog/errors.js';
+import { resolveOutboundTopP, sanitizeOutboundTopP } from '../public/scripts/multihog/top-p.js';
 import {
     TOOL_REASONING_MODES,
     findEligibleReasoningMessageIndices,
@@ -572,13 +573,17 @@ export function buildResponsesRequestBody({
         ? Boolean(includeReasoning)
         : reasoningObj.exclude === undefined ? false : reasoningObj.exclude !== true;
 
+    const resolvedTopP = resolveOutboundTopP(topP, {
+        reasoningEffort: resolvedOpenAIEffort || rawEffort,
+        reasoning: reasoningObj,
+    });
     if (normalizedProvider === 'openai') {
         if (!isOpenAINoSamplingModel(model, resolvedOpenAIEffort)) {
             if (temperature != null && Number.isFinite(Number(temperature))) {
                 body.temperature = Number(temperature);
             }
-            if (topP != null && Number.isFinite(Number(topP)) && Number(topP) >= 0) {
-                body.top_p = Math.min(Number(topP), 1);
+            if (resolvedTopP !== undefined) {
+                body.top_p = resolvedTopP;
             }
         }
         if (isOpenAIReasoningModel(model)) {
@@ -601,8 +606,8 @@ export function buildResponsesRequestBody({
         if (temperature != null && Number.isFinite(Number(temperature))) {
             body.temperature = Number(temperature);
         }
-        if (topP != null && Number.isFinite(Number(topP)) && Number(topP) >= 0) {
-            body.top_p = Math.min(Number(topP), 1);
+        if (resolvedTopP !== undefined) {
+            body.top_p = resolvedTopP;
         }
         if (topK != null && Number.isFinite(Number(topK)) && Number(topK) > 0) {
             body.top_k = Number(topK);
@@ -633,8 +638,8 @@ export function buildResponsesRequestBody({
         if (temperature != null && Number.isFinite(Number(temperature))) {
             body.temperature = Number(temperature);
         }
-        if (topP != null && Number.isFinite(Number(topP)) && Number(topP) >= 0) {
-            body.top_p = Math.min(Number(topP), 1);
+        if (resolvedTopP !== undefined) {
+            body.top_p = resolvedTopP;
         }
         if (rawEffort && rawEffort !== 'auto') {
             const effort = rawEffort === 'min' ? 'minimal' : rawEffort;
@@ -665,6 +670,7 @@ export function buildResponsesRequestBody({
         }
     }
 
+    sanitizeOutboundTopP(body, { reasoningEffort: resolvedOpenAIEffort || rawEffort, reasoning: reasoningObj });
     return body;
 }
 

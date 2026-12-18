@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import express from 'express';
+import { sanitizeOutboundTopP } from '../../../public/scripts/multihog/top-p.js';
 import fetch from 'node-fetch';
 
 import { forwardFetchResponse, delay } from '../../util.js';
@@ -75,6 +76,7 @@ router.post('/generate', async function (request, response_generate) {
             grammar: request.body.grammar,
             sampler_seed: request.body.sampler_seed,
         };
+        sanitizeOutboundTopP(this_settings);
         if (request.body.stop_sequence) {
             this_settings.stop_sequence = request.body.stop_sequence;
         }

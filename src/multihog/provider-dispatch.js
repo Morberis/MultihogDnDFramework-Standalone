@@ -29,6 +29,7 @@ import {
     shouldCaptureChatReasoningContinuity,
 } from '../chat-reasoning-replay.js';
 import { mergeExtraRequestParams } from '../../public/scripts/multihog/extra-request-params.js';
+import { resolveOutboundTopP, sanitizeOutboundTopP } from '../../public/scripts/multihog/top-p.js';
 
 const PROVIDER_CHAT_URLS = Object.freeze({
     openai: 'https://api.openai.com/v1/chat/completions',
@@ -252,14 +253,14 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
         });
         const baseBody = provider === 'openai' ? filterOpenAIRequestBody(body, OPENAI_RESPONSES_REQUEST_FIELDS) : body;
         const hasStructuredOutput = Boolean(responseFormat || config.response_format || baseBody.text?.format);
-        const finalBody = mergeExtraRequestParams(baseBody, config.extraRequestParams, {
+        const finalBody = sanitizeOutboundTopP(mergeExtraRequestParams(baseBody, config.extraRequestParams, {
             protectResponseFormat: hasStructuredOutput,
             additionalReservedKeys: [
                 'input',
                 'instructions',
                 ...(hasStructuredOutput ? ['text'] : []),
             ],
-        });
+        }));
         return {
             url,
             headers,
@@ -294,11 +295,13 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
     if (responseFormat) body.response_format = responseFormat;
     else if (config.response_format) body.response_format = config.response_format;
     if (config.provider) body.provider = config.provider;
-    for (const key of ['presence_penalty', 'frequency_penalty', 'top_p', 'min_p', 'top_a', 'repetition_penalty']) {
+    const reasoning = normalizeProviderReasoning(config.reasoning);
+    for (const key of ['presence_penalty', 'frequency_penalty', 'min_p', 'top_a', 'repetition_penalty']) {
         if (config[key] != null && Number.isFinite(Number(config[key]))) body[key] = Number(config[key]);
     }
+    const topP = resolveOutboundTopP(config.top_p, { reasoning });
+    if (topP !== undefined) body.top_p = topP;
     if (topK != null && Number.isFinite(Number(topK))) body.top_k = Number(topK);
-    const reasoning = normalizeProviderReasoning(config.reasoning);
     if (provider === 'openrouter') {
         body.reasoning = Object.keys(reasoning).length
             ? reasoning
@@ -310,9 +313,9 @@ export function buildProviderRequest({ profile, secrets = {}, messages, tools = 
     if (body.stream && provider === 'openai') body.stream_options = { include_usage: true };
     const baseBody = provider === 'openai' ? filterOpenAIRequestBody(body, OPENAI_CHAT_REQUEST_FIELDS) : body;
     const hasStructuredOutput = Boolean(responseFormat || config.response_format);
-    const finalBody = mergeExtraRequestParams(baseBody, config.extraRequestParams, {
+    const finalBody = sanitizeOutboundTopP(mergeExtraRequestParams(baseBody, config.extraRequestParams, {
         protectResponseFormat: hasStructuredOutput,
-    });
+    }));
     return {
         url,
         headers,

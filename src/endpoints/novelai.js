@@ -3,6 +3,7 @@ import { Buffer } from 'node:buffer';
 
 import fetch from 'node-fetch';
 import express from 'express';
+import { sanitizeOutboundTopP } from '../../public/scripts/multihog/top-p.js';
 
 import { readSecret, SECRET_KEYS } from './secrets.js';
 import { readAllChunks, extractFileFromZipBuffer, forwardFetchResponse } from '../util.js';
@@ -243,6 +244,7 @@ router.post('/generate', async function (req, res) {
             'math1_quad_entropy_scale': req.body.math1_quad_entropy_scale,
         },
     };
+    sanitizeOutboundTopP(data.parameters, { reasoningEffort: req.body.reasoning_effort });
 
     // Tells the model to stop generation at '>'
     if ('theme_textadventure' === req.body.prefix) {

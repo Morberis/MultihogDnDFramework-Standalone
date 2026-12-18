@@ -5,6 +5,7 @@ import { isCombatMemoActive } from './multihog/combat-state.js';
 import { readCompletionModel } from './multihog/completion-model.js';
 import { OPENAI_API_FORMATS, normalizeApiFormat, readApiFormat, resolveCustomEndpointUrl, supportsResponsesApiFormat } from './multihog/api-format.js';
 import { getCompletionMediaSupport } from './multihog/completion-media.js';
+import { normalizeTopP } from './multihog/top-p.js';
 import { flushNativeSettingsSource } from './native-settings-source.js';
 
 const TERMINAL_STATUSES = new Set(['finalized', 'failed', 'aborted', 'barrier_failed']);
@@ -209,15 +210,26 @@ export function buildGenerationProfileDraft(connection = {}) {
     };
     for (const [target, sourceKey] of Object.entries(samplerFields)) {
         const value = settings[sourceKey];
-        if (value != null && Number.isFinite(Number(value))) config[target] = Number(value);
+        if (target === 'top_p') {
+            const topP = normalizeTopP(value);
+            if (topP !== undefined) config.top_p = topP;
+            continue;
+        }
+        if (value != null && !(typeof value === 'string' && value.trim() === '') && Number.isFinite(Number(value))) {
+            config[target] = Number(value);
+        }
     }
     const rawExtraRequestParams = connection.extraRequestParams ?? settings.extraRequestParams;
     if (typeof rawExtraRequestParams === 'string' && rawExtraRequestParams.trim()) {
         config.extraRequestParams = rawExtraRequestParams;
     }
     const effort = normalizeServerReasoningEffort(settings.reasoning_effort, settings.max_reasoning_effort);
-    if (effort) config.reasoning = { effort, exclude: false };
-    else config.includeReasoning = true;
+    if (effort) {
+        config.reasoning = { effort, exclude: false };
+        if (effort !== 'none') delete config.top_p;
+    } else {
+        config.includeReasoning = true;
+    }
     const toolReasoningMode = normalizeServerToolReasoningMode(settings.tool_reasoning_mode);
     if (toolReasoningMode !== 'disabled') {
         config.toolReasoningMode = toolReasoningMode;
@@ -511,7 +523,8 @@ export async function resolveUtilityGenerationProfile({
 
 function numericSetting(source, key) {
     const value = source?.[key];
-    return value != null && Number.isFinite(Number(value)) ? Number(value) : undefined;
+    if (value == null || (typeof value === 'string' && value.trim() === '')) return undefined;
+    return Number.isFinite(Number(value)) ? Number(value) : undefined;
 }
 
 const SERVER_REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
@@ -573,6 +586,14 @@ export function applyCompletionPreset(baseConfig = {}, preset = {}) {
         top_a: 'top_a_openai', repetition_penalty: 'repetition_penalty_openai',
     };
     for (const [target, source] of Object.entries(fields)) {
+        if (target === 'top_p') {
+            if (Object.hasOwn(preset, source)) {
+                const topP = normalizeTopP(preset[source]);
+                if (topP !== undefined) config.top_p = topP;
+                else delete config.top_p;
+            }
+            continue;
+        }
         const value = numericSetting(preset, source);
         if (value !== undefined) config[target] = value;
     }
@@ -591,6 +612,9 @@ export function applyCompletionPreset(baseConfig = {}, preset = {}) {
     if (config.reasoning) {
         config.reasoning.exclude = false;
         delete config.includeReasoning;
+        if (config.reasoning.effort && config.reasoning.effort !== 'none') {
+            delete config.top_p;
+        }
     } else {
         config.includeReasoning = true;
     }

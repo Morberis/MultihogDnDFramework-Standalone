@@ -345,7 +345,7 @@ export class ByafParser {
                     model: scenario?.model ?? '',
                     temperature: scenario?.temperature ?? 1.2,
                     top_k: scenario?.topK ?? 40,
-                    top_p: scenario?.topP ?? 0.9,
+                    top_p: scenario?.topP ?? null,
                     min_p: scenario?.minP ?? 0.1,
                     min_p_enabled: scenario?.minPEnabled ?? true,
                     repeat_penalty: scenario?.repeatPenalty ?? 1.05,

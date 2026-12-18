@@ -1,3 +1,4 @@
+import { sanitizeOutboundTopP } from './multihog/top-p.js';
 import {
     abortStatusCheck,
     event_types,
@@ -42,7 +43,7 @@ export const nai_settings = {
     repetition_penalty_presence: 0.005,
     tail_free_sampling: 0.975,
     top_k: 10,
-    top_p: 0.75,
+    top_p: null,
     top_a: 0.08,
     typical_p: 0.975,
     min_p: 0,
@@ -281,8 +282,8 @@ function loadNovelSettingsUi(ui_settings) {
     $('#tail_free_sampling_counter_novel').val(Number(ui_settings.tail_free_sampling).toFixed(3));
     $('#top_k_novel').val(ui_settings.top_k);
     $('#top_k_counter_novel').val(Number(ui_settings.top_k).toFixed(0));
-    $('#top_p_novel').val(ui_settings.top_p);
-    $('#top_p_counter_novel').val(Number(ui_settings.top_p).toFixed(3));
+    $('#top_p_novel').val(ui_settings.top_p ?? '');
+    $('#top_p_counter_novel').val(ui_settings.top_p != null && Number.isFinite(Number(ui_settings.top_p)) ? Number(ui_settings.top_p).toFixed(3) : '');
     $('#top_a_novel').val(ui_settings.top_a);
     $('#top_a_counter_novel').val(Number(ui_settings.top_a).toFixed(3));
     $('#typical_p_novel').val(ui_settings.typical_p);
@@ -567,7 +568,7 @@ export function getNovelGenerationData(finalPrompt, settings, maxLength, isImper
 
     const adjustedMaxLength = (isKayra || isErato) ? getNovelMaxResponseTokens() : maximum_output_length;
 
-    return {
+    const data = {
         'input': finalPrompt,
         'model': nai_settings.model_novel,
         'use_string': true,
@@ -581,7 +582,6 @@ export function getNovelGenerationData(finalPrompt, settings, maxLength, isImper
         'repetition_penalty_frequency': Number(nai_settings.repetition_penalty_frequency),
         'repetition_penalty_presence': Number(nai_settings.repetition_penalty_presence),
         'top_a': Number(nai_settings.top_a),
-        'top_p': Number(nai_settings.top_p),
         'top_k': Number(nai_settings.top_k),
         'min_p': Number(nai_settings.min_p),
         'math1_temp': Number(nai_settings.math1_temp),
@@ -600,6 +600,11 @@ export function getNovelGenerationData(finalPrompt, settings, maxLength, isImper
         'prefix': prefix,
         'order': nai_settings.order || settings.order || default_order,
     };
+    if (nai_settings.top_p != null) {
+        data.top_p = Number(nai_settings.top_p);
+        sanitizeOutboundTopP(data);
+    }
+    return data;
 }
 
 // Check if the prefix needs to be overridden to use instruct mode

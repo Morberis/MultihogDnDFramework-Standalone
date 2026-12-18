@@ -367,7 +367,7 @@
         "temp_openai": 1.0,
         "freq_pen_openai": 0,
         "pres_pen_openai": 0,
-        "top_p_openai": 1,
+        "top_p_openai": null,
         "top_k_openai": 0,
         "openai_max_context": 100000,
         "openai_max_tokens": 20000,

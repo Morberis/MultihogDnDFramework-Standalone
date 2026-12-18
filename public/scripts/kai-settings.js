@@ -1,3 +1,4 @@
+import { sanitizeOutboundTopP } from './multihog/top-p.js';
 import {
     getRequestHeaders,
     saveSettingsDebounced,
@@ -25,7 +26,7 @@ export const kai_settings = {
     temp: 1,
     rep_pen: 1,
     rep_pen_range: 0,
-    top_p: 1,
+    top_p: null,
     min_p: 0,
     top_a: 1,
     top_k: 0,
@@ -195,6 +196,7 @@ export function getKoboldGenerationData(finalPrompt, settings, maxLength, maxCon
         sampler_seed: kai_settings.seed >= 0 ? kai_settings.seed : undefined,
         api_server: kai_settings.api_server,
     };
+    sanitizeOutboundTopP(generate_data);
     return generate_data;
 }
 

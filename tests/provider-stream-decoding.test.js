@@ -76,10 +76,11 @@ test('provider requests preserve snapshotted sampler policy', () => {
         secrets: { apiKey: 'secret' }, messages: [],
     });
     expect(request.body).toMatchObject({
-        model: 'test/model', temperature: 0.2, max_tokens: 1200, top_p: 0.8,
+        model: 'test/model', temperature: 0.2, max_tokens: 1200,
         min_p: 0.03, repetition_penalty: 1.1, presence_penalty: 0.1, frequency_penalty: 0.2,
         reasoning: { effort: 'medium', exclude: false },
     });
+    expect(request.body).not.toHaveProperty('top_p');
     expect(request.body).not.toHaveProperty('top_k');
 });
 
@@ -398,9 +399,11 @@ test.each(Object.entries(PROVIDER_CHAT_URLS).flatMap(([provider, endpoint]) =>
     expect(received.url).toBe(endpoint || 'https://custom.test/v1/chat/completions');
     expect(received.headers.Authorization).toBe('Bearer test-key');
     expect(received.body).toMatchObject({ model: 'test/model', stream, messages: input.messages,
-        temperature: 0.3, top_p: 0.8,
+        temperature: 0.3,
+        ...(provider === 'openrouter' ? {} : { top_p: 0.8 }),
         [provider === 'openai' ? 'max_completion_tokens' : 'max_tokens']: 400,
         tools: input.tools, response_format: input.responseFormat });
+    if (provider === 'openrouter') expect(received.body).not.toHaveProperty('top_p');
     expect(received.body).not.toHaveProperty('seed');
     if (provider === 'openrouter') expect(received.body).toMatchObject({ provider: input.profile.config.provider,
         reasoning: { effort: 'medium', exclude: false } });
