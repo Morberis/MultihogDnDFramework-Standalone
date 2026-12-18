@@ -664,6 +664,39 @@ describe('server-owned Level-Up Agent pipeline', () => {
         expect(claimedImage?.id).toBe(queuedImage.jobId);
     });
 
+    test('defers Map Architect jobs while Level-Up work is active and runs them right after', async () => {
+        const claimedKinds = [];
+        let pendingLevelUp = true;
+        const fakeRepository = {
+            hasPendingLevelUpWork: () => pendingLevelUp,
+            images: { claim: () => null },
+            claimNextJob: ({ kinds }) => {
+                claimedKinds.push(...kinds);
+                if (kinds.includes('map-architect')) {
+                    return { id: 'job-arch-1', runId: 'run-arch-1', kind: 'map-architect', leaseToken: 'lease-1', attempts: 1 };
+                }
+                return null;
+            },
+            claimNextUtilityRun: () => null,
+        };
+        const coordinator = new GenerationCoordinator(fakeRepository, {
+            chats: {},
+            directories: {},
+            provider: { async *dispatch() {} },
+        });
+        coordinator.runOnce();
+        expect(claimedKinds).not.toContain('map-architect');
+
+        pendingLevelUp = false;
+        const seenAfter = [];
+        fakeRepository.claimNextJob = ({ kinds }) => {
+            seenAfter.push(...kinds);
+            return null;
+        };
+        coordinator.runOnce();
+        expect(seenAfter).toContain('map-architect');
+    });
+
     test('excludes multihogLevelUp messages from Narrator prompt snapshot messages', () => {
         const composed = composeNarratorMessages({
             narrator: { main: 'Main prompt' },

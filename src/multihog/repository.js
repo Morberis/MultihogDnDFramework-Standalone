@@ -321,6 +321,7 @@ export class MultihogRepository {
     constructor(userRoot, options = {}) {
         this.userRoot = userRoot;
         this.companionStreams = new Map();
+        this.levelUpStreams = new Map();
         this.testHooks = options.testHooks || {};
         this.memoHistoryRetentionBytes = options.memoHistoryRetentionBytes ?? HISTORY_RETENTION_BYTES;
         if (!Number.isSafeInteger(this.memoHistoryRetentionBytes) || this.memoHistoryRetentionBytes < 0
@@ -2288,7 +2289,36 @@ export class MultihogRepository {
         } else {
             this.companionStreams.delete(row.id);
         }
+        if (row.caller_id === 'level-up-agent') {
+            const stream = this.readLevelUpStream(row.id);
+            if (stream) run.stream = stream;
+        }
         return run;
+    }
+
+    publishLevelUpStream({ runId, leaseToken, source = 'state_tracker', attemptId, text }) {
+        const chunk = String(text || '');
+        if (!chunk) return;
+        const row = this.database.prepare('SELECT caller_id, status, lease_token, attempt_count FROM multihog_utility_runs WHERE id = ?')
+            .get(String(runId || ''));
+        if (row?.caller_id !== 'level-up-agent' || row.status !== 'running' || row.lease_token !== leaseToken) return;
+        const key = String(runId);
+        const resolvedAttemptId = String(attemptId || `${key}:${Number(row.attempt_count || 1)}`);
+        const previous = this.levelUpStreams.get(key);
+        const sameAttempt = previous?.attemptId === resolvedAttemptId;
+        const limit = 32_768;
+        this.levelUpStreams.delete(key);
+        this.levelUpStreams.set(key, {
+            source,
+            attemptId: resolvedAttemptId,
+            end: (sameAttempt ? previous.end : 0) + chunk.length,
+            text: ((sameAttempt ? previous.text : '') + chunk).slice(-limit),
+        });
+        while (this.levelUpStreams.size > 16) this.levelUpStreams.delete(this.levelUpStreams.keys().next().value);
+    }
+
+    readLevelUpStream(runId) {
+        return this.levelUpStreams.get(String(runId || '')) || null;
     }
 
     publishCompanionStream({ runId, leaseToken, content, reasoning = false }) {

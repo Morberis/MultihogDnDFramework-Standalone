@@ -820,6 +820,7 @@ describe('Reference Docs UI & Pending Level-Up Banner DOM', () => {
             expect(workingBanner.classList.contains('is-working')).toBe(true);
             expect(workingBanner.querySelector('.rt-pending-levelup-text').textContent).toContain('Level-Up Agent is working');
             expect(workingBanner.querySelector('.rt-pending-levelup-dismiss').hidden).toBe(true);
+            expect(workingBanner.querySelector('.rt-pending-levelup-stop').hidden).toBe(true);
 
             // Finalization fires trigger handler without re-firing detected handler.
             syncServerGenerationProgress({
@@ -909,5 +910,76 @@ describe('Reference Docs UI & Pending Level-Up Banner DOM', () => {
         btn1.click();
         expect(submitted).toHaveLength(1);
         expect(inactiveClicks).toHaveLength(1);
+    });
+
+    it('lets the player stop an active Level-Up agent mid-output and feeds its token stream to State Tracker Terminal', async () => {
+        clearLevelUpWorkingState();
+        const { root } = createDomHarness();
+        const dispatched = [];
+        const previousDocument = globalThis.document;
+        globalThis.document = Object.assign(root, {
+            dispatchEvent: (event) => {
+                dispatched.push({ type: event.type, detail: event.detail });
+                return true;
+            },
+        });
+        const unregister = registerLevelUpChatBridge({
+            onBannerStateChanged: () => syncPendingLevelUpBanner(root),
+        });
+
+        let observedSignal = null;
+        let resolveRun = null;
+        mocks.runUtility.mockImplementationOnce(async ({ signal, onRun }) => {
+            observedSignal = signal;
+            onRun?.({
+                id: 'util-lvl-stream-1',
+                attempts: 1,
+                status: 'running',
+                stream: {
+                    source: 'state_tracker',
+                    attemptId: 'util-lvl-stream-1:1',
+                    end: 18,
+                    text: '\n[Response]\n{"a":1}',
+                },
+            });
+            return new Promise((resolve, reject) => {
+                resolveRun = resolve;
+                signal.addEventListener('abort', () => reject(new DOMException('Utility generation was aborted.', 'AbortError')), { once: true });
+            });
+        });
+
+        try {
+            const trigger = { previousLevel: 2, newLevel: 3, currentXp: 950, xpThreshold: 900, rolledXp: 50, nextThreshold: 2700 };
+            const promise = runLevelUpAgent({ chatId: 'chat-lvl-1', trigger });
+            await vi.waitFor(() => expect(observedSignal).not.toBeNull());
+
+            const banner = root.querySelector('#rt-pending-levelup-banner');
+            expect(banner).not.toBeNull();
+            const stopBtn = banner.querySelector('.rt-pending-levelup-stop');
+            expect(stopBtn.hidden).toBe(false);
+            expect(stopBtn.disabled).toBe(false);
+
+            const streamEvents = dispatched.filter(event => event.type === 'rt_agent_terminal_stream');
+            expect(streamEvents).toHaveLength(1);
+            expect(streamEvents[0].detail).toEqual({
+                source: 'state_tracker',
+                attemptId: 'util-lvl-stream-1:1',
+                end: 18,
+                text: '\n[Response]\n{"a":1}',
+            });
+
+            stopBtn.click();
+            const result = await promise;
+            expect(observedSignal.aborted).toBe(true);
+            expect(result).toEqual({ skipped: 'aborted' });
+            expect(isLevelUpAgentActive('chat-lvl-1')).toBe(false);
+            expect(root.querySelector('#rt-pending-levelup-banner')).toBeNull();
+            expect(dispatched.some(event => event.type === 'rt_lore_agent_step' && event.detail.content === 'Level-Up Agent was stopped.')).toBe(true);
+            resolveRun?.(null);
+        } finally {
+            unregister();
+            clearLevelUpWorkingState();
+            globalThis.document = previousDocument;
+        }
     });
 });

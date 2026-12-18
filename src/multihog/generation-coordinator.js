@@ -111,10 +111,10 @@ export class GenerationCoordinator {
         if (this.stopped) return 0;
         let completed = 0;
         // One independent image lane: slow scene art cannot occupy a Narrator or agent slot.
-        // Defer claiming new image jobs while a Level-Up Agent pass is queued, running, or pending handoff.
-        const deferImagesForLevelUp = typeof this.repository.hasPendingLevelUpWork === 'function'
+        // Defer claiming new image jobs and Map Architect jobs while a Level-Up Agent pass is queued, running, or pending handoff.
+        const deferForLevelUp = typeof this.repository.hasPendingLevelUpWork === 'function'
             && this.repository.hasPendingLevelUpWork();
-        if (this.directories && this.readSecret && !this.imageInFlight.size && !deferImagesForLevelUp) {
+        if (this.directories && this.readSecret && !this.imageInFlight.size && !deferForLevelUp) {
             const job = this.repository.images.claim();
             if (job) {
                 const controller = new AbortController();
@@ -168,7 +168,7 @@ export class GenerationCoordinator {
             }
             completed++;
         }
-        if (completed < limit && this.canExecuteNarrator && !this.inFlight.size) {
+        if (completed < limit && this.canExecuteNarrator && !this.inFlight.size && !deferForLevelUp) {
             const job = this.repository.claimNextJob({ kinds: ['map-architect'], leaseMs: NARRATOR_LEASE_MS });
             if (job) {
                 this.#launchJob(job, executeManualArchitectJob, 'Map Architect', 'MAP_ARCHITECT_EXECUTION_FAILED');
@@ -357,12 +357,28 @@ export class GenerationCoordinator {
         const recordAccounting = event => this.repository.recordProviderAccounting({
             kind: 'utility', runId: run.id, leaseToken: run.leaseToken,
         }, event);
+        const repository = this.repository;
+        const streamToStateTracker = run.callerId === 'level-up-agent';
+        const attemptId = `${run.id}:${run.attempts || 1}`;
         const provider = { async *dispatch(request) {
             signal.throwIfAborted();
             renewLease();
             const requestSignal = request.signal ? AbortSignal.any([signal, request.signal]) : signal;
+            let previewType;
             for await (const event of upstream.dispatch({ ...request, signal: requestSignal, onAccounting: recordAccounting })) {
                 signal.throwIfAborted();
+                if (streamToStateTracker && (event.type === 'delta' || event.type === 'reasoning') && event.text) {
+                    const headingLabel = event.type === 'reasoning' ? 'Reasoning' : 'Response';
+                    const heading = previewType === event.type ? '' : `\n[${headingLabel}]\n`;
+                    repository.publishLevelUpStream({
+                        runId: run.id,
+                        leaseToken: run.leaseToken,
+                        source: 'state_tracker',
+                        attemptId,
+                        text: redactSecrets(heading + event.text, request.secrets),
+                    });
+                    previewType = event.type;
+                }
                 yield event;
             }
             signal.throwIfAborted();

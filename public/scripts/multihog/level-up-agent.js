@@ -17,9 +17,47 @@ import {
     trackInFlightLevelUp,
     untrackInFlightLevelUp,
     isLevelUpAgentActive,
+    abortLevelUpAgent,
 } from './level-up-working-state.js';
+import { broadcastStateTrackerStep } from '../extensions/multihog/src/ui/panel/agent-terminal.js';
 
-export { isLevelUpAgentActive };
+export { isLevelUpAgentActive, abortLevelUpAgent };
+
+function emitLevelUpTerminalStep(type, content, metadata = {}) {
+    if (typeof globalThis.document?.dispatchEvent !== 'function') return;
+    broadcastStateTrackerStep(type, content, { serverOwned: true, ...metadata });
+}
+
+function forwardLevelUpStream(run) {
+    const stream = run?.stream;
+    if (!stream || typeof stream.text !== 'string') return;
+    if (typeof globalThis.document?.dispatchEvent !== 'function') return;
+    globalThis.document.dispatchEvent(new CustomEvent('rt_agent_terminal_stream', {
+        detail: {
+            source: stream.source || 'state_tracker',
+            attemptId: stream.attemptId || `${run.id || 'level-up'}:${run.attempts || 1}`,
+            end: Number.isFinite(stream.end) ? stream.end : stream.text.length,
+            text: stream.text,
+        },
+    }));
+}
+
+function combineSignals(viewSignal, runSignal) {
+    if (!viewSignal) return { signal: runSignal, cleanup: () => {} };
+    if (viewSignal.aborted) return { signal: viewSignal, cleanup: () => {} };
+    const controller = new AbortController();
+    const onViewAbort = () => controller.abort(viewSignal.reason);
+    const onRunAbort = () => controller.abort(runSignal.reason);
+    viewSignal.addEventListener('abort', onViewAbort, { once: true });
+    runSignal.addEventListener('abort', onRunAbort, { once: true });
+    return {
+        signal: controller.signal,
+        cleanup: () => {
+            viewSignal.removeEventListener('abort', onViewAbort);
+            runSignal.removeEventListener('abort', onRunAbort);
+        },
+    };
+}
 
 let chatRenderBridge = null;
 
@@ -175,13 +213,16 @@ export async function runLevelUpAgent({
             return { skipped: 'already-pending' };
         }
 
+        const runController = new AbortController();
         setLevelUpWorkingState({
             chatId,
             previousLevel: trigger.previousLevel,
             targetLevel: trigger.newLevel,
             phase: 'working',
+            abort: () => runController.abort(new DOMException('Level-Up Agent was stopped.', 'AbortError')),
         });
         chatRenderBridge?.onBannerStateChanged?.();
+        emitLevelUpTerminalStep('thought', `Level-Up Agent started (Level ${trigger.previousLevel} → Level ${trigger.newLevel}).`, { chatId });
 
         const headers = getHeaders();
         const profile = await resolveLevelUpProfile({ read, resolveProfile, headers });
@@ -189,36 +230,61 @@ export async function runLevelUpAgent({
         const campaign = read('campaign-config', { chatId, fields: [] });
         const viewSignal = signal();
         if (viewSignal.aborted || identity().chatId !== chatId) return { skipped: 'chat-changed' };
+        if (runController.signal.aborted) {
+            emitLevelUpTerminalStep('finish', 'Level-Up Agent was stopped.', { chatId });
+            return { skipped: 'aborted' };
+        }
 
-        const run = await runUtility({
-            callerId: 'level-up-agent',
-            purpose: 'Level-Up Agent',
-            scope: 'campaign',
-            chatId,
-            expectedChatRevision: currentIdentity.revision,
-            expectedGlobalRevision: global.revision,
-            expectedCampaignRevision: campaign.revision,
-            expectedTrackerRevision: tracker.revision,
-            profileId: profile.id,
-            expectedProfileRevision: profile.revision,
-            intent: {
-                kind: 'level-up',
-                ...(trigger.actorId ? { actorId: trigger.actorId } : {}),
-                previousLevel: trigger.previousLevel,
-                newLevel: trigger.newLevel,
-                currentXp: trigger.currentXp,
-                xpThreshold: trigger.xpThreshold,
-                rolledXp: trigger.rolledXp,
-                nextThreshold: trigger.nextThreshold,
-                ...(regenerate ? { regenerate: true } : {}),
-            },
-            headers,
-            signal: viewSignal,
-        });
+        const combined = combineSignals(viewSignal, runController.signal);
+        let run;
+        try {
+            run = await runUtility({
+                callerId: 'level-up-agent',
+                purpose: 'Level-Up Agent',
+                scope: 'campaign',
+                chatId,
+                expectedChatRevision: currentIdentity.revision,
+                expectedGlobalRevision: global.revision,
+                expectedCampaignRevision: campaign.revision,
+                expectedTrackerRevision: tracker.revision,
+                profileId: profile.id,
+                expectedProfileRevision: profile.revision,
+                intent: {
+                    kind: 'level-up',
+                    ...(trigger.actorId ? { actorId: trigger.actorId } : {}),
+                    previousLevel: trigger.previousLevel,
+                    newLevel: trigger.newLevel,
+                    currentXp: trigger.currentXp,
+                    xpThreshold: trigger.xpThreshold,
+                    rolledXp: trigger.rolledXp,
+                    nextThreshold: trigger.nextThreshold,
+                    ...(regenerate ? { regenerate: true } : {}),
+                },
+                headers,
+                signal: combined.signal,
+                onRun: forwardLevelUpStream,
+            });
+        } catch (error) {
+            if (runController.signal.aborted && !viewSignal.aborted) {
+                emitLevelUpTerminalStep('finish', 'Level-Up Agent was stopped.', { chatId });
+                return { skipped: 'aborted' };
+            }
+            if (!viewSignal.aborted) {
+                emitLevelUpTerminalStep('error', `Level-Up Agent failed: ${error?.message || 'Unknown error.'}`, { chatId });
+            }
+            throw error;
+        } finally {
+            combined.cleanup();
+        }
+        forwardLevelUpStream(run);
 
         const result = run?.output?.levelUp;
         if (!result) throw new Error('Level-Up Agent returned no structured progression output.');
         if (regenerate && !result.requiresChoice) throw new Error('Regeneration must return a level-up choice.');
+        if (runController.signal.aborted && !viewSignal.aborted) {
+            emitLevelUpTerminalStep('finish', 'Level-Up Agent was stopped.', { chatId });
+            return { skipped: 'aborted' };
+        }
         if (viewSignal.aborted || identity().chatId !== chatId) return { skipped: 'chat-changed' };
 
         const latestTracker = read('tracker', { chatId, fields: ['currentMemo', 'progressionQueue', 'lastProcessedLevel', 'pendingLevelUp', 'memoActorBindings'] });
@@ -251,6 +317,7 @@ export async function runLevelUpAgent({
                     targetLevel: trigger.newLevel,
                 },
             }, { headers, identity, signal, levelUpUpdate: { expectedRevision: latestTracker.revision, values }, onMessageCommitted });
+            emitLevelUpTerminalStep('result', `Level-Up Agent resolved Level ${trigger.newLevel}.`, { chatId });
             clearLevelUpWorkingState(chatId);
             untrackInFlightLevelUp(dedupeKey);
             chatRenderBridge?.onBannerStateChanged?.();
@@ -295,6 +362,7 @@ export async function runLevelUpAgent({
             },
         }, { headers, identity, signal, levelUpUpdate: { expectedRevision: latestTracker.revision, values },
             replaceLevelUp: regenerate, onMessageCommitted });
+        emitLevelUpTerminalStep('result', `Level-Up Agent prepared choices for Level ${trigger.newLevel}.`, { chatId });
         clearLevelUpWorkingState(chatId);
         untrackInFlightLevelUp(dedupeKey);
         chatRenderBridge?.onBannerStateChanged?.();
@@ -348,13 +416,16 @@ export async function resolvePendingLevelUp({
     const viewSignal = signal();
     const resolvingKey = `${activeChatId}:${pending.targetLevel}`;
     if (!trackInFlightLevelUp(resolvingKey)) return { intercepted: true };
+    const runController = new AbortController();
     setLevelUpWorkingState({
         chatId: activeChatId,
         previousLevel: pending.previousLevel,
         targetLevel: pending.targetLevel,
         phase: 'resolving',
+        abort: () => runController.abort(new DOMException('Level-Up Agent was stopped.', 'AbortError')),
     });
     chatRenderBridge?.onBannerStateChanged?.();
+    emitLevelUpTerminalStep('thought', `Level-Up Agent is applying choice for Level ${pending.targetLevel}.`, { chatId: activeChatId });
 
     try {
         await appendMessage({
@@ -380,27 +451,52 @@ export async function resolvePendingLevelUp({
         const freshTracker = read('tracker', { chatId: activeChatId, fields: ['currentMemo', 'progressionQueue', 'pendingLevelUp'] });
 
         if (freshTracker.revision !== tracker.revision) throw new Error('Review the updated memo before resolving the choice.');
-        const run = await runUtility({
-            callerId: 'level-up-agent',
-            purpose: 'Level-Up Agent',
-            scope: 'campaign',
-            chatId: activeChatId,
-            expectedChatRevision: freshIdentity.revision,
-            expectedGlobalRevision: global.revision,
-            expectedCampaignRevision: campaign.revision,
-            expectedTrackerRevision: freshTracker.revision,
-            profileId: profile.id,
-            expectedProfileRevision: profile.revision,
-            intent: {
-                kind: 'level-up-resolve',
-                playerMessage: text,
-            },
-            headers,
-            signal: viewSignal,
-        });
+        if (runController.signal.aborted && !viewSignal.aborted) {
+            emitLevelUpTerminalStep('finish', 'Level-Up Agent was stopped.', { chatId: activeChatId });
+            return { intercepted: true, aborted: true };
+        }
+        const combined = combineSignals(viewSignal, runController.signal);
+        let run;
+        try {
+            run = await runUtility({
+                callerId: 'level-up-agent',
+                purpose: 'Level-Up Agent',
+                scope: 'campaign',
+                chatId: activeChatId,
+                expectedChatRevision: freshIdentity.revision,
+                expectedGlobalRevision: global.revision,
+                expectedCampaignRevision: campaign.revision,
+                expectedTrackerRevision: freshTracker.revision,
+                profileId: profile.id,
+                expectedProfileRevision: profile.revision,
+                intent: {
+                    kind: 'level-up-resolve',
+                    playerMessage: text,
+                },
+                headers,
+                signal: combined.signal,
+                onRun: forwardLevelUpStream,
+            });
+        } catch (error) {
+            if (runController.signal.aborted && !viewSignal.aborted) {
+                emitLevelUpTerminalStep('finish', 'Level-Up Agent was stopped.', { chatId: activeChatId });
+                return { intercepted: true, aborted: true };
+            }
+            if (!viewSignal.aborted) {
+                emitLevelUpTerminalStep('error', `Level-Up Agent failed: ${error?.message || 'Unknown error.'}`, { chatId: activeChatId });
+            }
+            throw error;
+        } finally {
+            combined.cleanup();
+        }
+        forwardLevelUpStream(run);
 
         const result = run?.output?.levelUpResolve;
         if (!result) throw new Error('Level-Up Agent returned no resolution output.');
+        if (runController.signal.aborted && !viewSignal.aborted) {
+            emitLevelUpTerminalStep('finish', 'Level-Up Agent was stopped.', { chatId: activeChatId });
+            return { intercepted: true, aborted: true };
+        }
         if (viewSignal.aborted || identity().chatId !== activeChatId) {
             return { intercepted: true, detached: true };
         }
@@ -435,6 +531,7 @@ export async function resolvePendingLevelUp({
                     targetLevel: pending.targetLevel,
                 },
             }, { headers, identity, signal, levelUpUpdate: { expectedRevision: latestTracker.revision, values }, onMessageCommitted: onAgentMessageCommitted });
+            emitLevelUpTerminalStep('result', `Level-Up Agent applied choice for Level ${pending.targetLevel}.`, { chatId: activeChatId });
             clearLevelUpWorkingState(activeChatId);
             untrackInFlightLevelUp(resolvingKey);
             chatRenderBridge?.onBannerStateChanged?.();
@@ -466,6 +563,7 @@ export async function resolvePendingLevelUp({
             },
         }, { headers, identity, signal, onMessageCommitted: onAgentMessageCommitted,
             levelUpUpdate: { expectedRevision: latestTracker.revision, values: { pendingLevelUp: nextPending } } });
+        emitLevelUpTerminalStep('result', `Level-Up Agent requested clarification for Level ${pending.targetLevel}.`, { chatId: activeChatId });
         clearLevelUpWorkingState(activeChatId);
         untrackInFlightLevelUp(resolvingKey);
         chatRenderBridge?.onBannerStateChanged?.();

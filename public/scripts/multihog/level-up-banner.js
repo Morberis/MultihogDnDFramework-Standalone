@@ -7,6 +7,8 @@ import {
     clearLevelUpWorkingState,
     getLevelUpWorkingState,
     isLevelUpWorking,
+    canAbortLevelUpAgent,
+    abortLevelUpAgent,
 } from './level-up-working-state.js';
 
 export {
@@ -26,6 +28,7 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
     identity = getChatIdentity,
     dismiss = dismissPendingLevelUp,
     defer = deferQueuedLevelUp,
+    abort = abortLevelUpAgent,
     report = (error) => globalThis.toastr?.error(error.message || 'Could not update pending level-up.', 'Level-Up Agent'),
 } = {}) {
     if (!root) return null;
@@ -135,7 +138,23 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
                 report(error);
             }
         });
-        banner.append(spinner, label, manager, advance, dismissBtn, deferBtn);
+        const stopBtn = doc.createElement('button');
+        stopBtn.type = 'button';
+        stopBtn.className = 'menu_button interactable rt-pending-levelup-stop';
+        stopBtn.textContent = 'Stop';
+        stopBtn.hidden = true;
+        stopBtn.addEventListener('click', () => {
+            stopBtn.disabled = true;
+            const chatId = identity().chatId;
+            try {
+                abort(chatId);
+            } catch (error) {
+                stopBtn.disabled = false;
+                report(error);
+            }
+        });
+
+        banner.append(spinner, label, manager, stopBtn, advance, dismissBtn, deferBtn);
         const sendForm = root.querySelector('#send_form');
         if (sendForm?.parentElement) {
             sendForm.parentElement.insertBefore(banner, sendForm);
@@ -147,6 +166,7 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
     const spinnerNode = banner.querySelector('.rt-pending-levelup-spinner');
     const textNode = banner.querySelector('.rt-pending-levelup-text');
     const btn = banner.querySelector('.rt-pending-levelup-dismiss');
+    const stopBtn = banner.querySelector('.rt-pending-levelup-stop');
 
     const advance = banner.querySelector('.rt-advance');
     banner.querySelector('.rt-pending-levelup-defer').hidden = Boolean(working || (!pending?.actor && (!queued || pending)));
@@ -163,11 +183,21 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
                 ? `⬆ Level Up (${from}${to}) — Applying your choice…`
                 : `⬆ Level Up (${from}${to}) — Level-Up Agent is working…`;
         }
+        if (stopBtn) {
+            const canStop = Boolean(working.canStop || canAbortLevelUpAgent(current.chatId));
+            stopBtn.hidden = !canStop;
+            stopBtn.disabled = !canStop;
+        }
         if (btn) {
             btn.hidden = true;
             btn.disabled = true;
         }
         return banner;
+    }
+
+    if (stopBtn) {
+        stopBtn.hidden = true;
+        stopBtn.disabled = true;
     }
 
     banner.classList.remove('is-working');

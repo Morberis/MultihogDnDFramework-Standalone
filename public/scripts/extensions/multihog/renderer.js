@@ -1245,7 +1245,7 @@ export { getTimeOfDayInfo, renderDayNightBadge } from './src/features/day-night.
 
     function renderDeferredLevelUpButton(item) {
         if (!item) return '';
-        return `<button type="button" class="menu_button rt-deferred-level-up" data-rt-level-up-actor="${escapeHtml(item.actorId)}">Level Up</button>`;
+        return `<button type="button" class="rt-deferred-level-up" data-rt-level-up-actor="${escapeHtml(item.actorId)}"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i> Level Up</button>`;
     }
 
     function renderProgressionSettingsButton(target) {

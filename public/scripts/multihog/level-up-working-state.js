@@ -2,16 +2,34 @@ const workingStates = new Map();
 const inFlightKeys = new Set();
 
 /** Record transient UI working state while the Level-Up Agent is preparing or resolving a level-up. */
-export function setLevelUpWorkingState({ chatId, previousLevel = null, targetLevel = null, phase = 'working' } = {}) {
+export function setLevelUpWorkingState({ chatId, previousLevel = null, targetLevel = null, phase = 'working', abort = null } = {}) {
     if (!chatId) return null;
+    const abortFn = typeof abort === 'function' ? abort : null;
     const entry = {
         chatId,
         previousLevel: Number.isInteger(previousLevel) ? previousLevel : null,
         targetLevel: Number.isInteger(targetLevel) ? targetLevel : null,
         phase: phase === 'resolving' ? 'resolving' : 'working',
+        abort: abortFn,
+        canStop: Boolean(abortFn),
     };
     workingStates.set(chatId, entry);
     return entry;
+}
+
+/** Report whether the active Level-Up Agent pass for `chatId` can be stopped mid-output. */
+export function canAbortLevelUpAgent(chatId) {
+    if (!chatId) return false;
+    return typeof workingStates.get(chatId)?.abort === 'function';
+}
+
+/** Abort the active Level-Up Agent pass for `chatId`, returning true when an abort was triggered. */
+export function abortLevelUpAgent(chatId) {
+    if (!chatId) return false;
+    const entry = workingStates.get(chatId);
+    if (typeof entry?.abort !== 'function') return false;
+    entry.abort();
+    return true;
 }
 
 /** Clear transient Level-Up working state for one chat, or all chats when omitted. */

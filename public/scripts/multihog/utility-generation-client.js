@@ -131,11 +131,13 @@ export async function waitForUtilityGeneration(runId, {
     pollIntervalMs = 150,
     headers = {},
     fetchImpl,
+    onRun,
 } = {}) {
     while (true) {
         if (signal?.aborted) throw new DOMException('Utility generation was aborted.', 'AbortError');
         const run = await getUtilityGeneration(runId, { headers, fetchImpl, signal });
         signal?.throwIfAborted();
+        onRun?.(run);
         if (TERMINAL.has(run.status)) return run;
         await wait(Math.max(25, Number(pollIntervalMs) || 150), signal);
     }

@@ -12572,7 +12572,8 @@ dialog.popup.rt-help-popup {
 .rt-levelup-docs-toolbar .menu_button,
 .rt-levelup-docs-actions .menu_button,
 .rt-levelup-doc-row-actions .menu_button,
-.rt-pending-levelup-dismiss { white-space: nowrap; flex: 0 0 auto; }
+.rt-pending-levelup-dismiss,
+.rt-pending-levelup-stop { white-space: nowrap; flex: 0 0 auto; }
 .rt-levelup-docs-editor { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; background: rgba(0,0,0,0.18); }
 .rt-levelup-docs-editor-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .rt-levelup-doc-title-input { flex: 1 1 180px; min-width: 0; }
@@ -12593,15 +12594,45 @@ dialog.popup.rt-help-popup {
 .rt-pending-levelup-spinner { flex: 0 0 auto; display: inline-flex; align-items: center; color: #f6c453; }
 .rt-pending-levelup-spinner[hidden],
 .rt-pending-levelup-banner button[hidden] { display: none !important; }
-.rt-deferred-level-up.menu_button {
-    text-transform: none;
+.rt-deferred-level-up {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     width: max-content;
     flex: 0 0 auto;
     white-space: nowrap;
+    font-family: inherit;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+    line-height: 1.4;
+    text-transform: uppercase;
+    padding: 2px 7px;
+    margin: 0;
     color: #ffda7c;
-    background: #332508;
-    border: 1px solid #f6c453;
-    box-shadow: 0 0 9px rgba(246, 196, 83, 0.65);
+    background: rgba(246, 196, 83, 0.14);
+    border: 1px solid rgba(246, 196, 83, 0.65);
+    border-radius: 4px;
+    box-shadow: 0 0 8px rgba(246, 196, 83, 0.35);
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.rt-deferred-level-up i {
+    font-size: 0.85em;
+    color: #f6c453;
+}
+.rt-deferred-level-up:hover:not(:disabled) {
+    background: rgba(246, 196, 83, 0.24);
+    border-color: #f6c453;
+    box-shadow: 0 0 10px rgba(246, 196, 83, 0.55);
+}
+.rt-deferred-level-up:disabled {
+    opacity: 0.5;
+    cursor: default;
+    box-shadow: none;
+}
+.rt-entity-content > .rt-deferred-level-up {
+    margin-top: 4px;
 }
 .rt-benched-level-up { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .rt-pending-levelup-defer { width: max-content; white-space: nowrap; flex: 0 0 auto; }
