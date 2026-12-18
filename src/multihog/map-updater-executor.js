@@ -750,6 +750,7 @@ export async function executeMapUpdaterJob({
                     playerMessage: turnInfo.playerMessage,
                     narratorMessage: turnInfo.narratorMessage,
                     currentFooter: turnInfo.currentFooter,
+                    kind: resolvedCreateArgs.kind,
                     site: resolvedCreateArgs.site,
                     entrance: resolvedCreateArgs.entrance,
                     parentPromotion,

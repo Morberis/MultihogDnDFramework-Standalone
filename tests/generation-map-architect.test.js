@@ -284,7 +284,7 @@ describe('server-owned CreateAreaMap tool', () => {
         const capture = {};
         await new GenerationCoordinator(multihog, { chats, lore, directories, readSecret, provider: briefProvider(capture) }).waitForIdle();
         expect(multihog.getGenerationRun(queued.runId).status).toBe('finalized');
-        expect(capture.requests).toHaveLength(3);
+        expect(capture.requests).toHaveLength(4);
         for (const request of capture.requests) {
             expect(blob(request)).toContain('Frozen old canon.');
             expect(blob(request)).toContain('Frozen dialogue.');
@@ -358,7 +358,7 @@ describe('server-owned CreateAreaMap tool', () => {
         ]);
         expect(JSON.stringify(run)).not.toContain('Consider the water level.');
         expect(capture.requests.map(request => request.purpose)).toEqual([
-            'map-architect:brief', 'map-architect:topology', 'map-architect:placement']);
+            'map-architect:brief', 'map-architect:topology', 'map-architect:placement', 'map-architect:placement']);
         expect(capture.requests[0].messages[1].content).toContain('0 messages; vacuum');
         expect(lore.catalog({ scopeId: chat.chatId })[0].keys).toContain('old cistern');
         expect(JSON.stringify(run.jobs[0].output)).not.toContain('A private flooded ruin.');
@@ -398,7 +398,7 @@ describe('server-owned CreateAreaMap tool', () => {
         expect(run.status).toBe('finalized');
         expect(run.jobs[0].output).toMatchObject({ ok: true, siteRoot, createdMap: true });
         expect(capture.requests.map(request => request.purpose)).toEqual([
-            'map-architect:brief', 'map-architect:topology', 'map-architect:placement']);
+            'map-architect:brief', 'map-architect:topology', 'map-architect:placement', 'map-architect:placement']);
         const briefPrompt = blob(capture.requests[0]);
         expect(briefPrompt).toContain('MAP THE PARTY\'S CURRENT LOCATION');
         expect(briefPrompt).toContain(`Latest narrator location footer: ${lookback ? '(none)' : footer}`);
@@ -442,7 +442,7 @@ describe('server-owned CreateAreaMap tool', () => {
         const capture = {};
         await new GenerationCoordinator(multihog, { chats, lore, directories, readSecret, provider: briefProvider(capture) }).waitForIdle();
         expect(multihog.getGenerationRun(queued.runId).status).toBe('finalized');
-        expect(capture.requests).toHaveLength(3);
+        expect(capture.requests).toHaveLength(4);
         for (const request of capture.requests) {
             expect(blob(request)).toContain('Established flooded ruin.');
             expect(blob(request)).not.toContain('Do not use this browser label');
@@ -506,7 +506,7 @@ describe('server-owned CreateAreaMap tool', () => {
         expect(run.status).toBe('finalized');
         expect(run.jobs[0]).toMatchObject({ status: 'succeeded', output: { ok: true, createdMap: true,
             created: [expect.objectContaining({ id: expect.stringMatching(/^LOC:/) })] } });
-        expect(capture.requests).toHaveLength(2);
+        expect(capture.requests).toHaveLength(3);
         expect(capture.requests.every(request => request.profile.config.model === 'manual/model')).toBe(true);
         expect(chats.getChat(chat.chatId)).toMatchObject({ revision: chat.revision, messages: [] });
         expect(lore.catalog({ scopeId: chat.chatId })).toHaveLength(1);
@@ -674,7 +674,7 @@ describe('server-owned CreateAreaMap tool', () => {
                     return;
                 }
                 if (text.includes('POPULATE ONE LOCKED PRIVATE MAP') || text.includes('CONTENT CORRECTION PASS')) {
-                    yield { type: 'delta', text: JSON.stringify(assetsPayload) };
+                    yield { type: 'delta', text: JSON.stringify(typeof assetsPayload === 'function' ? assetsPayload(text) : assetsPayload) };
                     yield { type: 'done', finishReason: 'stop' };
                     return;
                 }
@@ -734,6 +734,33 @@ describe('server-owned CreateAreaMap tool', () => {
         expect(capture.requests.some(request => blob(request).includes('CREATE ONE PRIVATE TOPOLOGY'))).toBe(false);
     });
 
+    test('placement preserves topology and earlier contents while retrying only the out-of-scope batch', async () => {
+        seedPrefix();
+        const capture = {};
+        queue();
+        const provider = postTurnCreateProvider(capture, null, TOPOLOGY, prompt => {
+            const first = prompt.includes('PLACEMENT BATCH 1 OF 2');
+            const corrected = prompt.includes('CONTENT CORRECTION PASS');
+            return { assets: [{
+                id: first ? 'brass-key' : 'locked-chest', kind: 'OBJECT', name: first ? 'Brass key' : 'Locked chest',
+                location: corrected ? 'rear-vault' : 'gate-landing', state: 'ACTIVE', knowledge: 'UNREVEALED',
+                origin: 'INITIAL_MAP', detail: first ? 'Opens the vault chest.' : 'Requires the brass key.',
+            }] };
+        });
+        await new GenerationCoordinator(multihog, { chats, lore, directories, readSecret, provider }).waitForIdle();
+        const placements = capture.requests.filter(request => request.purpose === 'map-architect:placement');
+        expect(placements).toHaveLength(3);
+        expect(blob(placements[0])).toContain('["gate-landing","outer-hall","side-alcove"]');
+        expect(blob(placements[0])).toContain('Rear Vault');
+        for (const request of placements.slice(1)) {
+            expect(blob(request)).toContain('Populate only these locations: ["rear-vault"]');
+            expect(blob(request)).toContain('Opens the vault chest.');
+            expect(blob(request)).toContain('Outer Hall');
+        }
+        expect(blob(placements[2])).toContain('OUTSIDE_BATCH');
+        expect(mapDocument().assets.map(asset => asset.id)).toEqual(['brass-key', 'locked-chest']);
+    });
+
     test('post-turn Map Agent uses the configured profile and creates a Locations map', async () => {
         seedPrefix();
         const capture = {};
@@ -756,7 +783,7 @@ describe('server-owned CreateAreaMap tool', () => {
         expect(chats.getChat(chat.chatId).messages.at(-1).mes).toContain('Cormac steps onto the damp landing.');
         expect(capture.requests[0].tools.some(item => item.function?.name === 'CreateAreaMap')).toBe(false);
         const activity = publicGenerationRun(run).activity.filter(item => item.source === 'map-architect');
-        expect(activity.map(item => item.stage)).toEqual(['topology', 'placement', 'save']);
+        expect(activity.map(item => item.stage)).toEqual(['topology', 'placement', 'placement', 'save']);
         expect(JSON.stringify(activity)).not.toContain(TOOL_ARGS.prompt);
     });
 
@@ -864,7 +891,7 @@ describe('server-owned CreateAreaMap tool', () => {
                 capture,
                 { site: 'Riverton', kind: 'SETTLEMENT', attachTo: null, include: [SITE] },
                 { ...TOPOLOGY, site: 'Riverton', kind: 'SETTLEMENT' },
-                { assets: [{ id: 'cistern', name: SITE, kind: 'SUBDUNGEON', location: 'outer-hall', state: 'ACTIVE', knowledge: 'UNREVEALED', origin: 'INITIAL_MAP', detail: 'The old cistern.' }] },
+                text => text.includes('PLACEMENT BATCH 2') ? { assets: [] } : { assets: [{ id: 'cistern', name: SITE, kind: 'SUBDUNGEON', location: 'outer-hall', state: 'ACTIVE', knowledge: 'UNREVEALED', origin: 'INITIAL_MAP', detail: 'The old cistern.' }] },
             ),
         }).waitForIdle();
         const run = multihog.getGenerationRun(queued.runId);

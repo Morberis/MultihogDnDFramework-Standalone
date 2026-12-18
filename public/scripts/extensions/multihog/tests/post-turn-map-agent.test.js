@@ -434,7 +434,7 @@ describe('post-turn Map Agent architecture', () => {
                             assets: [
                                 { id: 'skiff', name: 'Wooden Skiff', kind: 'OBJECT', location: 'gate-landing', state: 'ACTIVE', knowledge: 'KNOWN', origin: 'INITIAL_MAP', detail: 'Moored beside the wet steps.' },
                                 { id: 'cistern-ghoul', name: 'Cistern Ghoul', kind: 'CREATURE', location: 'rear-vault', state: 'ACTIVE', knowledge: 'UNREVEALED', origin: 'INITIAL_MAP', detail: 'Lurking near the sluice.' },
-                            ],
+                            ].filter(asset => text.includes('"' + asset.location + '"', text.lastIndexOf('Populate only these locations:'))),
                         }),
                     };
                 } else {
@@ -731,7 +731,7 @@ describe('post-turn Map Agent architecture', () => {
                                 knowledge: 'KNOWN',
                                 origin: 'INITIAL_MAP',
                                 detail: 'Cistern beneath the square.',
-                            }],
+                            }].filter(asset => text.includes('"' + asset.location + '"', text.lastIndexOf('Populate only these locations:'))),
                         }),
                     };
                 } else if (request.purpose === 'map-updater') {

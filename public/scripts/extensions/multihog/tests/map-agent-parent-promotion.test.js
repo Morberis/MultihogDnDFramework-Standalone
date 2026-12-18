@@ -371,7 +371,6 @@ describe('Map Agent enclosing-parent resolution and parent promotion', () => {
                         type: 'delta',
                         text: JSON.stringify({
                             entrance: 'Mingo Lane',
-                            kind: 'SETTLEMENT',
                             scale: 'SMALL',
                             threat: 'LOW',
                             prompt: "Map Brady's Bend, Ohio including Mingo Lane, Vann Street, Bell Storage Loft, The Cold Glass, The Vann Street Central Office, and Tuley's Bottom.",
@@ -405,7 +404,7 @@ describe('Map Agent enclosing-parent resolution and parent promotion', () => {
                                     detail: 'Corner riverside tavern.',
                                     origin: 'INITIAL_MAP',
                                 },
-                            ],
+                            ].filter(asset => text.includes('"' + asset.location + '"', text.lastIndexOf('Populate only these locations:'))),
                         }),
                     };
                 } else {
@@ -439,6 +438,12 @@ describe('Map Agent enclosing-parent resolution and parent promotion', () => {
 
         const briefText = blob(requests.find(r => r.purpose === 'map-architect:brief'));
         const topoText = blob(requests.find(r => r.purpose === 'map-architect:topology'));
+        expect(briefText).toContain('Omit site and kind');
+        expect(briefText).toContain('current district or street as entrance');
+        const placementText = blob(requests.find(r => r.purpose === 'map-architect:placement'));
+        for (const prompt of [briefText, topoText, placementText]) {
+            expect(prompt).not.toMatch(/room 1|notEntered:false/i);
+        }
         expect(briefText).toContain('PARENT-PROMOTED SETTLEMENT SEEDING');
         expect(briefText).toContain("Brady's Bend, Ohio");
         expect(briefText).toContain('The Cold Glass');

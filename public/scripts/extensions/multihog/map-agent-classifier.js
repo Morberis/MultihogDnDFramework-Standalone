@@ -111,7 +111,7 @@ STRUCTURAL & TAXONOMY RULES
 - attachTo: offsite nesting address {"site":"Exact Existing Parent Map","cell":"Exact Existing Parent AREA"} from [MAPPED_SITES — INTERNAL]. Use null for every SETTLEMENT or standalone map.
 - scale: SMALL (4-7 rooms/districts), MEDIUM (7-12 rooms / 6-10 districts), LARGE (12-20 rooms / 8-14 districts). Independent of danger.
 - threat: NONE, LOW, MODERATE, HIGH, or DEADLY; never adjusted for party level.
-- prompt: detailed private generation instructions. TURN-1 LOCKED CANON: treat every room, entrance, exit, NPC/creature, object, and the player's current position already narrated in the finished turn as LOCKED ROOM 1 CANON, and instruct generating the unexplored/hidden rooms and threats behind it.
+- prompt: detailed private generation instructions. For SETTLEMENT preserve districts, landmarks and the exact party position inside any building. For DUNGEON and INTERIOR, TURN-1 LOCKED CANON: treat every room, entrance, exit, NPC/creature, object, and the player's current position already narrated in the finished turn as LOCKED ROOM 1 CANON, and instruct generating the unexplored/hidden rooms and threats behind it.
 - brief_description: 1-2 sentence public-style summary of what the site is and its atmosphere. Do not copy the full prompt.
 - include: exact existing standalone DUNGEON/INTERIOR names from [MAPPED_SITES — INTERNAL] for SETTLEMENT absorption at creation. Otherwise [].
 </field_rules>
@@ -872,8 +872,7 @@ export function resolveClassifierBuildingTarget(document, currentLocation = '', 
 }
 
 /**
- * Ensure post-turn CreateAreaMap guidance locks every room, entrance, exit, NPC/creature,
- * object, and player position narrated in Turn 1 as Room 1 canon.
+ * Preserve the triggering scene at the scale of the requested map.
  */
 export function buildLockedTurn1CanonPrompt(basePrompt, {
     playerMessage = '',
@@ -882,16 +881,23 @@ export function buildLockedTurn1CanonPrompt(basePrompt, {
     site = '',
     entrance = '',
     parentPromotion = null,
+    kind = '',
 } = {}) {
+    const settlement = kind === 'SETTLEMENT' || Boolean(parentPromotion);
     const base = text(basePrompt);
     if (base.includes('LOCKED TURN 1 CANON')) return base;
     const parts = [
         base,
         '',
         'LOCKED TURN 1 CANON (POST-TURN GROUNDING — MANDATORY):',
-        `- Site: "${text(site) || '(unknown)'}" | Entrance / Room 1: "${text(entrance) || '(unknown)'}"${text(currentFooter) ? ` | Footer: "${text(currentFooter)}"` : ''}.`,
-        '- Treat every room, entrance, exit, NPC/creature, object, and the player\'s current position already narrated in Turn 1 below as LOCKED ROOM 1 CANON. Do not contradict, rename, or omit them.',
-        '- Mark already-entered Turn-1 room(s) as VISITED and already-perceived entities/objects as KNOWN; generate the unexplored rooms, passages, secrets, and threats behind them as UNREVEALED.',
+        `- Site: "${text(site) || '(unknown)'}" | Entrance: "${text(entrance) || '(unknown)'}"${text(currentFooter) ? ` | Footer: "${text(currentFooter)}"` : ''}.`,
+        ...(settlement ? [
+            '- Preserve established districts, routes and landmarks. Mark traversed districts VISITED and perceived landmarks KNOWN. Keep undiscovered threats UNREVEALED.',
+            '- Preserve the exact indoor party position as scene context. Represent an occupied ordinary building once as a KNOWN BUILDING in its district. Leave indoor fixtures and occupants inside the narrative scene.',
+        ] : [
+            '- Treat every room, entrance, exit, NPC/creature, object, and the player\'s current position already narrated in Turn 1 below as LOCKED ROOM 1 CANON. Do not contradict, rename, or omit them.',
+            '- Mark already-entered Turn-1 room(s) as VISITED and already-perceived entities/objects as KNOWN; generate the unexplored rooms, passages, secrets, and threats behind them as UNREVEALED.',
+        ]),
     ];
     if (parentPromotion) {
         const subLoc = text(parentPromotion.currentSubLocation);
@@ -901,7 +907,7 @@ export function buildLockedTurn1CanonPrompt(basePrompt, {
             : '(none)';
         parts.push(
             `- PARENT-PROMOTED SETTLEMENT SEEDING: Generate the full settlement map for "${text(parentPromotion.label)}" incorporating its established child locations (${childList}).`,
-            `- Keep "${text(entrance)}" VISITED as the current district/street, and seat the party's current sub-location (${subLoc || leaf || 'current stop'}${leaf ? `; leaf BUILDING "${leaf}" with notEntered:false` : ''}) with Turn-1 perceived fixtures marked KNOWN.`,
+            `- Keep "${text(entrance)}" VISITED as the current district/street. Preserve the current stop: ${subLoc || leaf || text(entrance)}.`,
         );
     }
     if (text(playerMessage)) {

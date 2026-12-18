@@ -1,4 +1,4 @@
-import { DEFAULT_MAP_ARCHITECT_BRIEF_SYSTEM_PROMPT } from '../../public/scripts/extensions/multihog/map-architect-prompt.js';
+import { DEFAULT_MAP_ARCHITECT_BRIEF_SYSTEM_PROMPT, POST_TURN_MAP_ARCHITECT_BRIEF_SYSTEM_PROMPT } from '../../public/scripts/extensions/multihog/map-architect-prompt.js';
 import { parseMapArchitectResponse } from '../../public/scripts/extensions/multihog/map-architect-parser.js';
 import {
     defaultMapSiteThreat,
@@ -154,7 +154,7 @@ export async function synthesizePostTurnCreateBrief({
 
     const userPrompt = [
         'FILL CREATE_AREA_MAP FIELDS FOR POST-TURN MAP GENERATION',
-        `Exact site root (locked, copy character-for-character): ${lockedSite}`,
+        `Locked site: ${lockedSite}`,
         `Locked kind: ${lockedKind}`,
         `Attachment target: ${attachText}`,
         `Absorbed peers (include[]): ${includeText}`,
@@ -172,7 +172,6 @@ export async function synthesizePostTurnCreateBrief({
             `Promoted Parent Entry: ${briefText(parentPromotion.label)} (${briefText(parentPromotion.entryId)})`,
             `Known Child Locations: ${Array.isArray(parentPromotion.childLocations) && parentPromotion.childLocations.length ? parentPromotion.childLocations.join(', ') : '(none)'}`,
             `Party Current Sub-Location: ${briefText(parentPromotion.currentSubLocation) || briefText(parentPromotion.leafSegment) || '(at parent level)'}`,
-            'Use the party\'s current street/district (not a single room) as "entrance", incorporate established child locations as districts/landmarks, and instruct seating the party\'s current sub-location/building as KNOWN with notEntered:false.',
         ] : []),
         ...(briefText(manualInstruction)
             ? ['', 'DIRECT USER INSTRUCTION', briefText(manualInstruction)]
@@ -180,9 +179,9 @@ export async function synthesizePostTurnCreateBrief({
         '',
         hydrated?.formattedDossier || 'HYDRATED CAMPAIGN DOSSIER (STAGE B)\n(No additional campaign context.)',
         '',
-        'Infer entrance, scale, threat, prompt, brief_description, and optional keywords matching the locked site and kind.',
-        'LOCKED TURN 1 CANON: In prompt, explicitly preserve every room, entrance, exit, NPC/creature, object, and the player\'s current position narrated in the triggering turn as locked Room 1 canon, while guiding unexplored areas and hidden threats behind it.',
-        'Do not retitle the locked site root. Output only the JSON object.',
+        lockedKind === 'SETTLEMENT'
+            ? 'Use the current district or street as entrance. If the party is inside a building, use the name of its surrounding district alone. Preserve the exact building name and party position in the brief. Identify established districts and landmarks. Indoor people and objects remain scene context. Do not turn the building interior into a district.'
+            : 'Use the starting room as entrance. Preserve established rooms, exits, occupants, objects and the exact party position in their original locations.',
     ].join('\n');
 
     let raw = '';
@@ -202,7 +201,7 @@ export async function synthesizePostTurnCreateBrief({
             },
             secrets,
             messages: [
-                { role: 'system', content: DEFAULT_MAP_ARCHITECT_BRIEF_SYSTEM_PROMPT },
+                { role: 'system', content: POST_TURN_MAP_ARCHITECT_BRIEF_SYSTEM_PROMPT },
                 { role: 'user', content: userPrompt },
             ],
         }, { errorPrefix: 'MAP_ARCHITECT_BRIEF', maxOutputBytes: 64 * 1024 });

@@ -725,7 +725,7 @@ describe('Map Agent Stage A LOC tree and Stage B lazy context hydration', () => 
                                         detail: 'Quartermaster clutching the brass ledger.',
                                         origin: 'INITIAL_MAP',
                                     },
-                                ],
+                                ].filter(asset => promptText.includes('"' + asset.location + '"', promptText.lastIndexOf('Populate only these locations:'))),
                             }),
                         };
                         yield { type: 'done', finishReason: 'stop' };
@@ -767,6 +767,8 @@ describe('Map Agent Stage A LOC tree and Stage B lazy context hydration', () => 
             // Multi-turn earlier history preserved!
             expect(text).toContain('Ask the dockhand about the Syndicate');
         }
+        expect(blob(briefReq)).toContain('Use the starting room as entrance');
+        expect(blob(topoReq)).toContain('LOCKED ROOM 1 CANON');
         expect(blob(topoReq)).toContain('LOCKED TURN 1 CANON');
         expect(blob(placeReq)).toContain('LOCKED TURN 1 CANON');
 

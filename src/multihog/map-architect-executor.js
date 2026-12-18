@@ -160,7 +160,7 @@ ${hostContext?.topologyPromptContext || ''}
 Live location footer: ${currentLocation || '(none yet)'}
 ${lockedTurn1Canon ? `
 LOCKED TURN 1 CANON
-Preserve the exact areas, connections, and current party position established in Turn 1. For on-site creation, mark the entrance and connected areas the party physically entered or traversed VISITED, up to three total unless the story establishes familiarity with the whole site. Preserve each distinct space. Mark unexplored areas UNREVEALED or DISCOVERED if explicitly seen from afar or learned about.` : ''}
+Preserve the exact areas, connections, and current party position established in Turn 1. For on-site creation, mark the entrance and connected areas the party physically entered or traversed VISITED, up to three total unless the story establishes familiarity with the whole site. ${args.kind === 'SETTLEMENT' ? 'Keep ordinary building interiors within their district. Only district-scale spaces become areas.' : 'Preserve each distinct space.'} Mark unexplored areas UNREVEALED or DISCOVERED if explicitly seen from afar or learned about.` : ''}
 
 LANGUAGE
 Copy Exact site root and Entrance area character-for-character. Write every human-readable area name, geometry line, and route detail in that same language and script. Do not translate them into English. JSON keys, kebab-case IDs, and enums stay English.
@@ -227,7 +227,7 @@ ${architectInclusionPrompt(includeManifest)}
 Current in-world time (authoritative): ${currentTime || 'Unknown'}
 ${lockedTurn1Canon ? `
 LOCKED TURN 1 CANON
-Preserve every NPC/creature and object already narrated in Turn 1 as KNOWN in their Turn-1 location. Generate unseen threats, loot, and hazards in unexplored areas as UNREVEALED.` : ''}
+${args.kind === 'SETTLEMENT' ? 'Place observed buildings and landmarks as KNOWN in their districts. Keep indoor occupants and fixtures out of district assets.' : 'Preserve every NPC/creature and object already narrated in Turn 1 as KNOWN in their Turn-1 location.'} Generate unseen threats, loot, and hazards in unexplored areas as UNREVEALED.` : ''}
 
 LOCKED TOPOLOGY — copy area IDs exactly; do not alter or reproduce this structure in the response:
 ${JSON.stringify(lockedTopologyForPrompt(topology), null, 2)}
@@ -494,6 +494,7 @@ async function runCreateAreaMap(rawArgs, context) {
             playerMessage: context.playerMessage || '',
             narratorMessage: context.narratorMessage || '',
             currentFooter: currentLocation,
+            kind: args.kind,
             site: args.site,
             entrance: args.entrance,
             parentPromotion: context.parentPromotion || null,
@@ -595,46 +596,76 @@ async function runCreateAreaMap(rawArgs, context) {
     }
 
     const placementSystem = text(settings.mapArchitectSystemPrompt) || DEFAULT_MAP_ARCHITECT_SYSTEM_PROMPT;
-    let placementPrompt = assetsUserPrompt(args, topology, story, currentTime, hostContext, includeManifest, { lockedTurn1Canon: postTurnCreate });
-    let completedMap = null;
-    let placementIssues = [];
-    for (let attempt = 0; attempt <= MAX_CORRECTION_ATTEMPTS; attempt++) {
-        renewLease(context);
-        context.reportProgress?.(attempt ? 'placement-correction' : 'placement');
-        let output = '';
-        try {
-            output = await collectModelText(provider, {
-                purpose: 'map-architect:placement', runId: run.id, jobId: job.id,
-                profile, secrets, signal: context.signal, messages: [
-                    { role: 'system', content: placementSystem },
-                    { role: 'user', content: withArchitectReferences(placementPrompt, context) },
-                ],
-            }, { errorPrefix: 'MAP_ARCHITECT' });
-        } catch (error) {
-            throw mapArchitectFailure(redactSecrets(error.message, secrets));
+    const batchSize = 3;
+    const total = Math.ceil(topology.areas.length / batchSize);
+    const scope = total === 1 ? '' : `
+
+BATCH PLACEMENT
+The whole topology is context. Populate only the requested area IDs. Population targets and required inclusions apply across the entire map, never per batch. Place each required peer once in its best district, deferring it if that district comes later. Preserve prior assets unchanged and never emit them again. Routes may cross any locked area. Return only new assets for this batch, including on correction.`;
+    let completedMap = topology;
+    for (let batch = 0; batch < total; batch++) {
+        const areaIds = topology.areas.slice(batch * batchSize, (batch + 1) * batchSize).map(area => area.id);
+        const batchContext = total === 1 ? '' : `
+
+PLACEMENT BATCH ${batch + 1} OF ${total}
+Earlier contents (read only): ${JSON.stringify(completedMap.assets)}
+Populate only these locations: ${JSON.stringify(areaIds)}
+Return {"assets":[...]} for these locations only.`;
+        let placementPrompt = assetsUserPrompt(args, topology, story, currentTime, hostContext, includeManifest, { lockedTurn1Canon: postTurnCreate });
+        let accepted = null;
+        let placementIssues = [];
+        for (let attempt = 0; attempt <= MAX_CORRECTION_ATTEMPTS; attempt++) {
+            renewLease(context);
+            context.reportProgress?.(attempt ? 'placement-correction' : 'placement');
+            let output = '';
+            try {
+                output = await collectModelText(provider, {
+                    purpose: 'map-architect:placement', runId: run.id, jobId: job.id,
+                    profile, secrets, signal: context.signal, messages: [
+                        { role: 'system', content: placementSystem + scope },
+                        { role: 'user', content: withArchitectReferences(placementPrompt, context) + batchContext },
+                    ],
+                }, { errorPrefix: 'MAP_ARCHITECT' });
+            } catch (error) {
+                throw mapArchitectFailure(redactSecrets(error.message, secrets));
+            }
+            const parsed = parseMapArchitectResponse(output);
+            const envelope = envelopeErrors(parsed.value, ['assets'], 'assets', 'Content placement');
+            const assets = parsed.value?.assets;
+            if (!Array.isArray(assets)) {
+                envelope.push({ code: 'INVALID_ASSETS', path: '$.assets', hint: 'Return assets as an array.' });
+            } else {
+                assets.forEach((asset, index) => {
+                    if (!areaIds.includes(asset?.location)) envelope.push({
+                        code: 'OUTSIDE_BATCH', path: `$.assets[${index}].location`,
+                        hint: `Return only new assets located in ${areaIds.join(', ')}. Omit assets belonging elsewhere.`,
+                    });
+                });
+            }
+            const candidate = Array.isArray(assets) && !envelope.length
+                ? { ...lockedTopologyForPrompt(topology), assets: [...completedMap.assets, ...assets] }
+                : null;
+            const validation = candidate
+                ? validateDungeonMapArchitecture(candidate, architectureOpts)
+                : { valid: false, errors: [] };
+            const inclusionErrors = validation.valid ? architectInclusionErrors(validation.document, includeManifest.filter(peer =>
+                batch === total - 1 || validation.document.assets.some(asset => asset.name === peer.site))) : [];
+            if (validation.valid && !inclusionErrors.length) {
+                // Intermediate batches retain the input schema. Normalization adds runtime-only fields such as BUILDING.notEntered.
+                accepted = batch === total - 1 ? validation.document : candidate;
+                break;
+            }
+            placementIssues = parsed.error
+                ? [{ code: 'INVALID_JSON', path: '$', hint: parsed.error }]
+                : [...envelope, ...validation.errors, ...inclusionErrors];
+            if (attempt < MAX_CORRECTION_ATTEMPTS) {
+                placementPrompt = assetsCorrectionPrompt(args, topology, story, output, parsed.error, placementIssues, attempt + 1, currentTime, hostContext, includeManifest);
+            }
         }
-        const parsed = parseMapArchitectResponse(output);
-        const envelope = envelopeErrors(parsed.value, ['assets'], 'assets', 'Content placement');
-        const candidate = parsed.value && !envelope.length
-            ? { ...lockedTopologyForPrompt(topology), assets: parsed.value.assets }
-            : null;
-        const validation = candidate
-            ? validateDungeonMapArchitecture(candidate, architectureOpts)
-            : { valid: false, errors: [] };
-        const inclusionErrors = validation.valid ? architectInclusionErrors(validation.document, includeManifest) : [];
-        if (validation.valid && !inclusionErrors.length) {
-            completedMap = validation.document;
-            break;
+        if (!accepted) {
+            throw mapArchitectFailure(`The architect produced valid topology but could not place valid contents for ${areaIds.join(', ')} after ${MAX_CORRECTION_ATTEMPTS + 1} attempts. Nothing was saved. Problems: ${conciseIssues(placementIssues)}`);
         }
-        placementIssues = parsed.error
-            ? [{ code: 'INVALID_JSON', path: '$', hint: parsed.error }]
-            : [...envelope, ...validation.errors, ...inclusionErrors];
-        if (attempt < MAX_CORRECTION_ATTEMPTS) {
-            placementPrompt = assetsCorrectionPrompt(args, topology, story, output, parsed.error, placementIssues, attempt + 1, currentTime, hostContext, includeManifest);
-        }
-    }
-    if (!completedMap) {
-        throw mapArchitectFailure(`The architect produced valid topology but could not place valid contents after ${MAX_CORRECTION_ATTEMPTS + 1} attempts. Nothing was saved. Problems: ${conciseIssues(placementIssues)}`);
+        completedMap = accepted;
     }
     context.reportProgress?.('save');
     const plan = prepareArchitectMap({

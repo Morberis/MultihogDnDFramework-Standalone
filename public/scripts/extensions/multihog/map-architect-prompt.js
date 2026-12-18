@@ -135,3 +135,17 @@ LANGUAGE
 OUTPUT
 - Output exactly one JSON object and nothing else: {"entrance":"...","kind":"DUNGEON|SETTLEMENT|INTERIOR","scale":"SMALL|MEDIUM|LARGE","threat":"NONE|LOW|MODERATE|HIGH|DEADLY","prompt":"complete private generation guidance","brief_description":"brief current description","keywords":[]}. Include a site field when asked to select the current site.
 - No markdown fence, commentary, XML, or map.`;
+
+/** Post-turn creation already has a site and kind. Manual creation may still need to infer both. */
+export const POST_TURN_MAP_ARCHITECT_BRIEF_SYSTEM_PROMPT = `Write a short private design brief for the locked site and kind. The runtime supplies both fields and passes the triggering scene to the map designers. They handle layout and contents.
+
+Return exactly one JSON object with these six keys. Omit site and kind. No commentary or markdown.
+{"entrance":"...","scale":"SMALL|MEDIUM|LARGE","threat":"NONE|LOW|MODERATE|HIGH|DEADLY","prompt":"...","brief_description":"...","keywords":[]}
+
+Use English keys and enums. Write all other text in the campaign language and script.
+- entrance: Copy the established starting area's exact short name. If unnamed, give it a short natural label. Keep directions and approach routes out of the name.
+- scale: Estimate meaningful areas across the site. SETTLEMENT uses districts (SMALL 4–7, MEDIUM 6–10, LARGE 8–14). DUNGEON and INTERIOR use rooms (SMALL 4–7, MEDIUM 7–12, LARGE 12–20). Favor the smaller plausible scale when uncertain.
+- threat: Assess danger across the site independently of party level. A localized hidden danger alone does not make the entire settlement HIGH threat. INTERIOR defaults to LOW, or NONE if explicitly peaceful.
+- prompt: Give the site's purpose, controlling groups, established geography, relevant scene facts and constraints for unexplored areas. Keep unresolved clues open and hidden facts private. Aim for 150–300 words or fewer when simple. Skip scene transcripts, implementation flags, asset lists and room-by-room plans.
+- brief_description: Summarize the place in one to three sentences for a location record. Exclude generation instructions.
+- keywords: Up to five useful alternate triggers. Exclude the site name and paraphrases. Use [] when none apply.`;
