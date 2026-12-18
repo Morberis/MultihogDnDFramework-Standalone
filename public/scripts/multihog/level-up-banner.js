@@ -1,7 +1,7 @@
 import { getChatIdentity } from '../chat-state-client.js';
 import { readStateComponent } from '../extensions/multihog/src/state/sqlite-state-store.js';
 import { isLevelUpDeferred, nextQueuedLevelUps } from './level-up-deferral.js';
-import { dismissPendingLevelUp, runLevelUpAgent } from './level-up-agent.js';
+import { deferQueuedLevelUp, dismissPendingLevelUp, runLevelUpAgent } from './level-up-agent.js';
 import {
     setLevelUpWorkingState,
     clearLevelUpWorkingState,
@@ -25,6 +25,7 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
     read = readStateComponent,
     identity = getChatIdentity,
     dismiss = dismissPendingLevelUp,
+    defer = deferQueuedLevelUp,
     report = (error) => globalThis.toastr?.error(error.message || 'Could not update pending level-up.', 'Level-Up Agent'),
 } = {}) {
     if (!root) return null;
@@ -94,13 +95,23 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
         deferBtn.textContent = 'Dismiss';
         deferBtn.addEventListener('click', async () => {
             deferBtn.disabled = true;
+            const chatId = identity().chatId;
             try {
-                await dismiss({ chatId: identity().chatId });
+                const currentTracker = read('tracker', { chatId, fields: ['pendingLevelUp', 'progressionQueue'] });
+                if (currentTracker.value?.pendingLevelUp) {
+                    await dismiss({ chatId });
+                } else {
+                    const queuedItem = nextQueuedLevelUps(currentTracker.value?.progressionQueue)
+                        .find(item => !isLevelUpDeferred(chatId, item));
+                    if (queuedItem) {
+                        defer({ chatId, actorId: queuedItem.actorId, read, identity });
+                    }
+                }
             } catch (error) {
                 report(error);
             } finally {
                 deferBtn.disabled = false;
-                syncPendingLevelUpBanner(root, { read, identity, dismiss, report });
+                syncPendingLevelUpBanner(root, { read, identity, dismiss, defer, report });
             }
         });
 
@@ -138,7 +149,7 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
     const btn = banner.querySelector('.rt-pending-levelup-dismiss');
 
     const advance = banner.querySelector('.rt-advance');
-    banner.querySelector('.rt-pending-levelup-defer').hidden = Boolean(working || !pending?.actor);
+    banner.querySelector('.rt-pending-levelup-defer').hidden = Boolean(working || (!pending?.actor && (!queued || pending)));
     advance.hidden = Boolean(working || pending || !queued);
     advance.textContent = queued?.reverse ? 'Reconcile' : 'Level up';
     if (working) {

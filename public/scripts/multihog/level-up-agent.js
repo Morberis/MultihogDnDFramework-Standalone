@@ -509,3 +509,22 @@ export async function dismissPendingLevelUp({
     chatRenderBridge?.onTrackerUpdated?.();
     return true;
 }
+
+/** Defer a queued actor's advancement from the banner to their Tracker card. */
+export function deferQueuedLevelUp({
+    chatId,
+    actorId,
+    read = readStateComponent,
+    identity = getChatIdentity,
+    onTrackerUpdated,
+} = {}) {
+    const activeChatId = chatId || identity().chatId;
+    if (!activeChatId || !actorId) return false;
+    const queue = read('tracker', { chatId: activeChatId, fields: ['progressionQueue'] }).value?.progressionQueue || [];
+    const items = queue.filter(item => item.actorId === actorId);
+    if (!items.length) return false;
+    deferLevelUps(activeChatId, items);
+    onTrackerUpdated?.();
+    chatRenderBridge?.onTrackerUpdated?.();
+    return true;
+}

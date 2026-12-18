@@ -120,6 +120,7 @@ import {
     setLevelUpWorkingState,
     clearLevelUpWorkingState,
 } from '../../../multihog/level-up-banner.js';
+import { readDeferredLevelUps } from '../../../multihog/level-up-deferral.js';
 import {
     registerLevelUpDetectedHandler,
     registerLevelUpTriggerHandler,
@@ -752,6 +753,30 @@ describe('Reference Docs UI & Pending Level-Up Banner DOM', () => {
         expect(mocks.trackerValue.pendingLevelUp).toBeNull();
         expect(mocks.trackerValue.lastProcessedLevel).toBe(4);
         expect(await dismissPendingLevelUp({ chatId: 'chat-lvl-1' })).toBe(false);
+    });
+
+    it('shows Dismiss for a queued party member level-up and defers it to the Tracker', async () => {
+        const queuedParty = { actorId: 'ilthara-id', label: 'Ilthara Sunquill (Wizard)', player: false, previousLevel: 2, newLevel: 3 };
+        mocks.trackerValue.progressionQueue = [queuedParty];
+        const onTrackerUpdated = vi.fn();
+        const unregister = registerLevelUpChatBridge({ onTrackerUpdated });
+        const { root } = createDomHarness();
+        try {
+            const banner = syncPendingLevelUpBanner(root);
+            expect(banner).not.toBeNull();
+            expect(banner.querySelector('.rt-pending-levelup-text').textContent).toBe('Ilthara Sunquill (Wizard) · Level 3');
+            const dismissButton = banner.querySelector('.rt-pending-levelup-defer');
+            expect(dismissButton.hidden).toBe(false);
+            expect(dismissButton.textContent).toBe('Dismiss');
+
+            dismissButton.click();
+            await vi.waitFor(() => expect(root.querySelector('#rt-pending-levelup-banner')).toBeNull());
+            expect(mocks.trackerValue.progressionQueue).toEqual([queuedParty]);
+            expect(readDeferredLevelUps(mocks.chatId)).toEqual([queuedParty]);
+            expect(onTrackerUpdated).toHaveBeenCalledTimes(1);
+        } finally {
+            unregister();
+        }
     });
 
     it('shows working banner immediately when State Tracker detects level-up before finalization, and tracks isLevelUpAgentActive', () => {

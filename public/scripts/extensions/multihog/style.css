@@ -4451,6 +4451,22 @@
     transition: padding-top 0.18s ease;
 }
 
+.rt-entity-sub-line.rt-xp-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.rt-entity-sub-line.rt-xp-row > .rt-xp-bar-wrap {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.rt-entity-sub-line.rt-xp-row > :not(.rt-xp-bar-wrap) {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
 .rt-xp-row.rt-xp-gain-active {
     padding-top: 30px;
 }
