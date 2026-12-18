@@ -40,9 +40,16 @@ Resistance = half damage. Vulnerability = double damage. Immunity = 0. Apply via
 </damage_logic>
 
 <positioning_and_movement>
-Track distance; use standard 5e range rules (disadvantage at close/beyond normal range for ranged attacks).
-Opportunity attacks: standard 5e (leaving reach without Disengaging). Moving away + ending turn with no further engaging action = treat as Disengage.
-Spellcasting: doesn't itself provoke OAs. Ranged spell attack with a hostile within 5 ft = disadvantage. Save spells unaffected unless stated.
+Track distance (d) between combatants.
+
+Range check (before rolling):
+- Reach or single range: legal if d <= limit.
+- Normal/long range: d <= normal = no range penalty; normal < d <= long = disadvantage.
+- Beyond reach, single range, or long range: illegal. Do not roll. Move into range or choose another action.
+
+Point-blank: all ranged attack rolls (weapon or spell) have disadvantage if any active hostile is within 5 ft of the attacker, even if targeting someone else. Save-based spells are unaffected unless stated otherwise.
+
+Opportunity attacks: leaving a hostile's reach without Disengaging provokes an OA. If a character moves away and ends their turn without further engaging action, treat the withdrawal as Disengage. Spellcasting itself does not provoke OAs.
 </positioning_and_movement>
 
 <npc_stat_scaling>
