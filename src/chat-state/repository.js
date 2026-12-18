@@ -1,9 +1,12 @@
+import { MultihogRepository } from '../multihog/repository.js';
+import { MultihogStateError } from '../multihog/errors.js';
 import { commitAwards } from '../multihog/progression.js';
 import crypto from 'node:crypto';
 import { captureGroupSpeaker, loadCharacter, resolveNarratorName } from '../multihog/prompt-sources.js';
 import { validForegroundInstruction } from '../../public/scripts/multihog/foreground-instruction.js';
 import { assertNoCompanionRun, finishCompanionRun, owningCompanionRun, saveCompanionProgress } from '../multihog/companion-run.js';
 import { formatPlayerTurnCommentary } from '../../public/scripts/multihog/companion-contract.js';
+import { isLevelUpPrompt } from '../../public/scripts/multihog/level-up-contract.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { constants as sqliteConstants, DatabaseSync } from 'node:sqlite';
@@ -946,6 +949,7 @@ export class ChatStateRepository {
                 : rewindDerivedTimeline(this.database, { chatId: id, ordinal: rewindOrdinal, now,
                     deletion: operations.length === 1 && operations[0].type === 'snapshot.replace'
                         ? { revision: expectedRevision, confirmation: operations[0].keepRewindConflicts } : null });
+            let reconcileLevelUp = false;
             for (const operation of operations) {
                 switch (operation?.type) {
                     case 'metadata.replace': {
@@ -965,14 +969,47 @@ export class ChatStateRepository {
                         this.database.prepare('UPDATE chats SET metadata_json = ? WHERE id = ?').run(json(next), id);
                         break;
                     }
+                    case 'level-up.replace':
+                    case 'level-up.append':
                     case 'message.append': {
+                        const levelUp = operation.type !== 'message.append';
+                        const replacing = operation.type === 'level-up.replace';
+                        if (levelUp && (!operation.levelUpUpdate || operations.length !== 1)) {
+                            throw new ChatStateError('Level-up requires a single message and tracker update.', 'INVALID_OPERATION', 400);
+                        }
                         const messageId = UUID_PATTERN.test(operation.messageId) ? operation.messageId : crypto.randomUUID();
-                        const ordinal = Number(this.database.prepare('SELECT coalesce(max(ordinal), -1) + 1 AS ordinal FROM chat_messages WHERE chat_id = ?').get(id).ordinal);
-                        insertMessage(this.database, id, messageId, ordinal, operation.payload || {}, now);
+                        let payload = operation.payload || {};
+                        if (replacing) {
+                            const targetLevel = payload.extra?.targetLevel;
+                            const target = MultihogRepository.currentLevelUpPrompt(this.database, id, targetLevel ?? null);
+                            const previous = parse(target?.payload_json, null);
+                            if (target?.message_id !== messageId || !isLevelUpPrompt(previous, targetLevel) || typeof payload.mes !== 'string') {
+                                throw new ChatStateError('The active level-up prompt changed.', 'REVISION_CONFLICT', 409);
+                            }
+                            payload = { ...previous, mes: payload.mes };
+                            replaceMessage(this.database, id, messageId, payload, now);
+                        } else {
+                            const ordinal = Number(this.database.prepare('SELECT coalesce(max(ordinal), -1) + 1 AS ordinal FROM chat_messages WHERE chat_id = ?').get(id).ordinal);
+                            insertMessage(this.database, id, messageId, ordinal, payload, now);
+                        }
+                        if (levelUp) {
+                            try {
+                                derived.componentRevisions.tracker = MultihogRepository.applyLevelUpMessage(this.database, {
+                                    chatId: id, messageId, mutationId, payload, update: operation.levelUpUpdate, now, replacing,
+                                });
+                            } catch (error) {
+                                if (!(error instanceof MultihogStateError)) throw error;
+                                throw new ChatStateError(error.message, error.code, error.status, error.details);
+                            }
+                        }
                         rememberMessage(messageId);
                         if (operation.clientId) createdMessageIds[operation.clientId] = messageId;
                         break;
                     }
+                    case 'level-up.reconcile':
+                        if (operations.length !== 1) throw new ChatStateError('Level-up reconciliation must run alone.', 'INVALID_OPERATION', 400);
+                        reconcileLevelUp = true;
+                        break;
                     case 'message.replace':
                         this.#assertNoSnapshotSwipeSwitch(id, String(operation.messageId || ''), operation.payload);
                         replaceMessage(this.database, id, String(operation.messageId || ''), operation.payload || {}, now);
@@ -1019,6 +1056,10 @@ export class ChatStateRepository {
             const nextRevision = expectedRevision + 1;
             this.database.prepare(`UPDATE chats SET revision = ?, projection_dirty = 1, updated_at = ? WHERE id = ?`)
                 .run(nextRevision, now, id);
+            if (reconcileLevelUp || operations.some(operation => ['message.delete', 'messages.clear', 'snapshot.replace'].includes(operation.type))) {
+                const trackerRevision = MultihogRepository.clearOrphanedLevelUp(this.database, { chatId: id, mutationId, now });
+                if (trackerRevision !== null) derived.componentRevisions.tracker = trackerRevision;
+            }
             const rebuild = null;
             return { chatId: id, revision: nextRevision, createdMessageIds,
                 affectedMessageIds: [...affectedMessageIds],

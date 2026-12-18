@@ -5,6 +5,15 @@ import { extractTopLevelSections, isBlankSectionContent, normalizeSectionOrder, 
 import { buildModulesInstructionText } from './module-prompt.js';
 import { applyBenchPromptRules, benchTriggerMode } from './bench-contract.js';
 
+const namedXpRecipient = 'Use the active character’s name. For companions, omit the class parenthetical when the bare name is unique. If names collide, use the full roster label if it identifies one recipient.';
+
+const xpAwardRules = {
+    shared: 'Party XP is Shared. Always use PARTY for XP awards, as in [XP:PARTY:150|Found the vault], even when {{user}} is alone or only one character made the check. Each active party member, including {{user}}, receives the full amount.',
+    split: `Party XP is Split. Use [XP:PARTY:150|Found the vault] for group wins, fights, and quests. Price the total reward. The engine divides PARTY awards across the active party by the square root of its size, rounded to the nearest integer with a minimum of 1 XP per recipient. Use [XP:Nimue Mortis:50|Picked the lock] only for genuinely solo actions. ${namedXpRecipient}`,
+    individual: `Party XP is Individual. Award XP only with named tags, such as [XP:Nimue Mortis:50|Picked the lock]. Emit one tag per character who earned XP. ${namedXpRecipient}`,
+    'player-only': 'Party XP is Player-only. Always use PARTY for XP awards, as in [XP:PARTY:150|Found the vault]. Only {{user}} receives the award.',
+};
+
 function fillDefaults(target, defaults) {
     for (const [key, value] of Object.entries(defaults)) {
         if (target[key] === undefined) target[key] = structuredClone(value);
@@ -51,6 +60,8 @@ export function buildManagedMainPrompt(rawText, values = {}) {
         content = `${content}\n\n<economy_anchor>\n${economyAnchor}\nOverride generic RPG/D&D prices with these benchmarks for all item worths, bribes, wages, and payouts.\n</economy_anchor>`;
     }
     if (content.includes('{{modulesText}}')) content = content.replace('{{modulesText}}', buildModulesInstructionText(settings));
+    const distribution = settings.progressionSettings?.distribution;
+    content = content.replaceAll('{{xpAwardRules}}', Object.hasOwn(xpAwardRules, distribution) ? xpAwardRules[distribution] : xpAwardRules.shared);
     if (!settings.rngEnabled) {
         content = content.replace(/.*RollTheDice(?:D100)?.*\n?/gi, '')
             .replace(/.*\[RNG_QUEUE(?:_d100)?\s+v[\d.]+[^\]]*\].*\n?/gi, '');

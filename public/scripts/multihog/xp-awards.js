@@ -25,6 +25,11 @@ export function formatAwards(text) {
 export function allocateAwards(text, roster, mode = 'shared', previous = []) {
     const awards = [];
     const remaining = previous.slice();
+    const active = roster.filter(actor => !actor.benched);
+    const eligible = active.filter(actor => actor.id && roster.filter(other => other.id === actor.id).length === 1);
+    const softSplit = mode === 'split' || mode === 'individual';
+    const playerOnly = mode === 'player-only';
+    const partyRecipients = playerOnly ? eligible.filter(actor => actor.player) : eligible;
     for (const [, target, raw, detail] of String(text).matchAll(tag)) {
         const name = actorName(target);
         const reason = detail.trim();
@@ -36,19 +41,19 @@ export function allocateAwards(text, roster, mode = 'shared', previous = []) {
             continue;
         }
         const party = name === 'party';
-        const recipients = roster.filter(actor => {
-            if (actor.benched) return false;
-            if (party) return mode !== 'player-only' || actor.player;
-            const label = actorName(actor.label);
-            return label === name || (!actor.player && label.replace(/\s+\([^()]+\)$/, '') === name);
-        });
-        if (!recipients.length || (!party && recipients.length !== 1)) continue;
-        const grants = {};
-        for (const actor of recipients) {
-            if (!actor.id || roster.filter(other => other.id === actor.id).length !== 1) continue;
-            grants[actor.id] = party && mode === 'split' ? Math.floor(amount / recipients.length) : amount;
+        let recipients = partyRecipients;
+        if (!party) {
+            const matches = active.filter(actor => {
+                const label = actorName(actor.label);
+                return label === name || (!actor.player && label.replace(/\s+\([^()]+\)$/, '') === name);
+            });
+            if (matches.length !== 1 || !partyRecipients.includes(matches[0])) continue;
+            if (softSplit || playerOnly) recipients = matches;
         }
-        if (Object.keys(grants).length) awards.push({ name, reason, amount, grants });
+        if (!recipients.length) continue;
+        const perRecipient = party && softSplit ? Math.max(1, Math.round(amount / Math.sqrt(recipients.length))) : amount;
+        const grants = Object.fromEntries(recipients.map(actor => [actor.id, perRecipient]));
+        awards.push({ name, reason, amount, grants });
     }
     return awards;
 }

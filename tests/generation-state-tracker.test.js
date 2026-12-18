@@ -577,6 +577,24 @@ describe('server-owned State Tracker execution', () => {
         expect(multihog.getComponent('campaign', chat.chatId, 'tracker').value.currentMemo).toContain('09:00');
     });
 
+    test('a direct State Tracker task publishes a companion threshold crossing', async () => {
+        const tracker = () => multihog.getComponent('campaign', chat.chatId, 'tracker');
+        const memo = '[PARTY]\nIlthara (Wizard): 13/13 HP\nLevel: 2 | XP: 295/300\n[/PARTY]';
+        multihog.commitComponent({ scope: 'campaign', scopeId: chat.chatId, component: 'tracker',
+            expectedRevision: tracker().revision, mutationId: 'seed-companion-xp',
+            operations: [{ type: 'set', path: 'currentMemo', value: memo }],
+        });
+        const queued = chats.queueTrackerTask(manualRequest({ mode: 'direct', instruction: 'Give Ilthara 15 XP.' }));
+        const worker = new GenerationCoordinator(multihog, { chats, lore, directories, readSecret,
+            provider: scriptedProvider([{ type: 'delta', text: memo.replace('295', '310') }]) });
+        await worker.waitForIdle();
+        const levelUp = { label: 'Ilthara (Wizard)', currentXp: 310, previousLevel: 2, newLevel: 3, trackerRunId: queued.runId };
+        const run = multihog.getGenerationRun(queued.runId);
+        expect(run.status).toBe('finalized');
+        expect(run.jobs.find(job => job.kind === 'state-tracker')?.output).toMatchObject({ levelUp: true, levelUpTrigger: levelUp });
+        expect(tracker().value.progressionQueue).toMatchObject([levelUp]);
+    });
+
     test.each([
         { mode: 'direct', priorXp: '', expectedXp: 'Level: 4 | XP: 0/3,000' },
         { mode: 'direct', priorXp: 'Level: 3 | XP: 2,700/6,500', expectedXp: 'Level: 4 | XP: 0/3,000' },

@@ -8,6 +8,7 @@ import { AppStateRepository } from '../src/app-state/repository.js';
 import { ChatStateRepository } from '../src/chat-state/repository.js';
 import { LorebookRepository } from '../src/lorebooks/repository.js';
 import { GenerationCoordinator } from '../src/multihog/generation-coordinator.js';
+import { parseLevelUpResolveOutput } from '../src/multihog/level-up-generation.js';
 import { executeStateTrackerJob } from '../src/multihog/state-tracker-executor.js';
 import { MultihogRepository } from '../src/multihog/repository.js';
 import { MULTIHOG_COMPONENTS } from '../public/scripts/multihog/schema-registry.js';
@@ -150,17 +151,108 @@ describe('server-owned Level-Up Agent pipeline', () => {
         expect(saved.value.currentMemo).toContain('Lyra: 21/21 HP\nLevel: 4 | XP: 500/300');
     });
 
+    test.each([true, false])('deleting level-up messages rewinds stats separately from narrator XP (queued=%s)', async queued => {
+        const { chatId } = chat;
+        const tracker = () => multihog.getComponent('campaign', chatId, 'tracker');
+        const memo = '[XP]Level: 3 | XP: 2695/2700[/XP]\n[CHARACTER]Gaelan: 26/26 HP | DEX 17[/CHARACTER]';
+        await finalizeTrackerTurn(memo, 'NO_CHANGES_DETECTED', queued ? '[XP:PARTY:5|Discovery]' : 'Discovery');
+        const before = tracker();
+        const original = chats.getChat(chatId).messages;
+        const commit = (mutationId, op) => {
+            const current = chats.getChat(chatId);
+            return chats.commitChat({ chatId, mutationId, expectedRevision: current.revision, loadToken: current.loadToken, operations: [op] });
+        };
+        const append = (phase, values, expectedRevision = tracker().revision) => ({
+            type: values ? 'level-up.append' : 'message.append', payload: { mes: phase, is_user: phase === 'choice', is_system: phase !== 'choice',
+                extra: { multihogLevelUp: true, levelUpPhase: phase, targetLevel: 4 } },
+            ...(values ? { levelUpUpdate: { expectedRevision, values } } : {}),
+        });
+        const pendingLevelUp = { previousLevel: 3, targetLevel: 4, ...(queued ? { actor: before.value.progressionQueue[0] } : {}) };
+        commit('proposal', append('proposal', { pendingLevelUp }));
+        commit('choice', append('choice'));
+        const firstStep = chats.getChat(chatId).messages;
+        const advanced = { ...pendingLevelUp, remainingSteps: ['feature'], acceptedChoices: { attribute: '+2 DEX' } };
+        commit('next-step', append('clarify', { pendingLevelUp: advanced }));
+        const prompt = chats.getChat(chatId).messages.at(-1);
+        const replacement = {
+            type: 'level-up.replace', messageId: prompt.message_id, payload: { ...prompt, mes: 'Choose a different feature' },
+            levelUpUpdate: { expectedRevision: tracker().revision, values: { pendingLevelUp: { ...advanced, choicePrompt: 'Choose a different feature' } } },
+        };
+        expect(() => commit('wrong-prompt', { ...replacement, messageId: firstStep.at(-2).message_id }))
+            .toThrow(expect.objectContaining({ status: 409 }));
+        commit('regenerate', replacement);
+        expect(chats.getChat(chatId).messages).toHaveLength(firstStep.length + 1);
+        expect(chats.getChat(chatId).messages.at(-1)).toMatchObject({ message_id: prompt.message_id, mes: 'Choose a different feature' });
+        expect(tracker().value.pendingLevelUp.acceptedChoices).toEqual({ attribute: '+2 DEX' });
+        commit('undo-next-step', { type: 'snapshot.replace', messages: firstStep });
+        expect(tracker().value.pendingLevelUp).toEqual(pendingLevelUp);
+        const proposed = chats.getChat(chatId).messages;
+        const values = { currentMemo: before.value.currentMemo.replace('26/26', '34/34').replace('DEX 17', 'DEX 19').replace('Level: 3', 'Level: 4'),
+            pendingLevelUp: null, ...(queued ? { progressionQueue: [] } : { lastProcessedLevel: 4 }) };
+        expect(() => commit('stale', append('resolved', values, before.revision))).toThrow(expect.objectContaining({ status: 409 }));
+        expect(chats.getChat(chatId).messages).toHaveLength(proposed.length);
+        commit('resolved', append('resolved', values));
+        expect(tracker().value.currentMemo).toContain('DEX 19');
+        commit('undo-resolution', { type: 'snapshot.replace', messages: proposed });
+        expect(tracker().value.currentMemo).toBe(before.value.currentMemo);
+        expect(tracker().value.pendingLevelUp).toEqual(pendingLevelUp);
+        commit('resolve-again', append('resolved', values));
+        commit('undo-sequence', { type: 'snapshot.replace', messages: original });
+        expect(tracker().value).toEqual(before.value);
+        commit('automatic', append('resolved', values));
+        const summary = chats.getChat(chatId).messages.at(-1);
+        commit('undo-automatic', { type: 'message.delete', messageId: summary.message_id });
+        expect(tracker().value).toEqual(before.value);
+
+        // Earlier implementations saved the pending field independently of its message.
+        multihog.commitComponent({
+            scope: 'campaign', scopeId: chatId, component: 'tracker', expectedRevision: tracker().revision,
+            mutationId: 'legacy-pending', operations: [{ type: 'set', path: 'pendingLevelUp', value: pendingLevelUp }],
+        });
+        commit('repair-legacy-pending', { type: 'level-up.reconcile' });
+        expect(tracker().value).toEqual({ ...before.value, pendingLevelUp: null });
+    });
+
     test('only final Narrator awards queue levels and the tracker cannot duplicate them', async () => {
         const result = await finalizeTrackerTurn(
             '[XP]Level: 1 | XP: 0/300[/XP]\n[CHARACTER]Alden: 20/20 HP[/CHARACTER]\n[PARTY]Lyra: 10/10 HP\nLevel: 1 | XP: 0/300[/PARTY]',
             '[XP]Level: 9 | XP: 48000/64000[/XP]',
             'First [XP:PARTY:300|Door] then [XP:PARTY:600|Vault]',
         );
-        expect(result.jobs.find(j => j.kind === 'state-tracker').output.levelUp).toBe(false);
+        expect(result.jobs.find(j => j.kind === 'state-tracker').output.levelUp).toBe(true);
         const { value } = multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER);
         expect(value.currentMemo.match(/XP: 900/g)).toHaveLength(2);
         expect(value.progressionQueue.map(item => item.newLevel)).toEqual([2, 3, 2, 3]);
         expect(new Set(value.progressionQueue.map(item => item.actorId)).size).toBe(2);
+    });
+
+    test('resolves a selected companion ahead of the first queued actor', async () => {
+        await finalizeTrackerTurn(
+            '[CHARACTER]Alden: 20/20 HP[/CHARACTER]\n[PARTY]Lyra: 10/10 HP\nLevel: 1 | XP: 0/300[/PARTY]\n[XP]Level: 1 | XP: 0/300[/XP]',
+            'NO_CHANGES_DETECTED',
+            '[XP:PARTY:300|Door]',
+        );
+        const { chatId } = chat;
+        const before = multihog.getComponent('campaign', chatId, 'tracker');
+        const queue = before.value.progressionQueue;
+        const companion = queue[1];
+        expect(companion).toMatchObject({ player: false, newLevel: 2 });
+        const current = chats.getChat(chatId);
+        const currentMemo = before.value.currentMemo.replace('Level: 1 | XP: 300/300[/PARTY]', 'Level: 2 | XP: 300/900[/PARTY]');
+        chats.commitChat({
+            chatId, expectedRevision: current.revision, loadToken: current.loadToken, mutationId: 'resolve-companion-first',
+            operations: [{
+                type: 'level-up.append',
+                payload: { mes: 'Lyra reaches level 2.', is_user: false, is_system: true,
+                    extra: { multihogLevelUp: true, levelUpPhase: 'resolved', targetLevel: 2, actorId: companion.actorId } },
+                levelUpUpdate: { expectedRevision: before.revision, values: { currentMemo, progressionQueue: [queue[0]], pendingLevelUp: null } },
+            }],
+        });
+        expect(multihog.getComponent('campaign', chatId, 'tracker').value).toMatchObject({
+            currentMemo,
+            progressionQueue: [queue[0]],
+            earnedLevels: { [companion.actorId]: [{ newLevel: 2 }] },
+        });
     });
 
     test.each([
@@ -185,6 +277,9 @@ describe('server-owned Level-Up Agent pipeline', () => {
     });
 
     test('credits a named companion by bare name and queues only that companion', async () => {
+        multihog.commitComponent({ scope: 'campaign', scopeId: chat.chatId, component: 'campaign-config',
+            expectedRevision: 0, mutationId: 'individual-xp',
+            operations: [{ type: 'set', path: 'progressionSettings', value: { distribution: 'individual' } }] });
         await finalizeTrackerTurn(
             '[CHARACTER]Alden: 20/20 HP[/CHARACTER]\n[XP]Level: 3 | XP: 900/2700[/XP]\n'
                 + '[PARTY]Elara (Ranger): 26/45 HP\nLevel: 3 | XP: 2650/2700\nKael (Fighter): 40/40 HP\nLevel: 3 | XP: 900/2700[/PARTY]',
@@ -195,6 +290,47 @@ describe('server-owned Level-Up Agent pipeline', () => {
         expect(value.currentMemo).toContain('Elara (Ranger): 25/45 HP\nLevel: 3 | XP: 2700/2700');
         expect(value.currentMemo).toContain('Kael (Fighter): 40/40 HP\nLevel: 3 | XP: 900/2700');
         expect(value.progressionQueue).toMatchObject([{ label: 'Elara (Ranger)', newLevel: 4, currentXp: 2700 }]);
+    });
+
+    test('queues Ilthara each time she crosses her recorded threshold in play, while hand edits save quietly', async () => {
+        const { chatId } = chat;
+        const tracker = () => multihog.getComponent('campaign', chatId, 'tracker');
+        const memo = '[PARTY]Ilthara Sunquill (Wizard): 13/13 HP\nLevel: 2 | XP: 290/300[/PARTY]';
+        await finalizeTrackerTurn(memo, 'NO_CHANGES_DETECTED', '[XP:PARTY:50|Discovery]');
+        expect(tracker().value.progressionQueue).toMatchObject([{ player: false, previousLevel: 2, newLevel: 3,
+            currentXp: 340, xpThreshold: 300, nextThreshold: 2700 }]);
+        const edit = (value, mutationId) => multihog.commitComponent({ scope: 'campaign', scopeId: chatId, component: 'tracker',
+            expectedRevision: tracker().revision, mutationId, operations: [{ type: 'set', path: 'currentMemo', value }] });
+        edit(memo, 'lower-ilthara-xp');
+        expect(tracker().value.progressionQueue).toEqual([]);
+        const raised = edit(memo.replace('290', '2500'), 'raise-ilthara-xp');
+        expect(raised.value.progressionQueue).toEqual([]);
+        edit(memo.replace('290', '295'), 'correct-ilthara-xp');
+        await finalizeTrackerTurn(undefined, 'NO_CHANGES_DETECTED', '[XP:PARTY:15|Discovery]');
+
+        const advance = (currentMemo, mutationId) => {
+            const current = chats.getChat(chatId);
+            return chats.commitChat({ chatId, expectedRevision: current.revision, loadToken: current.loadToken, mutationId,
+                operations: [{
+                    type: 'level-up.append',
+                    payload: { mes: 'Ilthara reaches level 3.', is_user: false, is_system: true,
+                        extra: { multihogLevelUp: true, levelUpPhase: 'resolved', targetLevel: 3 } },
+                    levelUpUpdate: { expectedRevision: tracker().revision, values: { currentMemo, progressionQueue: [], pendingLevelUp: null } },
+                }],
+            });
+        };
+        expect(() => advance(tracker().value.currentMemo, 'wrong-ilthara-result')).toThrow(expect.objectContaining({ status: 422 }));
+        const advanced = '[PARTY]Ilthara Sunquill (Wizard): 19/19 HP\nLevel: 3 | XP: 310/2,700[/PARTY]';
+        advance(advanced, 'resolve-ilthara');
+        expect(tracker().value).toMatchObject({ currentMemo: advanced, progressionQueue: [] });
+        edit(memo.replace('290', '295'), 'rewind-ilthara');
+        expect(tracker().value.progressionQueue).toEqual([]);
+        const replay = await finalizeTrackerTurn(undefined, 'NO_CHANGES_DETECTED', '[XP:PARTY:15|Another discovery]');
+        expect(replay.jobs.find(job => job.kind === 'state-tracker').output.levelUpTrigger)
+            .toMatchObject({ label: 'Ilthara Sunquill (Wizard)', newLevel: 3, currentXp: 310 });
+        expect(tracker().value.progressionQueue).toMatchObject([{ previousLevel: 2, newLevel: 3, currentXp: 310 }]);
+        advance(advanced, 'resolve-ilthara-again');
+        expect(tracker().value).toMatchObject({ currentMemo: advanced, progressionQueue: [] });
     });
 
     test('swiping away and returning restores XP and original dice after reopening', async () => {
@@ -250,22 +386,25 @@ describe('server-owned Level-Up Agent pipeline', () => {
         expect(tracker().value.progressionQueue).toMatchObject([{ newLevel: 2, reverse: true }]);
     });
 
-    test('unsupported chats cannot enable progression with metadata patches or memo writes', async () => {
+    test('older chats receive server-owned progression on the next narrator turn', async () => {
         multihog.database.prepare('UPDATE chats SET metadata_json = ? WHERE id = ?').run('{}', chat.chatId);
         const current = chats.getChat(chat.chatId);
         chats.commitChat({ chatId: chat.chatId, expectedRevision: current.revision, mutationId: 'old-patch',
             loadToken: current.loadToken, operations: [{ type: 'metadata.patch', patch: { multihogProgression: { version: 1 } } }] });
-        expect(() => multihog.commitComponent({ scope: 'campaign', scopeId: chat.chatId, component: 'campaign-config',
-            expectedRevision: 0, mutationId: 'old-config', operations: [{ type: 'set', path: 'progressionSettings', value: {} }] }))
-            .toThrow('Start a new campaign');
+        expect(chats.getChat(chat.chatId).metadata.multihogProgression).toBeUndefined();
+        multihog.commitComponent({ scope: 'campaign', scopeId: chat.chatId, component: 'campaign-config',
+            expectedRevision: 0, mutationId: 'old-config', operations: [{ type: 'set', path: 'progressionSettings', value: {} }] });
         await finalizeTrackerTurn('[CHARACTER]Iris: 8/8 HP[/CHARACTER]\n[XP]Level: 1 | XP: 0/300[/XP]',
             'NO_CHANGES_DETECTED', '[XP:PARTY:300|Door]');
         const { value } = multihog.getComponent('campaign', chat.chatId, 'tracker');
-        expect(value.currentMemo).toContain('XP: 0/300');
-        expect(value.progressionQueue).toBeUndefined();
+        const { playerId } = chats.getChat(chat.chatId).metadata.multihogProgression;
+        expect(playerId).toBeTruthy();
+        expect(value.currentMemo).toContain('XP: 300');
+        expect(value.progressionQueue).toMatchObject([{ actorId: playerId, newLevel: 2 }]);
     });
 
-    test('queues isolated level-up & level-up-resolve runs with reference docs and excludes unrelated lore', async () => {
+    test.each([true, false])('queues isolated level-up & level-up-resolve runs with reference docs and excludes unrelated lore (legacy=%s)', async legacy => {
+        if (legacy) multihog.database.prepare('UPDATE chats SET metadata_json = ? WHERE id = ?').run('{}', chat.chatId);
         lore.commitEntries({
             scopeId: chat.chatId,
             mutationId: 'seed-lore',
@@ -373,6 +512,7 @@ describe('server-owned Level-Up Agent pipeline', () => {
                     type: 'delta',
                     text: JSON.stringify({
                         requiresChoice: true,
+                        choiceSteps: ['attribute', 'feature', 'bab', 'skills'],
                         requiresChoiceReason: 'Level 4 ASI/Feat',
                         precomputedGains: {
                             hpGainSummary: '+7 Max HP',
@@ -394,6 +534,32 @@ describe('server-owned Level-Up Agent pipeline', () => {
         const completed = multihog.getUtilityRun(queued.runId);
         expect(completed.status).toBe('succeeded');
         expect(completed.output.levelUp).toMatchObject({ requiresChoice: true, targetLevel: 4 });
+
+        const pending = multihog.commitComponent({
+            scope: 'campaign', scopeId: chat.chatId, component: 'tracker',
+            expectedRevision: tracker.revision, mutationId: 'save-pending-choice',
+            operations: [{ type: 'set', path: 'pendingLevelUp', value: {
+                previousLevel: 3, targetLevel: 4, choicePrompt: 'A or B?', rolledXp: 2800, nextThreshold: 6500,
+                remainingSteps: ['attribute', 'feature', 'bab', 'skills'],
+            } }],
+        });
+        const resolution = multihog.queueUtilityRun({
+            callerId: 'level-up-agent', purpose: 'Level-Up Agent', scope: 'campaign',
+            chatId: chat.chatId, expectedChatRevision: currentChat.revision,
+            expectedGlobalRevision: global.revision, expectedCampaignRevision: campaign.revision,
+            expectedTrackerRevision: pending.revision, profileId: profile.id, expectedProfileRevision: profile.revision,
+            intent: { kind: 'level-up-resolve', playerMessage: 'A' }, mutationId: 'resolve-pending-choice',
+        });
+        const resolveRun = multihog.getUtilityRun(resolution.runId);
+        const instructions = resolveRun.messages[0].content;
+        expect(instructions).toContain('GLOBAL_LEVEL_UP_RULE_TEXT');
+        expect(instructions).toContain('CAMPAIGN_LEVEL_UP_RULE_TEXT');
+        expect(instructions).toContain('The only active decision is "attribute"');
+        expect(instructions).toContain('ask only about "feature"');
+        expect(() => parseLevelUpResolveOutput(JSON.stringify({
+            resolved: true, choiceAccepted: true, appliedChoiceSummary: '+1 Dexterity', replyMarkdown: 'Level 4 applied',
+            updatedMemoSections: { CHARACTER: 'Alden: Dexterity 18' },
+        }), { remainingSteps: ['attribute', 'feature'] })).toThrow(expect.objectContaining({ code: 'INVALID_LEVEL_UP_OUTPUT' }));
     });
 
     test('defers image jobs while Level-Up Agent is queued, active, or pending handoff, and includes <choices><button> emoji guidance', async () => {

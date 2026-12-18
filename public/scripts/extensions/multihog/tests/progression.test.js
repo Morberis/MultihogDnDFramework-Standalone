@@ -25,13 +25,35 @@ it('floors each prior HP contribution and rounds bench rewards once', () => {
     expect(benchReward(20, 'major', 'criticalSuccess')).toBe(0);
 });
 
+it('ignores spell slot lines and generic non-HP bars when parsing memo actors', () => {
+    const currentMemo = [
+        '[PARTY]',
+        'Ilthara Sunquill (Wizard): 22/22 HP',
+        'Level: 3 | XP: 900/2700',
+        'Spells: Cantrips: Fire Bolt, Mage Hand',
+        'Spells: Level 1 (2/4): Magic Missile, Shield',
+        '((BAR)) Spells: 2/4',
+        '((B)) Mana: 10/10',
+        'Elara (Ranger) ((HPB)) 26/30',
+        '[/PARTY]',
+    ].join('\n');
+    expect(memoActors({ currentMemo }).map(actor => actor.label)).toEqual([
+        'Ilthara Sunquill (Wizard)',
+        'Elara (Ranger)',
+    ]);
+    expect(Object.values(reconcileMemoActorBindings({}, currentMemo)).map(actor => actor.label)).toEqual([
+        'Ilthara Sunquill (Wizard)',
+        'Elara (Ranger)',
+    ]);
+});
+
 it('binds a pasted companion once and retains grants through renames', () => {
     const currentMemo = '[PARTY]Name: Nimue Mortis | Level: 5 | XP: 0\nLore weaving ~ sapphire[/PARTY]';
     const bindings = reconcileMemoActorBindings({}, currentMemo);
     const [id] = Object.keys(bindings);
     const roster = memoActors({ currentMemo }).map(actor => ({ ...actor, id }));
     const text = '[XP: nimue   mortis :50|Lock]';
-    const awards = allocateAwards(text, roster, 'player-only');
+    const awards = allocateAwards(text, roster, 'individual');
     expect(awards[0].grants).toEqual({ [id]: 50 });
     expect(allocateAwards(text, [], 'shared', awards)).toEqual(awards);
     expect(allocateAwards(text, [...roster, ...roster])).toEqual([]);
@@ -61,7 +83,7 @@ it('matches a unique companion name and requires a qualifier when active names c
     expect(allocateAwards(award, [ranger, { ...cleric, benched: true }])[0].grants).toEqual({ a: 50 });
     expect(allocateAwards(award, [ranger, cleric])).toEqual([]);
     expect(allocateAwards(award, [ranger, { id: 'player', label: 'Elara', player: true }])).toEqual([]);
-    expect(allocateAwards('[XP:Elara (Cleric):50|Found the vault]', [ranger, cleric])[0].grants).toEqual({ b: 50 });
+    expect(allocateAwards('[XP:Elara (Cleric):50|Found the vault]', [ranger, cleric], 'individual')[0].grants).toEqual({ b: 50 });
 });
 
 it('adds companion progression instructions to a saved party module prompt', () => {
@@ -85,13 +107,16 @@ it('orders personal guidance first, opts out and returns to zero documents', () 
 });
 
 it('applies companion sections without normalizing player exceptions', () => {
-    const memo = '[XP]Level: 5 | XP: 0/14000[/XP]\n[CHARACTER]BAB frozen at +2. Mooncraft ◇[/CHARACTER]\n[PARTY]Ali[/PARTY]';
-    const result = applyLevelUpMemoSections(memo, { PARTY: 'Ali · awakened', XP: 'Level: 9' }, { actor: { player: false } });
-    expect(result).toContain(memo.split('[PARTY]')[0]);
-    expect(result).toContain('Ali · awakened');
+    const memo = '[XP]Level: 5 | XP: 0/14000[/XP]\n[CHARACTER]BAB frozen at +2. Mooncraft ◇[/CHARACTER]\n'
+        + '[BENCHED PARTY]\nAli: 8/10 HP\nLevel: 2 | XP: 340/300\n\nBea: 9/9 HP\n[/BENCHED PARTY]';
+    const result = applyLevelUpMemoSections(memo, {
+        'BENCHED PARTY': 'Bea: 1/1 HP\nAli: 14/16 HP\nLevel: 3 | XP: 340/2,700',
+        XP: 'Level: 9',
+    }, { actor: { player: false, label: 'Ali' } });
+    expect(result).toBe(memo.replace('8/10 HP\nLevel: 2 | XP: 340/300', '14/16 HP\nLevel: 3 | XP: 340/2,700'));
 });
 
-it('caps spell tiers, grants the correct budgets and skips benched recipients', () => {
+it('caps spell tiers and grants the correct budgets', () => {
     for (const [casting, tiers, spells, cantrips] of [['full', 9, 42, 5], ['half', 5, 20, 4], ['third', 4, 10, 4]]) {
         const gains = Array.from({ length: 20 }, (_, i) => suggestLevel({ level: i + 1, casting }));
         expect(gains.at(-1).slots).toHaveLength(tiers);
@@ -100,9 +125,40 @@ it('caps spell tiers, grants the correct budgets and skips benched recipients', 
         expect(gains.filter(gain => gain.feature)).toHaveLength(11);
         expect(gains.filter(gain => gain.feat)).toHaveLength(7);
     }
-    const actors = [{ id: 'a', player: true }, { id: 'b' }, { id: 'c', benched: true }];
-    const award = '[XP:PARTY:150|Vault]';
-    expect(allocateAwards(award, actors, 'shared')[0].grants).toEqual({ a: 150, b: 150 });
-    expect(allocateAwards(award, actors, 'split')[0].grants).toEqual({ a: 75, b: 75 });
-    expect(allocateAwards(award, actors, 'player-only')[0].grants).toEqual({ a: 150 });
+});
+
+const player = { id: 'player', label: 'Kieran', player: true };
+const companion = { id: 'nimue', label: 'Nimue Mortis (Wizard)' };
+const benched = { id: 'elara', label: 'Elara (Ranger)', benched: true };
+const roster = [player, companion, benched];
+const partyAward = '[XP:PARTY:100|Found the vault]';
+const namedAward = '[XP:Nimue Mortis:50|Picked the lock]';
+
+it('gives the full Shared award to each active member, even for a named tag', () => {
+    expect(allocateAwards(partyAward, roster)[0].grants).toEqual({ player: 100, nimue: 100 });
+    expect(allocateAwards(namedAward, roster, 'shared')[0].grants).toEqual({ player: 50, nimue: 50 });
+    expect(allocateAwards('[XP:Elara:50|Picked the lock]', roster, 'shared')).toEqual([]);
+});
+
+it.each([
+    [100, 1, 100], [100, 2, 71], [100, 3, 58], [100, 4, 50],
+    [5, 2, 4], [5, 4, 3], [1, 4, 1],
+])('splits %i XP across %i active members for %i XP each', (amount, count, share) => {
+    const active = [player, ...Array.from({ length: count - 1 }, (_, index) => ({ id: `companion-${index}` }))];
+    const awards = allocateAwards(`[XP:PARTY:${amount}|Found the vault]`, [...active, benched], 'split');
+    expect(awards[0].grants).toEqual(Object.fromEntries(active.map(actor => [actor.id, share])));
+});
+
+it.each(['split', 'individual'])('grants full credit for a named award in %s mode', mode => {
+    expect(allocateAwards(namedAward, roster, mode)[0].grants).toEqual({ nimue: 50 });
+});
+
+it('uses the soft split as a fallback for party tags in Individual mode', () => {
+    expect(allocateAwards(partyAward, roster, 'individual')[0].grants).toEqual({ player: 71, nimue: 71 });
+});
+
+it('awards only the player in Player-only mode', () => {
+    expect(allocateAwards(partyAward, roster, 'player-only')[0].grants).toEqual({ player: 100 });
+    expect(allocateAwards('[XP:Kieran:50|Picked the lock]', roster, 'player-only')[0].grants).toEqual({ player: 50 });
+    expect(allocateAwards(namedAward, roster, 'player-only')).toEqual([]);
 });

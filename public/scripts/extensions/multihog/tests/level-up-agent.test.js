@@ -31,9 +31,20 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../../chat-state-client.js', () => ({
     getChatIdentity: () => ({ state: mocks.chatState, chatId: mocks.chatId, revision: mocks.chatRevision, loadToken: 'tok-lvl' }),
     getChatViewSignal: () => new AbortController().signal,
-    createSqliteChatMessageAppend: ({ message }) => ({
+    createSqliteChatMessageAppend: ({ message, levelUpUpdate, replaceLevelUp }) => ({
         commit: async () => {
-            mocks.messages.push(message);
+            if (levelUpUpdate) {
+                expect(levelUpUpdate.expectedRevision).toBe(mocks.trackerRevision);
+                Object.assign(mocks.trackerValue, structuredClone(levelUpUpdate.values));
+                mocks.trackerRevision++;
+            }
+            if (replaceLevelUp) {
+                const index = mocks.messages.findIndex(entry => entry.message_id === message.message_id);
+                expect(index).toBeGreaterThanOrEqual(0);
+                mocks.messages[index] = message;
+            } else {
+                mocks.messages.push(message);
+            }
             mocks.chatRevision += 1;
             return { chatId: mocks.chatId, revision: mocks.chatRevision, detached: false };
         },
@@ -73,6 +84,7 @@ vi.mock('../src/state/sqlite-state-store.js', () => ({
         mocks.commits.push({ scope: 'campaign', component: options?.component || 'tracker', values });
         return { scopeId: mocks.chatId, component: options?.component || 'tracker', revision: mocks.trackerRevision, value: structuredClone(mocks.trackerValue) };
     }),
+    refreshDatabaseCampaign: vi.fn(async () => {}),
     flushStateSaves: vi.fn(async () => {}),
     getCommittedPromptValues: () => ({ ...mocks.globalValue, ...mocks.campaignValue }),
 }));
@@ -96,6 +108,7 @@ import {
 } from '../../../multihog/level-up-contract.js';
 import {
     resolveLevelUpProfile,
+    registerLevelUpChatBridge,
     runLevelUpAgent,
     resolvePendingLevelUp,
     dismissPendingLevelUp,
@@ -486,22 +499,61 @@ describe('Level-Up connection profile routing & fallback', () => {
 });
 
 describe('two-phase Level-Up Agent resolution', () => {
+    it('dismisses the selected actor proposal and can resume it ahead of another actor', async () => {
+        const first = { actorId: 'other-actor', player: false, previousLevel: 2, newLevel: 3 };
+        const player = { ...first, actorId: 'player-id', player: true, currentXp: 950 };
+        mocks.trackerValue.progressionQueue = [first, player];
+        const propose = () => mocks.runUtility.mockResolvedValueOnce({ output: { levelUp: {
+            requiresChoice: true, summaryMarkdown: 'Choose', choicePrompt: 'Moon or sun?', choiceSteps: ['feature'],
+        } } });
+        propose();
+        await runLevelUpAgent({ chatId: mocks.chatId, trigger: player });
+        const { root } = createDomHarness();
+        const dismissButton = syncPendingLevelUpBanner(root).querySelector('.rt-pending-levelup-defer');
+        expect(dismissButton.hidden).toBe(false);
+        dismissButton.click();
+        await vi.waitFor(() => expect(mocks.trackerValue.pendingLevelUp).toBeNull());
+        expect(mocks.trackerValue.progressionQueue).toEqual([first, player]);
+        propose();
+        await runLevelUpAgent({ chatId: mocks.chatId, trigger: player });
+        expect(mocks.runUtility).toHaveBeenLastCalledWith(expect.objectContaining({
+            intent: expect.objectContaining({ actorId: 'player-id' }),
+        }));
+        expect(mocks.trackerValue.pendingLevelUp.actor).toEqual(player);
+    });
+
     it('keeps the original actor, dice and custom wording through a choice and regeneration', async () => {
         const trigger = { actorId: 'player-id', variantId: 'variant', player: true, previousLevel: 2, newLevel: 3,
             currentXp: 950, rolledXp: 950, xpThreshold: 900, nextThreshold: 2700, advice: { rolls: [3] } };
         mocks.trackerValue.progressionQueue = [trigger, { ...trigger, actorId: 'ally', player: false }];
         mocks.trackerValue.currentMemo += '\n[SONGS]Starlight ◇ — BAB frozen at +2[/SONGS]';
-        const propose = () => mocks.runUtility.mockResolvedValueOnce({ output: { levelUp: {
-            requiresChoice: true, summaryMarkdown: 'Choose', choicePrompt: 'Moon or sun?', precomputedGains: {},
+        const propose = choicePrompt => mocks.runUtility.mockResolvedValueOnce({ output: { levelUp: {
+            requiresChoice: true, summaryMarkdown: 'Choose', choicePrompt, choiceSteps: ['feature'], precomputedGains: {},
         } } });
-        propose();
+        propose('Moon or sun?');
         await runLevelUpAgent({ chatId: mocks.chatId, trigger });
         expect(mocks.trackerValue.pendingLevelUp.actor).toEqual(trigger);
-        await dismissPendingLevelUp({ chatId: mocks.chatId });
+        const [prompt] = mocks.messages;
+        mocks.runUtility.mockRejectedValueOnce(new Error('Provider failed'));
+        const regenerate = () => runLevelUpAgent({ chatId: mocks.chatId, trigger, regenerate: true, getPrompt: () => prompt });
+        await expect(regenerate()).rejects.toThrow('Provider failed');
+        expect(mocks.messages).toEqual([prompt]);
+        expect(mocks.trackerValue.pendingLevelUp.choicePrompt).toBe('Moon or sun?');
         expect(mocks.trackerValue.progressionQueue[0]).toEqual(trigger);
-        propose();
-        await runLevelUpAgent({ chatId: mocks.chatId, trigger });
-        mocks.runUtility.mockResolvedValueOnce({ output: { levelUpResolve: { resolved: true, replyMarkdown: 'Moon',
+        propose('Moon or stars?');
+        const { root } = createDomHarness();
+        const unregister = registerLevelUpChatBridge({ getPendingPrompt: () => prompt });
+        try {
+            const button = syncPendingLevelUpBanner(root).querySelector('.rt-pending-levelup-dismiss');
+            expect(button.textContent).toBe('Regenerate');
+            button.click();
+            await vi.waitFor(() => expect(mocks.trackerValue.pendingLevelUp.choicePrompt).toBe('Moon or stars?'));
+        } finally {
+            unregister();
+        }
+        expect(mocks.messages).toHaveLength(1);
+        expect(mocks.messages[0]).toMatchObject({ message_id: prompt.message_id, mes: 'Choose\n\nMoon or stars?' });
+        mocks.runUtility.mockResolvedValueOnce({ output: { levelUpResolve: { resolved: true, choiceAccepted: true, replyMarkdown: 'Moon',
             updatedMemoSections: { XP: 'Level: 3 | XP: 950/2700', ABILITIES: 'Moon' } } } });
         await resolvePendingLevelUp({ chatId: mocks.chatId, playerMessage: 'Moon' });
         expect(mocks.trackerValue.currentMemo).toContain('Starlight ◇ — BAB frozen at +2');
@@ -552,6 +604,7 @@ describe('two-phase Level-Up Agent resolution', () => {
                 levelUp: {
                     targetLevel: 4,
                     requiresChoice: true,
+                    choiceSteps: ['attribute', 'feature'],
                     requiresChoiceReason: 'Level 4 ASI/Feat',
                     precomputedGains: { hpGainSummary: '+7 Max HP', newFeatures: [], babAndAprSummary: 'BAB +4', skillPointsSummary: '+2', partySyncDeltas: ['Lyra: +5 HP'] },
                     choicePrompt: 'Option A / B / C',
@@ -577,7 +630,7 @@ describe('two-phase Level-Up Agent resolution', () => {
                     targetLevel: 4,
                     resolved: false,
                     appliedChoiceSummary: '',
-                    replyMarkdown: 'Great Weapon Master grants a bonus attack on crit/kill and -5/+10 power attack.',
+                    replyMarkdown: 'Strength will improve your melee attacks. Which attribute do you want to improve?',
                     updatedMemoSections: { XP: '', CHARACTER: '', PARTY: '', ABILITIES: '', SPELLS: '' },
                 },
             },
@@ -585,10 +638,20 @@ describe('two-phase Level-Up Agent resolution', () => {
 
         const clarify = await resolvePendingLevelUp({
             chatId: 'chat-lvl-1',
-            playerMessage: 'What does Great Weapon Master do?',
+            playerMessage: 'What does Strength do?',
         });
         expect(clarify).toMatchObject({ intercepted: true, resolved: false });
-        expect(mocks.trackerValue.pendingLevelUp).not.toBeNull();
+        expect(mocks.trackerValue.pendingLevelUp.remainingSteps).toEqual(['attribute', 'feature']);
+
+        const originalMemo = mocks.trackerValue.currentMemo;
+        mocks.runUtility.mockResolvedValueOnce({ output: { levelUpResolve: {
+            resolved: false, choiceAccepted: true, appliedChoiceSummary: '+2 STR', replyMarkdown: 'Which feat?',
+        } } });
+        await resolvePendingLevelUp({ chatId: mocks.chatId, playerMessage: '+2 STR' });
+        expect(mocks.trackerValue.currentMemo).toBe(originalMemo);
+        expect(mocks.trackerValue.pendingLevelUp).toMatchObject({
+            remainingSteps: ['feature'], acceptedChoices: { attribute: '+2 STR' }, choicePrompt: 'Which feat?',
+        });
 
         // Final choice commits stats, sets lastProcessedLevel, and clears pendingLevelUp
         mocks.runUtility.mockResolvedValueOnce({
@@ -597,6 +660,7 @@ describe('two-phase Level-Up Agent resolution', () => {
                 levelUpResolve: {
                     targetLevel: 4,
                     resolved: true,
+                    choiceAccepted: true,
                     appliedChoiceSummary: 'Feat: Great Weapon Master',
                     replyMarkdown: '⬆ LEVEL UP APPLIED — Level 4 (Great Weapon Master)',
                     updatedMemoSections: {
@@ -633,7 +697,7 @@ describe('two-phase Level-Up Agent resolution', () => {
 describe('Reference Docs UI & Pending Level-Up Banner DOM', () => {
     it('adds, edits, toggles, uploads, and deletes reference docs in SQLite', async () => {
         const { root, container } = createDomHarness();
-        bindLevelUpDocsControls(root, { supported: () => true });
+        bindLevelUpDocsControls(root);
 
         const coreToggle = container.querySelector('.rt-levelup-doc-toggle');
         expect(coreToggle.checked).toBe(true);
@@ -780,7 +844,6 @@ describe('Reference Docs UI & Pending Level-Up Banner DOM', () => {
         choicesTag.append(btn1, btn2);
         mesText.append(choicesTag);
         mesEl.append(mesText);
-        chatEl.append(mesEl);
 
         let pending = true;
         const submitted = [];
@@ -790,7 +853,7 @@ describe('Reference Docs UI & Pending Level-Up Banner DOM', () => {
         const bound = bindLevelUpChoiceButtons({
             root: mesEl,
             message: { extra: { multihogLevelUp: true } },
-            isPending: () => pending,
+            isPending: element => pending && element === chatEl.children.at(-1),
             decorate,
             submit: async (choice) => { submitted.push(choice); },
             onInactive: () => { inactiveClicks.push(true); },
@@ -803,6 +866,11 @@ describe('Reference Docs UI & Pending Level-Up Banner DOM', () => {
         expect(wrap.classList.contains('rt-levelup-choices')).toBe(true);
         expect(btn1.getAttribute('data-cyoa-bound')).toBe('true');
         expect(btn1.getAttribute('data-levelup-choice')).toBe('true');
+        expect(btn1.disabled).toBe(true);
+
+        chatEl.append(mesEl);
+        await Promise.resolve();
+        expect(wrap.classList.contains('is-resolved')).toBe(false);
         expect(btn1.disabled).toBe(false);
 
         btn2.click();

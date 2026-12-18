@@ -1692,11 +1692,12 @@
 
 .rt-section-header-right {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
 }
 
-.rt-fullview-btn, .rt-category-settings-btn, .rt-party-compact-btn {
+.rt-fullview-btn, .rt-category-settings-btn, .rt-party-compact-btn, .rt-progression-settings-btn {
     background: none;
     border: none;
     padding: 0;
@@ -1712,7 +1713,7 @@
     justify-content: center;
 }
 
-.rt-fullview-btn:hover, .rt-category-settings-btn:hover, .rt-party-compact-btn:hover {
+.rt-fullview-btn:hover, .rt-category-settings-btn:hover, .rt-party-compact-btn:hover, .rt-progression-settings-btn:hover {
     opacity: 1;
     color: var(--rt-text);
 }
@@ -1768,7 +1769,7 @@
     color: var(--rt-text-muted);
 }
 
-.rt-party-compact-btn {
+.rt-party-compact-btn, .rt-progression-settings-btn {
     font-size: 9px;
     font-weight: 700;
     letter-spacing: 0.2px;
@@ -1777,6 +1778,16 @@
     border: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: 4px;
     opacity: 0.7;
+    white-space: nowrap;
+}
+
+.rt-progression-settings-btn {
+    gap: 4px;
+}
+
+.rt-progression-settings-btn i {
+    font-size: 0.85em;
+    color: #f39c12;
 }
 
 .rt-party-compact-btn.active {
@@ -4463,10 +4474,10 @@
 
 .rt-xp-bar {
     height: 100%;
-    background: linear-gradient(90deg, #f39c12, #e67e22);
+    background: linear-gradient(90deg, #0055d4, #0080ff);
     border-radius: 4px;
     transition: width 0.6s cubic-bezier(0.25, 0.8, 0.25, 1);
-    box-shadow: 0 0 10px rgba(243, 156, 18, 0.4);
+    box-shadow: 0 0 10px rgba(0, 112, 221, 0.45);
 }
 
 .rt-xp-gain-floater {
@@ -4474,14 +4485,14 @@
     top: 4px;
     left: 50%;
     z-index: 2;
-    color: #f39c12;
+    color: #3399ff;
     font-size: 1.08em;
     font-weight: 900;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     transform: translateX(-50%);
     text-shadow:
-        0 0 7px rgba(243, 156, 18, 0.65),
+        0 0 7px rgba(0, 112, 221, 0.65),
         0 2px 4px rgba(0, 0, 0, 0.72);
     pointer-events: none;
 }
@@ -4542,7 +4553,7 @@
 
 .rt-bottom-xp-content .rt-xp-bar {
     border-radius: 1px;
-    box-shadow: inset 0 1px rgba(255, 255, 255, 0.24), 0 0 8px rgba(243, 156, 18, 0.38);
+    box-shadow: inset 0 1px rgba(255, 255, 255, 0.24), 0 0 8px rgba(0, 112, 221, 0.42);
 }
 
 .rt-bottom-xp-content .rt-xp-gain-floater {
@@ -12552,6 +12563,11 @@ dialog.popup.rt-help-popup {
 .rt-levelup-doc-scope-select { flex: 0 1 140px; }
 .rt-levelup-doc-content-input { width: 100%; box-sizing: border-box; resize: vertical; font-size: 0.85em; }
 .rt-levelup-docs-list { display: flex; flex-direction: column; gap: 4px; }
+.rt-progression-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.rt-progression-field label { justify-content: flex-start; flex: 0 1 auto; }
+.rt-progression-section-heading { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.12); }
+.rt-progression-section-heading:first-child { margin-top: 4px; }
+.rt-progression-section-heading small { opacity: 0.72; font-size: 0.85em; }
 .rt-levelup-docs-empty { font-size: 0.78em; opacity: 0.65; padding: 4px 2px; }
 .rt-levelup-doc-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid rgba(255,255,255,0.1); border-radius: 5px; background: rgba(255,255,255,0.03); }
 .rt-levelup-doc-scope { font-size: 0.72em; padding: 1px 6px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.2); opacity: 0.8; white-space: nowrap; flex: 0 0 auto; }
@@ -12559,7 +12575,20 @@ dialog.popup.rt-help-popup {
 .rt-pending-levelup-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; margin-bottom: 6px; border-radius: 6px; border: 1px solid rgba(79, 209, 165, 0.45); background: rgba(79, 209, 165, 0.12); font-size: 0.85em; transition: border-color 150ms ease, background-color 150ms ease; }
 .rt-pending-levelup-banner.is-working { border-color: rgba(246, 196, 83, 0.65); background: rgba(246, 196, 83, 0.14); }
 .rt-pending-levelup-spinner { flex: 0 0 auto; display: inline-flex; align-items: center; color: #f6c453; }
-.rt-pending-levelup-spinner[hidden] { display: none !important; }
+.rt-pending-levelup-spinner[hidden],
+.rt-pending-levelup-banner button[hidden] { display: none !important; }
+.rt-deferred-level-up.menu_button {
+    text-transform: none;
+    width: max-content;
+    flex: 0 0 auto;
+    white-space: nowrap;
+    color: #ffda7c;
+    background: #332508;
+    border: 1px solid #f6c453;
+    box-shadow: 0 0 9px rgba(246, 196, 83, 0.65);
+}
+.rt-benched-level-up { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rt-pending-levelup-defer { width: max-content; white-space: nowrap; flex: 0 0 auto; }
 .rt-pending-levelup-text { flex: 1 1 220px; min-width: 0; font-weight: 600; }
 .rt-combat-init-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; margin-bottom: 6px; border-radius: 6px; border: 1px solid rgba(239, 68, 68, 0.6); background: rgba(239, 68, 68, 0.14); font-size: 0.85em; transition: border-color 150ms ease, background-color 150ms ease; }
 .rt-combat-init-spinner { flex: 0 0 auto; display: inline-flex; align-items: center; color: #f87171; }
@@ -12570,6 +12599,7 @@ dialog.popup.rt-help-popup {
 .rt-batch-controls .menu_button { flex: none; width: max-content; white-space: nowrap; margin: 0; }
 .rt-batch-controls [hidden], .rt-combat-init-spinner[hidden] { display: none; }
 .rt-batch-mode[aria-pressed="true"] { border-color: #34d399; }
+#chat .mes.rt-levelup-intermediate { display: none !important; }
 .mes_text .rt-levelup-choices.is-resolved button { opacity: 0.58; cursor: default; }
 
 #rt-progression-dialog {
@@ -12606,11 +12636,14 @@ dialog.popup.rt-help-popup {
 .rt-progression-rules ul {
     padding-inline-start: 1.5em;
 }
-.rt-progression-legacy-notice {
-    margin: 0.5rem 0;
-    padding: 0.65rem 0.85rem;
-    border-inline-start: 4px solid #d09122;
-    border-radius: 4px;
-    background: rgba(208, 145, 34, 0.15);
-    font-weight: 600;
+.rt-progression-rules table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-block: .75em;
+}
+.rt-progression-rules :is(th, td) {
+    padding: .3em .4em;
+    border-bottom: 1px solid var(--SmartThemeBorderColor, #666);
+    text-align: start;
+    vertical-align: top;
 }

@@ -1,40 +1,10 @@
 import crypto from 'node:crypto';
 import { MultihogStateError } from './errors.js';
-import { actorName } from '../../public/scripts/multihog/memo-actor-identity.js';
+import { actorName, memoActors } from '../../public/scripts/multihog/memo-actor-identity.js';
 
-export { actorName };
+export { actorName, memoActors, visualMemoBlocks } from '../../public/scripts/multihog/memo-actor-identity.js';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const fail = () => { throw new MultihogStateError('Memo actor bindings failed verification.', 'MEMO_ACTOR_BINDINGS_INVALID', 503); };
-
-export function visualMemoBlocks(memo) {
-    return Object.fromEntries([...String(memo || '').matchAll(/\[([A-Z][A-Z0-9_ ]*)\]([\s\S]*?)\[\/\1\]/gi)]
-        .map(match => [match[1].toUpperCase(), match[2].trim()]));
-}
-
-/** Prose names locate committed roster rows; they are never persisted entity identities. */
-export function memoActors(tracker) {
-    const blocks = visualMemoBlocks(tracker.currentMemo);
-    const actors = [];
-    for (const tag of ['CHARACTER', 'PARTY', 'BENCHED PARTY', 'COMBAT']) {
-        const lines = String(blocks[tag] || '').split('\n');
-        const first = lines.findIndex(value => value.trim());
-        for (const [index, original] of lines.entries()) {
-            const raw = original.trim().replace(/^[-*+•–—](?:\s+|(?=[A-Za-z]))/, '');
-            const marker = raw.match(/^\(\((HP|HPB|HPBAR|BAR|B)\)\)\s*(.*)$/i);
-            const line = marker ? marker[2].trim() : raw;
-            const inlineBar = !marker ? line.match(/^(.+?)\s*\(\((?:BAR|B|HPBAR|HPB)[^)]*\)\)\s*(?:[+-]?[\d,]+|\?+)(?:\/(?:[\d,]+|\?+))?(?:\s*HP)?(?:\s*[:|,].*)?$/i) : null;
-            const hp = inlineBar || (marker
-                ? line.match(/^(.+?):\s*(?:[+-]?[\d,]+|\?+)(?:\/(?:[\d,]+|\?+))?(?:\s*HP)?(?:\s*[:|,].*)?$/i)
-                : line.match(/^(.+?):\s*(?:[+-]?[\d,]+|\?+)(?:\/(?:[\d,]+|\?+))?\s*HP\b/i));
-            const primary = tag === 'CHARACTER' && index === first ? line.match(/^(?:Name:\s*)?([^:\n]+)(?::.*)?$/i)?.[1] : null;
-            const pasted = ['PARTY', 'BENCHED PARTY'].includes(tag)
-                && line.match(/^(?:Name:\s*([^|]+)|([^:|]+):\s*(?:Level\b|Benched\b))/i);
-            const name = hp?.[1] || primary || pasted?.[1] || pasted?.[2];
-            if (name?.trim()) actors.push({ label: name.trim(), tag, content: blocks[tag], line: index });
-        }
-    }
-    return actors;
-}
 
 export function validateMemoActorBindings(bindings = {}) {
     if (!bindings || typeof bindings !== 'object' || Array.isArray(bindings) || Object.keys(bindings).length > 512) fail();

@@ -1,6 +1,8 @@
 import { DEFAULT_CALENDAR_DATE, normalizeCalendarDate, normalizeCalendarDates } from '../../multihog/calendar-date.js';
 import { readRendererConfiguration, readOnboardingConfiguration, readRendererVisual, readRendererBenchEtas, getBarBackground, getBarShowAsPercentage, getBarAnimateChanges } from '../../multihog/renderer-state.js';
 import { formatInWorldTime } from '../../multihog/time-format.js';
+import { getChatIdentity } from '../../chat-state-client.js';
+import { readDeferredLevelUps } from '../../multihog/level-up-deferral.js';
 import { parseXpProgression } from '../../multihog/level-up-contract.js';
 import { lookupCustomPortraitSrc } from './portrait-storage.js';
 import { findMemoActorId } from '../../multihog/memo-actor-identity.js';
@@ -19,7 +21,7 @@ export { loadDetached, saveDetached } from '../../multihog/detached-panel-state.
 
 const DEFAULT_HP_COLOR = '#00ffaa';
 const HP_MARKERS = new Set(['HP', 'HPB', 'HPBAR']);
-const DEFAULT_XP_COLOR = 'linear-gradient(90deg, #f39c12, #e67e22)';
+const DEFAULT_XP_COLOR = 'linear-gradient(90deg, #0055d4, #0080ff)';
 const BUY_ME_A_COFFEE_ICON = new URL('./src/ui/buy_me_a_coffee-63ed78263f6e.svg', import.meta.url).href;
 
 /** CSS tint for any browser-supported solid color token (named or hexadecimal). */
@@ -1241,6 +1243,15 @@ export { getTimeOfDayInfo, renderDayNightBadge } from './src/features/day-night.
         return `<button type="button" class="rt-party-compact-btn${active}" data-tag="PARTY" aria-pressed="${isOn ? 'true' : 'false'}" title="${title}">Compact Mode</button>`;
     }
 
+    function renderDeferredLevelUpButton(item) {
+        if (!item) return '';
+        return `<button type="button" class="menu_button rt-deferred-level-up" data-rt-level-up-actor="${escapeHtml(item.actorId)}">Level Up</button>`;
+    }
+
+    function renderProgressionSettingsButton(target) {
+        return `<button type="button" class="rt-progression-settings-btn" data-progression="${target}" title="Progression Settings"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i> Progression Settings</button>`;
+    }
+
     const ACTIVE_TAB_KEY = 'rpg_tracker_active_tab';
 
     /** Returns the last-selected tab in Tab Mode, or '' if none set yet. */
@@ -1611,6 +1622,9 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                         results.push(`<div class="rt-card-item">${escapeHtmlWithColor(rawLine)}</div>`);
                     }
                 }
+                const deferred = tag === 'PARTY'
+                    ? readDeferredLevelUps(getChatIdentity().chatId) : [];
+                const bindings = deferred.length ? readRendererVisual().memoActorBindings : null;
                 // Wrap each entity's accumulated HTML in portrait container before returning
                 return results.map((html, idx) => {
                     // Only wrap entity rows (ones that have the entity-row class start), not round headers
@@ -1619,6 +1633,9 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                     const nameMatch = html.match(/class="rt-entity-name"[^>]*>([^<]+)</);
                     if (!nameMatch) return html;
                     const entityName = decodeHtml(nameMatch[1].trim());
+                    const actorId = deferred.length ? findMemoActorId(bindings, entityName) : null;
+                    const levelUp = renderDeferredLevelUpButton(deferred.find(item => item.actorId === actorId));
+                    html += levelUp;
                     const wrapped = wrapEntityHtml(entityName, html, (renderType === 'CHARACTER' || tag === 'CHARACTER') ? 'player' : 'actor');
                     if (tag === 'COMBAT' && defeatedCombatants.has(entityName.toLocaleLowerCase())) {
                         return `<div class="rt-combatant-defeated" data-defeated-combatant="${escapeHtml(entityName)}">${wrapped}</div>`;
@@ -2581,10 +2598,10 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                     <button id="rt-cr-generate-btn" style="width:100%; padding:8px 12px; background:rgba(120,80,220,0.2); border:1px solid rgba(120,80,220,0.6); border-radius:5px; color:var(--rt-text,#eee); font-size:0.92em; font-weight:bold; cursor:pointer; letter-spacing:0.03em;">🎲 Generate Character</button>
                 </div>
 
-                <!-- Character Progression Documents -->
+                <!-- Character Progression Settings -->
                 <div class="rt-onboarding-secondary rt-onboarding-drawer rt-onboarding-progression-drawer">
                     <button type="button" class="rt-onboarding-drawer-toggle" id="rt-onboarding-progression-drawer-toggle" aria-expanded="false" aria-controls="rt-onboarding-progression-drawer-body">
-                        <span class="rt-onboarding-drawer-toggle-label"><span class="rt-onboarding-drawer-icon" aria-hidden="true"><i class="fa-solid fa-chevron-up"></i></span><span>Character Progression Documents<small>Applies to every option above</small></span></span>
+                        <span class="rt-onboarding-drawer-toggle-label"><span class="rt-onboarding-drawer-icon" aria-hidden="true"><i class="fa-solid fa-chevron-up"></i></span><span>Character Progression Settings<small>Applies to every option above</small></span></span>
                         <span class="rt-onboarding-drawer-chevron" aria-hidden="true">&#9656;</span>
                     </button>
                     <div class="rt-onboarding-drawer-body" id="rt-onboarding-progression-drawer-body">
@@ -2901,13 +2918,14 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
         ` : '';
 
         const personaFromCharBtn = tag === 'CHARACTER' ? `
-            <button type="button" data-progression="player" class="menu_button">Progression</button>
+            ${renderDeferredLevelUpButton(readDeferredLevelUps(getChatIdentity().chatId).find(item => item.player))}
+            ${renderProgressionSettingsButton('player')}
             <button class="rt-char-to-persona-btn" data-tag="CHARACTER" title="Create a Lorebook Agent Player Card from this CHARACTER sheet (uses the sheet plus the last 3 story messages)">
                 Create PC Card
             </button>
         ` : '';
 
-        const partyCompactBtn = tag === 'PARTY' ? '<button type="button" data-progression="shared" class="menu_button">Progression</button>' + renderPartyCompactButton(isPartyCompact) : '';
+        const partyCompactBtn = tag === 'PARTY' ? `${renderProgressionSettingsButton('shared')}${renderPartyCompactButton(isPartyCompact)}` : '';
 
         const fullViewBtn = NO_PAGINATE.has(renderType) ? '' : `
             <button class="rt-fullview-btn${isFullView ? ' active' : ''}" data-tag="${tag}" title="${isFullView ? 'Switch to Paged View' : 'Switch to Full List'}">
@@ -3123,6 +3141,7 @@ function renderBenchedPartyPanel(benchedContent, isPanelCollapsed, expandedNames
     }
 
     const timing = readRendererBenchEtas();
+    const deferred = readDeferredLevelUps(getChatIdentity().chatId);
     const chips = roster.map(({ name, status }) => {
         const isOpen = expandedNames.has(name);
         const tooltip = status ? `${name}: ${status}` : name;
@@ -3139,7 +3158,8 @@ function renderBenchedPartyPanel(benchedContent, isPanelCollapsed, expandedNames
         const expandedHtml = isOpen
             ? `<div class="rt-benched-expanded-card">${fullCardByName[name] || ''}</div>`
             : '';
-        return chipHtml + expandedHtml;
+        const levelUp = renderDeferredLevelUpButton(deferred.find(item => item.actorId === actorId));
+        return (levelUp ? `<div class="rt-benched-level-up">${chipHtml}${levelUp}</div>` : chipHtml) + expandedHtml;
     }).join('');
 
     return `<div class="rt-benched-panel${isPanelCollapsed ? ' rt-collapsed' : ''}">

@@ -6,9 +6,11 @@ import {
     readStateComponent,
     commitCampaignValues,
     flushStateSaves,
+    refreshDatabaseCampaign,
 } from '../extensions/multihog/src/state/sqlite-state-store.js';
 import { computeDelta } from '../extensions/multihog/memo-processor.js';
-import { applyLevelUpMemoSections } from './level-up-contract.js';
+import { deferLevelUps, nextQueuedLevelUps } from './level-up-deferral.js';
+import { applyLevelUpMemoSections, isLevelUpPrompt } from './level-up-contract.js';
 import {
     setLevelUpWorkingState,
     clearLevelUpWorkingState,
@@ -95,7 +97,7 @@ export async function resolveLevelUpProfile({
     }
 }
 
-async function defaultAppendMessage(message, { headers, identity, signal, onMessageCommitted } = {}) {
+async function defaultAppendMessage(message, { headers, identity, signal, onMessageCommitted, levelUpUpdate, replaceLevelUp } = {}) {
     const fullMessage = {
         ...structuredClone(message),
         message_id: message.message_id || generateUuid(),
@@ -103,6 +105,8 @@ async function defaultAppendMessage(message, { headers, identity, signal, onMess
     };
     const commit = createSqliteChatMessageAppend({
         message: fullMessage,
+        levelUpUpdate,
+        replaceLevelUp,
         headers,
         identity: identity(),
         signal: signal(),
@@ -110,6 +114,7 @@ async function defaultAppendMessage(message, { headers, identity, signal, onMess
     const result = await commit.commit();
     if (!result.detached) {
         (onMessageCommitted || chatRenderBridge?.onMessageCommitted)?.(fullMessage);
+        if (levelUpUpdate) await refreshDatabaseCampaign(result.chatId);
     }
     return { ...result, message: fullMessage };
 }
@@ -121,25 +126,26 @@ async function defaultAppendMessage(message, { headers, identity, signal, onMess
 export async function runLevelUpAgent({
     chatId,
     trigger,
+    regenerate = false,
     read = readStateComponent,
-    commit = commitCampaignValues,
     flush = flushStateSaves,
     identity = getChatIdentity,
     signal = getChatViewSignal,
     resolveProfile = resolveNativeUtilityProfile,
     runUtility = runUtilityGeneration,
     appendMessage = defaultAppendMessage,
+    getPrompt = level => chatRenderBridge?.getPendingPrompt?.(level),
     getHeaders = () => chatRenderBridge?.getHeaders?.() || {},
     onMessageCommitted,
     onTrackerUpdated,
 } = {}) {
     if (!chatId || !trigger || !Number.isInteger(trigger.newLevel)) return null;
+    if (isLevelUpAgentActive(chatId)) return { skipped: 'in-flight' };
     const dedupeKey = `${chatId}:${trigger.newLevel}`;
     if (!trackInFlightLevelUp(dedupeKey)) return { skipped: 'in-flight' };
 
     try {
         await flush();
-        if (trigger.actorId && !trigger.variantId) return { skipped: 'stale' };
         const currentIdentity = identity();
         if (currentIdentity.state !== 'loaded' || currentIdentity.chatId !== chatId) {
             return { skipped: 'chat-unloaded' };
@@ -148,15 +154,22 @@ export async function runLevelUpAgent({
             chatId,
             fields: ['currentMemo', 'progressionQueue', 'lastProcessedLevel', 'pendingLevelUp'],
         });
-        if (trigger.actorId && JSON.stringify(tracker.value.progressionQueue?.[0]) !== JSON.stringify(trigger)) return { skipped: 'stale' };
+        const queued = nextQueuedLevelUps(tracker.value.progressionQueue).find(item => item.actorId === trigger.actorId);
+        if (trigger.actorId && JSON.stringify(queued) !== JSON.stringify(trigger)) return { skipped: 'stale' };
         if (!trigger.actorId && Number.isInteger(tracker.value?.lastProcessedLevel)
             && tracker.value.lastProcessedLevel >= trigger.newLevel) {
             clearLevelUpWorkingState(chatId);
             chatRenderBridge?.onBannerStateChanged?.();
             return { skipped: 'already-processed' };
         }
-        if (Number.isInteger(tracker.value?.pendingLevelUp?.targetLevel)
-            && tracker.value.pendingLevelUp.targetLevel >= trigger.newLevel) {
+        const existingPending = tracker.value?.pendingLevelUp;
+        const priorPrompt = regenerate ? getPrompt(trigger.newLevel) : null;
+        if (regenerate && (existingPending?.targetLevel !== trigger.newLevel
+            || existingPending?.actor?.actorId !== trigger.actorId
+            || !isLevelUpPrompt(priorPrompt, trigger.newLevel) || !priorPrompt.message_id)) {
+            throw new Error('The active level-up prompt is no longer available.');
+        }
+        if (!regenerate && Number.isInteger(existingPending?.targetLevel)) {
             clearLevelUpWorkingState(chatId);
             chatRenderBridge?.onBannerStateChanged?.();
             return { skipped: 'already-pending' };
@@ -190,12 +203,14 @@ export async function runLevelUpAgent({
             expectedProfileRevision: profile.revision,
             intent: {
                 kind: 'level-up',
+                ...(trigger.actorId ? { actorId: trigger.actorId } : {}),
                 previousLevel: trigger.previousLevel,
                 newLevel: trigger.newLevel,
                 currentXp: trigger.currentXp,
                 xpThreshold: trigger.xpThreshold,
                 rolledXp: trigger.rolledXp,
                 nextThreshold: trigger.nextThreshold,
+                ...(regenerate ? { regenerate: true } : {}),
             },
             headers,
             signal: viewSignal,
@@ -203,30 +218,26 @@ export async function runLevelUpAgent({
 
         const result = run?.output?.levelUp;
         if (!result) throw new Error('Level-Up Agent returned no structured progression output.');
+        if (regenerate && !result.requiresChoice) throw new Error('Regeneration must return a level-up choice.');
         if (viewSignal.aborted || identity().chatId !== chatId) return { skipped: 'chat-changed' };
 
-        const latestTracker = read('tracker', { chatId, fields: ['currentMemo', 'progressionQueue', 'lastProcessedLevel', 'pendingLevelUp'] });
+        const latestTracker = read('tracker', { chatId, fields: ['currentMemo', 'progressionQueue', 'lastProcessedLevel', 'pendingLevelUp', 'memoActorBindings'] });
         if (latestTracker.revision !== tracker.revision || identity().revision !== currentIdentity.revision) throw new Error('The campaign changed during advancement.');
         const priorMemo = String(latestTracker.value?.currentMemo || '');
 
         if (!result.requiresChoice) {
             const nextMemo = applyLevelUpMemoSections(priorMemo, result.updatedMemoSections, {
-                newLevel: trigger.newLevel, actor: trigger.actorId ? trigger : null,
+                newLevel: trigger.newLevel, actor: trigger.actorId
+                    ? { ...trigger, label: latestTracker.value.memoActorBindings?.[trigger.actorId]?.label ?? trigger.label } : null,
                 rolledXp: trigger.currentXp,
             });
             const lastDelta = computeDelta(priorMemo, nextMemo);
-            await commit({
+            const values = {
                 currentMemo: nextMemo,
                 lastDelta,
-                ...(trigger.actorId ? { progressionQueue: tracker.value.progressionQueue.slice(1) } : { lastProcessedLevel: trigger.newLevel }),
+                ...(trigger.actorId ? { progressionQueue: tracker.value.progressionQueue.filter(item => item !== queued) } : { lastProcessedLevel: trigger.newLevel }),
                 pendingLevelUp: null,
-            }, {
-                chatId,
-                component: 'tracker',
-                expectedRevision: latestTracker.revision,
-                mutationId: generateUuid(),
-            });
-            if (viewSignal.aborted || identity().chatId !== chatId) return { skipped: 'chat-changed' };
+            };
             await appendMessage({
                 name: 'Level-Up Agent',
                 is_user: false,
@@ -236,9 +247,10 @@ export async function runLevelUpAgent({
                     type: 'level_up',
                     multihogLevelUp: true,
                     levelUpPhase: 'resolved',
+                    ...(trigger.actorId ? { actorId: trigger.actorId } : {}),
                     targetLevel: trigger.newLevel,
                 },
-            }, { headers, identity, signal, onMessageCommitted });
+            }, { headers, identity, signal, levelUpUpdate: { expectedRevision: latestTracker.revision, values }, onMessageCommitted });
             clearLevelUpWorkingState(chatId);
             untrackInFlightLevelUp(dedupeKey);
             chatRenderBridge?.onBannerStateChanged?.();
@@ -248,6 +260,7 @@ export async function runLevelUpAgent({
         }
 
         const pendingLevelUp = {
+            ...(regenerate ? existingPending : {}),
             ...(trigger.actorId ? { actor: trigger } : {}),
             previousLevel: trigger.previousLevel,
             targetLevel: trigger.newLevel,
@@ -261,28 +274,27 @@ export async function runLevelUpAgent({
             },
             choicePrompt: result.choicePrompt || '',
             requiresChoiceReason: result.requiresChoiceReason || 'Player build choice required.',
-            createdAt: Date.now(),
+            createdAt: regenerate ? existingPending.createdAt : Date.now(),
+            ...(result.choiceSteps?.length ? { remainingSteps: result.choiceSteps } : {}),
         };
-        await commit({ pendingLevelUp }, {
-            chatId,
-            component: 'tracker',
-            expectedRevision: latestTracker.revision,
-            mutationId: generateUuid(),
-        });
-        if (viewSignal.aborted || identity().chatId !== chatId) return { skipped: 'chat-changed' };
+        const values = { pendingLevelUp };
         await appendMessage({
+            ...priorPrompt,
             name: 'Level-Up Agent',
             is_user: false,
             is_system: true,
             mes: [result.summaryMarkdown, result.choicePrompt && !result.summaryMarkdown.includes(result.choicePrompt)
                 ? result.choicePrompt : ''].filter(Boolean).join('\n\n'),
             extra: {
+                ...priorPrompt?.extra,
                 type: 'level_up',
                 multihogLevelUp: true,
-                levelUpPhase: 'proposal',
+                levelUpPhase: priorPrompt?.extra.levelUpPhase ?? 'proposal',
+                ...(trigger.actorId ? { actorId: trigger.actorId } : {}),
                 targetLevel: trigger.newLevel,
             },
-        }, { headers, identity, signal, onMessageCommitted });
+        }, { headers, identity, signal, levelUpUpdate: { expectedRevision: latestTracker.revision, values },
+            replaceLevelUp: regenerate, onMessageCommitted });
         clearLevelUpWorkingState(chatId);
         untrackInFlightLevelUp(dedupeKey);
         chatRenderBridge?.onBannerStateChanged?.();
@@ -305,7 +317,6 @@ export async function resolvePendingLevelUp({
     playerMessage,
     playerName = 'Player',
     read = readStateComponent,
-    commit = commitCampaignValues,
     flush = flushStateSaves,
     identity = getChatIdentity,
     signal = getChatViewSignal,
@@ -320,7 +331,7 @@ export async function resolvePendingLevelUp({
     await flush();
     const currentIdentity = identity();
     const activeChatId = chatId || currentIdentity.chatId;
-    if (!activeChatId || currentIdentity.state !== 'loaded') return { intercepted: false };
+    if (!activeChatId || currentIdentity.state !== 'loaded' || currentIdentity.chatId !== activeChatId) return { intercepted: false };
 
     const tracker = read('tracker', {
         chatId: activeChatId,
@@ -331,10 +342,11 @@ export async function resolvePendingLevelUp({
 
     const text = String(playerMessage || '').trim();
     if (!text) return { intercepted: false };
+    if (isLevelUpAgentActive(activeChatId)) return { intercepted: true };
 
     const headers = getHeaders();
     const viewSignal = signal();
-    const resolvingKey = `${activeChatId}:resolve:${pending.targetLevel}`;
+    const resolvingKey = `${activeChatId}:${pending.targetLevel}`;
     if (!trackInFlightLevelUp(resolvingKey)) return { intercepted: true };
     setLevelUpWorkingState({
         chatId: activeChatId,
@@ -393,27 +405,23 @@ export async function resolvePendingLevelUp({
             return { intercepted: true, detached: true };
         }
 
+        const latestTracker = read('tracker', { chatId: activeChatId, fields: ['currentMemo', 'progressionQueue', 'memoActorBindings'] });
+        if (latestTracker.revision !== freshTracker.revision || identity().revision !== freshIdentity.revision) throw new Error('The campaign changed during advancement.');
         if (result.resolved) {
-            const latestTracker = read('tracker', { chatId: activeChatId, fields: ['currentMemo', 'progressionQueue'] });
-            if (latestTracker.revision !== freshTracker.revision || identity().revision !== freshIdentity.revision) throw new Error('The campaign changed during advancement.');
             const priorMemo = String(latestTracker.value?.currentMemo || '');
             const nextMemo = applyLevelUpMemoSections(priorMemo, result.updatedMemoSections, {
-                newLevel: pending.targetLevel, actor: pending.actor,
+                newLevel: pending.targetLevel, actor: pending.actor
+                    ? { ...pending.actor, label: latestTracker.value.memoActorBindings?.[pending.actor.actorId]?.label ?? pending.actor.label } : null,
                 rolledXp: pending.currentXp ?? pending.rolledXp,
             });
             const lastDelta = computeDelta(priorMemo, nextMemo);
-            await commit({
+            const values = {
                 currentMemo: nextMemo,
                 lastDelta,
-                ...(pending.actor ? { progressionQueue: latestTracker.value.progressionQueue.slice(1) } : { lastProcessedLevel: pending.targetLevel }),
+                ...(pending.actor ? { progressionQueue: latestTracker.value.progressionQueue.filter(item => item.actorId !== pending.actor.actorId
+                    || item.newLevel !== pending.targetLevel) } : { lastProcessedLevel: pending.targetLevel }),
                 pendingLevelUp: null,
-            }, {
-                chatId: activeChatId,
-                component: 'tracker',
-                expectedRevision: latestTracker.revision,
-                mutationId: generateUuid(),
-            });
-            if (viewSignal.aborted || identity().chatId !== activeChatId) return { intercepted: true, detached: true };
+            };
             await appendMessage({
                 name: 'Level-Up Agent',
                 is_user: false,
@@ -423,9 +431,10 @@ export async function resolvePendingLevelUp({
                     type: 'level_up',
                     multihogLevelUp: true,
                     levelUpPhase: 'resolved',
+                    ...(pending.actor ? { actorId: pending.actor.actorId } : {}),
                     targetLevel: pending.targetLevel,
                 },
-            }, { headers, identity, signal, onMessageCommitted: onAgentMessageCommitted });
+            }, { headers, identity, signal, levelUpUpdate: { expectedRevision: latestTracker.revision, values }, onMessageCommitted: onAgentMessageCommitted });
             clearLevelUpWorkingState(activeChatId);
             untrackInFlightLevelUp(resolvingKey);
             chatRenderBridge?.onBannerStateChanged?.();
@@ -434,6 +443,15 @@ export async function resolvePendingLevelUp({
             return { intercepted: true, resolved: true, targetLevel: pending.targetLevel, result };
         }
 
+        const nextPending = {
+            ...pending,
+            choicePrompt: result.replyMarkdown,
+        };
+        if (pending.remainingSteps?.length && result.choiceAccepted) {
+            const [accepted, ...remainingSteps] = pending.remainingSteps;
+            nextPending.remainingSteps = remainingSteps;
+            nextPending.acceptedChoices = { ...pending.acceptedChoices, [accepted]: result.appliedChoiceSummary };
+        }
         await appendMessage({
             name: 'Level-Up Agent',
             is_user: false,
@@ -443,9 +461,11 @@ export async function resolvePendingLevelUp({
                 type: 'level_up',
                 multihogLevelUp: true,
                 levelUpPhase: 'clarify',
+                ...(pending.actor ? { actorId: pending.actor.actorId } : {}),
                 targetLevel: pending.targetLevel,
             },
-        }, { headers, identity, signal, onMessageCommitted: onAgentMessageCommitted });
+        }, { headers, identity, signal, onMessageCommitted: onAgentMessageCommitted,
+            levelUpUpdate: { expectedRevision: latestTracker.revision, values: { pendingLevelUp: nextPending } } });
         clearLevelUpWorkingState(activeChatId);
         untrackInFlightLevelUp(resolvingKey);
         chatRenderBridge?.onBannerStateChanged?.();
@@ -457,7 +477,7 @@ export async function resolvePendingLevelUp({
     }
 }
 
-/** Escape hatch: clear a pending level-up and mark its target level processed. */
+/** Release the composer and defer any queued advancement to the Tracker. */
 export async function dismissPendingLevelUp({
     chatId,
     read = readStateComponent,
@@ -467,7 +487,7 @@ export async function dismissPendingLevelUp({
 } = {}) {
     const activeChatId = chatId || identity().chatId;
     if (!activeChatId) return false;
-    const tracker = read('tracker', { chatId: activeChatId, fields: ['pendingLevelUp', 'lastProcessedLevel'] });
+    const tracker = read('tracker', { chatId: activeChatId, fields: ['pendingLevelUp', 'lastProcessedLevel', 'progressionQueue'] });
     const pending = tracker.value?.pendingLevelUp;
     if (!pending) return false;
     const nextProcessed = Math.max(
@@ -483,6 +503,8 @@ export async function dismissPendingLevelUp({
         expectedRevision: tracker.revision,
         mutationId: generateUuid(),
     });
+    if (pending.actor) deferLevelUps(activeChatId, (tracker.value.progressionQueue || [])
+        .filter(item => item.actorId === pending.actor.actorId));
     onTrackerUpdated?.();
     chatRenderBridge?.onTrackerUpdated?.();
     return true;

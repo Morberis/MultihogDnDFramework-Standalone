@@ -173,6 +173,13 @@ export function bindLevelUpChoiceButtons({
         const mesEl = block.closest?.('.mes') || null;
         flattenLevelUpChoiceBlocks(block, isChromeButton);
         const wraps = Array.from(block.querySelectorAll('.rt-levelup-choices'));
+        // Both chat history and new replies are bound before insertion. The latest
+        // prompt can only be identified after the whole batch has joined #chat.
+        if (wraps.length && mesEl && !mesEl.closest('#chat') && typeof isPending === 'function') {
+            queueMicrotask(() => {
+                if (mesEl.closest('#chat')) syncLevelUpChoiceButtonStates(mesEl, true, isPending);
+            });
+        }
         const pending = typeof isPending === 'function' ? Boolean(isPending(mesEl)) : true;
 
         for (const wrap of wraps) {

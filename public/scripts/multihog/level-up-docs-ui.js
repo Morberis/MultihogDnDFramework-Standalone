@@ -7,6 +7,7 @@ import {
     commitCampaignValues,
 } from '../extensions/multihog/src/state/sqlite-state-store.js';
 import { invalidLevelUpReferenceDocs } from './level-up-contract.js';
+import { isStatFieldLabel } from './memo-actor-identity.js';
 
 const bindings = new WeakMap();
 
@@ -20,7 +21,6 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
     commitGlobal = commitGlobalValues,
     commitCampaign = commitCampaignValues,
     identity = getChatIdentity,
-    supported = () => false,
     report = (error) => globalThis.toastr?.error(error.message || 'Could not save Level-Up reference document.', 'Level-Up Agent'),
 } = {}) {
     if (!root) return null;
@@ -42,7 +42,7 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
     function readAllDocs() {
         const global = read('global-config', { fields: ['progressionLibrary'] });
         const { state: status, chatId } = identity();
-        const loaded = status === 'loaded' && chatId && supported();
+        const loaded = status === 'loaded' && Boolean(chatId);
         const campaign = loaded && read('campaign-config', { chatId, fields: ['progressionSettings'] });
         const tracker = loaded && read('tracker', { chatId, fields: ['memoActorBindings', 'progressionQueue'] });
         return { chatId, status, loaded, actors: tracker?.value?.memoActorBindings || {}, head: tracker?.value?.progressionQueue?.[0],
@@ -229,8 +229,7 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
         const key = state.target;
         const shared = key === 'shared';
         const preference = config.actors?.[key] || {};
-        const legacyCampaign = !loaded && snapshot.status === 'loaded';
-        const selected = legacyCampaign ? [] : (shared ? sharedProgressionDocIds(config) : preference.docs || []);
+        const selected = shared ? sharedProgressionDocIds(config) : preference.docs || [];
         function save(update) {
             void withLock(async () => {
                 if (!loaded || identity().chatId !== snapshot.chatId) throw new Error('Reopen the campaign.');
@@ -248,45 +247,83 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
                 else changeActor({ docs: ids });
             });
         }
-        function field(title, value, choices, change) {
-            const row = document.createElement('label');
-            row.textContent = title;
+        function sectionHeading(title, subtitle) {
+            const heading = document.createElement('div');
+            heading.className = 'rt-progression-section-heading';
+            const label = document.createElement('strong');
+            label.textContent = title;
+            heading.appendChild(label);
+            if (subtitle) {
+                const help = document.createElement('small');
+                help.textContent = subtitle;
+                heading.appendChild(help);
+            }
+            list.appendChild(heading);
+        }
+        let fieldIndex = 0;
+        function field(title, value, choices, change, tooltip) {
+            const row = document.createElement('div');
+            row.className = 'rt-progression-field';
+            const id = `rt-progression-field-${dialog?.open ? 'dialog' : 'drawer'}-${fieldIndex++}`;
+            const label = document.createElement('label');
+            label.htmlFor = id;
+            label.textContent = title;
             const select = document.createElement('select');
-            for (const [id, name] of Object.entries(choices)) {
+            select.id = id;
+            if (tooltip) select.title = tooltip;
+            for (const [choiceId, name] of Object.entries(choices)) {
                 const option = document.createElement('option');
-                option.value = id;
+                option.value = choiceId;
                 option.textContent = name;
                 select.appendChild(option);
             }
             select.value = value;
             select.disabled = state.busy || !loaded;
             select.addEventListener('change', () => change(select.value));
-            row.appendChild(select);
+            row.append(label, select);
             list.appendChild(row);
         }
-        field('Party XP', config.distribution || 'shared', { shared: 'Shared', split: 'Split', 'player-only': 'Player only' },
-            mode => save(() => { config.distribution = mode; }));
+        sectionHeading('Campaign rules', 'These settings apply to everyone in this campaign.');
+        field('Party XP', config.distribution || 'shared', { shared: 'Shared', split: 'Split', individual: 'Individual', 'player-only': 'Player-only' },
+            mode => save(() => { config.distribution = mode; }), 'Split divides party XP softly by active party size (÷√N, minimum 1 XP).');
         field('HP gains', config.hpMode || 'fixed', { fixed: 'Fixed', roll: 'Roll once', minimum: 'Half minimum', higher: 'Higher of two', maximum: 'Maximum' },
             mode => save(() => { config.hpMode = mode; }));
-        field('Applies to', key, { shared: 'Party', player: 'Player', ...Object.fromEntries(
-            Object.entries(actors).map(([id, actor]) => [id, actor.label])) }, selectTarget);
-        if (!shared) {
-            field('Level-up', preference.mode || (key === 'player' ? 'assisted' : 'automatic'),
+        sectionHeading('Progression documents & character settings', 'Choose whether you are editing the shared party defaults or one character.');
+        const validActors = Object.entries(actors).filter(([, actor]) => !isStatFieldLabel(actor?.label));
+        const targetChoices = {
+            shared: 'Party (shared default)',
+            player: 'Player',
+            ...Object.fromEntries(validActors.map(([id, actor]) => [id, actor.label])),
+        };
+        field('Editing settings for', key, targetChoices, selectTarget);
+        if (shared) {
+            field('Default level-up', config.defaultMode || 'automatic',
+                { automatic: 'Automatic', assisted: 'Assisted', manual: 'Manual' },
+                mode => save(() => { config.defaultMode = mode; }));
+            field('Default applies to', config.defaultScope || 'companions',
+                { companions: 'Companions only', all: 'Player & companions' },
+                scope => save(() => { config.defaultScope = scope; }));
+        } else {
+            const fallbackMode = key === 'player' && config.defaultScope !== 'all'
+                ? 'assisted'
+                : (config.defaultMode || 'automatic');
+            field('Level-up', preference.mode || fallbackMode,
                 { assisted: 'Assisted', automatic: 'Automatic', manual: 'Manual' }, mode => save(() => changeActor({ mode })));
             field('Shared guidance', preference.optOut ? 'off' : 'on', { on: 'After personal', off: 'Ignore' },
                 value => save(() => changeActor({ optOut: value === 'off' })));
         }
         const note = document.createElement('p');
         const statusNotes = {
-            loaded: 'This campaign predates character progression. Start a new campaign to use Party XP, HP gains, and progression document selections.',
             loading: 'Campaign settings will be available after the campaign loads.',
             failed: 'The campaign failed to load. Reopen it before changing progression settings.',
             unloaded: 'Open or start a campaign to configure Party XP, HP gains, and progression documents.',
         };
+        const targetName = targetChoices[key] || 'this character';
         note.textContent = loaded
-            ? 'Select optional guidance in priority order. Pending choices keep their proposal until regenerated.'
+            ? (shared
+                ? 'Select shared guidance documents in priority order. Pending level-up choices keep their proposal until regenerated.'
+                : `Select personal guidance documents for ${targetName} in priority order. Pending level-up choices keep their proposal until regenerated.`)
             : statusNotes[snapshot.status];
-        if (legacyCampaign) note.className = 'rt-progression-legacy-notice';
         list.appendChild(note);
         if (!snapshot.chatId && snapshot.status === 'unloaded') {
             list.appendChild(createButton('Start new campaign', '', async () => {
@@ -335,7 +372,7 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
                     if (content.hidden && !content.hasChildNodes()) {
                         const { showdown, DOMPurify } = globalThis;
                         if (showdown?.Converter && DOMPurify?.sanitize) {
-                            const converter = new showdown.Converter({ headerLevelStart: 4, noHeaderId: true });
+                            const converter = new showdown.Converter({ headerLevelStart: 4, noHeaderId: true, tables: true });
                             const markdown = doc.content.replace(/(\*\*)\r?\n(?=- )/g, '$1\n\n');
                             content.innerHTML = DOMPurify.sanitize(converter.makeHtml(markdown));
                         } else {

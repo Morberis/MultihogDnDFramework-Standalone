@@ -188,16 +188,21 @@ export function createSqliteChatMetadataPatch({ patch, headers, identity = getCh
     return createCapturedChatCommit({ operations: [{ type: 'metadata.patch', patch }], headers, identity, signal, mutationId });
 }
 
-/** Append one immutable row; keep this captured envelope for an uncertain retry. */
-export function createSqliteChatMessageAppend({ message, headers, identity = getChatIdentity(), signal = getChatViewSignal(), mutationId = generateUuid() }) {
+/** Commit one message; keep this captured envelope for an uncertain retry. */
+export function createSqliteChatMessageAppend({ message, levelUpUpdate, replaceLevelUp = false, headers, identity = getChatIdentity(), signal = getChatViewSignal(), mutationId = generateUuid() }) {
     if (!message || typeof message !== 'object' || Array.isArray(message)
         || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(message.message_id)) {
         throw new TypeError('A message with an immutable UUID is required.');
     }
     const { message_id: messageId, ...payload } = message;
-    return createCapturedChatCommit({ operations: [{ type: 'message.append', messageId, clientId: messageId, payload }],
-        headers, identity, signal, mutationId, validate: result => result.createdMessageIds?.[messageId] === messageId
+    const type = replaceLevelUp ? 'level-up.replace' : levelUpUpdate ? 'level-up.append' : 'message.append';
+    return createCapturedChatCommit({ operations: [{ type, messageId, clientId: replaceLevelUp ? undefined : messageId, payload, levelUpUpdate }],
+        headers, identity, signal, mutationId, validate: result => (replaceLevelUp || result.createdMessageIds?.[messageId] === messageId)
             && result.affectedMessageIds?.includes(messageId) });
+}
+
+export function reconcileSqlitePendingLevelUp({ headers, identity = getChatIdentity(), signal = getChatViewSignal() } = {}) {
+    return createCapturedChatCommit({ operations: [{ type: 'level-up.reconcile' }], headers, identity, signal, mutationId: generateUuid() }).commit();
 }
 
 function createCapturedChatCommit({ operations, headers, identity, signal, mutationId, validate = () => true }) {

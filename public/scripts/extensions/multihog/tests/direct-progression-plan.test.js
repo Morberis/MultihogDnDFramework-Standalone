@@ -38,7 +38,8 @@ it('freezes only enabled progression documents for an opted-in direct prompt', (
         { id: 'disabled', title: 'Disabled', content: 'DISABLED_RULES' },
     ]);
     set('campaign', chat.chatId, 'campaign-config', 'progressionSettings',
-        { shared: ['core'], actors: { player: { docs: ['custom'] } } });
+        { distribution: 'individual', shared: ['core'], actors: { player: { docs: ['custom'] } } });
+    expect(state.getComponent('campaign', chat.chatId, 'campaign-config').value.progressionSettings.distribution).toBe('individual');
     const options = { mode: 'direct', instruction: 'Update the memo' };
     const plan = opts => composeManualTrackerPlan(state.database, chat.chatId, validateManualTrackerOptions(opts));
     expect(plan(options).progressionGuidance).toBe('');

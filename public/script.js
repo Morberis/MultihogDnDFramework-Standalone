@@ -201,7 +201,7 @@ import {
 
 import { applyExtensionSettings, cancelDebouncedMetadataSave, doDailyExtensionUpdatesCheck, extension_settings, initExtensions, loadExtensionSettings, runGenerationInterceptors } from './scripts/extensions.js';
 import { formatAwards, stripAwards } from './scripts/multihog/xp-awards.js';
-import { flushFirstPartyMultihogState, readFirstPartyGenerationConfiguration, readFirstPartyAgentConnection, initFirstPartyMultihog, notifyFirstPartyChatOpened, refreshFirstPartyCampaign, syncFirstPartyServerRun, maybeInterceptPendingLevelUp } from './scripts/multihog/runtime.js';
+import { flushFirstPartyMultihogState, readFirstPartyGenerationConfiguration, readFirstPartyAgentConnection, initFirstPartyMultihog, notifyFirstPartyChatOpened, offerFirstPartyQueuedLevelUp, refreshFirstPartyCampaign, syncFirstPartyServerRun, maybeInterceptPendingLevelUp } from './scripts/multihog/runtime.js';
 import { COMMENT_NAME_DEFAULT, CONNECT_API_MAP, executeSlashCommandsOnChatInput, initDefaultSlashCommands, initSlashCommandAutoComplete, isExecutingCommandsFromChatInput, pauseScriptExecution, stopScriptExecution, UNIQUE_APIS } from './scripts/slash-commands.js';
 import { initMacroAutoComplete } from './scripts/autocomplete/MacroAutoComplete.js';
 import {
@@ -300,6 +300,7 @@ import { createTrackerTaskController } from './scripts/multihog/tracker-task-con
 import { createManualTaskController } from './scripts/multihog/manual-task-controller.js';
 import { renderGenerationStatus } from './scripts/multihog/generation-session-view.js';
 import { notifyMessageRendered } from './scripts/message-render-service.js';
+import { syncLevelUpTranscript } from './scripts/multihog/level-up-transcript.js';
 import { AudioPlayer } from './scripts/audio-player.js';
 import { MacroEnvBuilder } from './scripts/macros/engine/MacroEnvBuilder.js';
 import { MessageFormatter } from './scripts/message-formatter.js';
@@ -1521,6 +1522,7 @@ export async function showMoreMessages(messagesToLoad = null) {
     } else {
         chatElement.prepend(messageElements);
     }
+    syncLevelUpTranscript(document, chat);
 
     refreshSwipeButtons();
 
@@ -1590,6 +1592,7 @@ export async function redisplayChat({ targetChat = chat, startIndex = 0, fade = 
         applyCharacterTagsToMessageDivs({ mesIds: lodash.range(startIndex, targetChat.length, 1) });
     }
 
+    syncLevelUpTranscript(document, targetChat);
     refreshSwipeButtons(false, fade);
     updateEditArrowClasses();
 
@@ -1671,11 +1674,13 @@ export async function clearChat({ clearData = false } = {}) {
 export async function deleteLastMessage() {
     chat.length = chat.length - 1;
     chatElement.children('.mes').last().remove();
+    syncLevelUpTranscript(document, chat);
     await eventSource.emit(event_types.MESSAGE_DELETED, chat.length);
 }
 
-async function deleteChatTail(firstDeletedIndex, signal) {
+async function deleteChatRange(firstDeletedIndex, signal, lastDeletedIndex = chat.length - 1) {
     const identity = getChatIdentity();
+    const originalLength = chat.length;
     const isTemporary = identity.state === 'unloaded' && this_chid === undefined && !selected_group && name2 === neutralCharacterName;
     const firstDeletedMessage = chat[firstDeletedIndex];
     if (!firstDeletedMessage) return;
@@ -1683,7 +1688,7 @@ async function deleteChatTail(firstDeletedIndex, signal) {
     try {
         await waitUntilCondition(() => !isChatSaving, DEFAULT_SAVE_EDIT_TIMEOUT, 100);
         if (signal.aborted) return;
-        if (activeServerRunId || chat[firstDeletedIndex] !== firstDeletedMessage) {
+        if (activeServerRunId || chat.length !== originalLength || chat[firstDeletedIndex] !== firstDeletedMessage) {
             throw new Error(t`The chat changed before deletion. Try again once it is idle.`);
         }
 
@@ -1691,7 +1696,8 @@ async function deleteChatTail(firstDeletedIndex, signal) {
             isChatSaving = true;
             try {
                 const saved = await saveSqliteChatSnapshot({
-                    messages: chat.slice(0, firstDeletedIndex), metadata: { ...chat_metadata, tainted: true },
+                    messages: [...chat.slice(0, firstDeletedIndex), ...chat.slice(lastDeletedIndex + 1)],
+                    metadata: { ...chat_metadata, tainted: true },
                     headers: getRequestHeaders(), signal, allowClear: firstDeletedIndex === 0,
                     reviewRewind: async fields => {
                         const list = fields.map(field => `<li>${escapeHtml(field)}</li>`).join('');
@@ -1699,7 +1705,7 @@ async function deleteChatTail(firstDeletedIndex, signal) {
                             `<h3>${t`Keep conflicting campaign data?`}</h3><ul>${list}</ul>`
                             + t`Deleting these messages will keep the listed fields and entries as they were when rewind reached the conflict. They may still include effects of deleted turns. Other changes will rewind.`,
                             POPUP_TYPE.CONFIRM, null, { okButton: t`Delete messages`, cancelButton: t`Cancel`, defaultResult: POPUP_RESULT.NEGATIVE });
-                        return confirmed === POPUP_RESULT.AFFIRMATIVE && !activeServerRunId && chat[firstDeletedIndex] === firstDeletedMessage;
+                        return confirmed === POPUP_RESULT.AFFIRMATIVE && !activeServerRunId && chat.length === originalLength && chat[firstDeletedIndex] === firstDeletedMessage;
                     },
                 });
                 if (saved?.cancelled) return;
@@ -1718,13 +1724,19 @@ async function deleteChatTail(firstDeletedIndex, signal) {
     if (signal.aborted) return;
 
     cancelDebouncedChatSave();
-    const firstElement = chatElement.find(`.mes[mesid="${firstDeletedIndex}"]`);
-    firstElement.nextAll('div').remove();
-    firstElement.remove();
-    chat.length = firstDeletedIndex;
+    const minId = getFirstDisplayedMessageId();
+    const deletedCount = lastDeletedIndex - firstDeletedIndex + 1;
+    chatElement.children('.mes').filter((_, element) => {
+        const index = Number(element.getAttribute('mesid'));
+        return index >= firstDeletedIndex && index <= lastDeletedIndex;
+    }).remove();
+    chat.splice(firstDeletedIndex, deletedCount);
+    if (this_edit_mes_id >= firstDeletedIndex) {
+        this_edit_mes_id = this_edit_mes_id <= lastDeletedIndex ? undefined : this_edit_mes_id - deletedCount;
+    }
     chat_metadata.tainted = true;
-    updateViewMessageIds();
-    chatElement.scrollTop(chatElement[0].scrollHeight);
+    updateViewMessageIds(firstDeletedIndex <= minId ? firstDeletedIndex : null);
+    if (lastDeletedIndex === originalLength - 1) chatElement.scrollTop(chatElement[0].scrollHeight);
     saveTokenCache();
 
     try {
@@ -1780,6 +1792,8 @@ export async function deleteMessage(id, swipeDeletionIndex = undefined, askConfi
 
     const minId = getFirstDisplayedMessageId();
     const messageElement = chatElement.find(`.mes[mesid="${id}"]`);
+    const levelUpMessage = chat[id]?.extra?.multihogLevelUp ? chat[id] : null;
+    const viewSignal = getChatViewSignal();
     if (messageElement.length === 0) {
         return;
     }
@@ -1799,6 +1813,13 @@ export async function deleteMessage(id, swipeDeletionIndex = undefined, askConfi
 
     if (deleteOnlySwipe) {
         await deleteSwipe(swipeDeletionIndex, id);
+        return;
+    }
+
+    // A level-up can own tracker changes. Wait for rewind and refresh the
+    // campaign before exposing an earlier choice to the player.
+    if (levelUpMessage) {
+        if (!viewSignal.aborted && chat[id] === levelUpMessage) await deleteChatRange(id, viewSignal, id);
         return;
     }
 
@@ -2100,7 +2121,12 @@ export async function openChatView(identity) {
     const isCurrentChat = !signal.aborted && getChatIdentity().chatId === identity.chatId;
     if (!isCurrentChat) return;
     if (identity.state === 'loaded' && identity.chatId && !selected_group) renderChatStartControls(signal);
-    await generationSession.open();
+    const run = await generationSession.open();
+    if (!run && !signal.aborted && identity.chatId) {
+        void offerFirstPartyQueuedLevelUp(identity.chatId).catch(error => {
+            if (!signal.aborted) toastr.error(error.message, 'Level-Up Agent');
+        });
+    }
 }
 
 function openStartingOption(selector) {
@@ -2235,7 +2261,7 @@ function renderChatStartControls(signal) {
 async function submitThroughServerGeneration({ text, source, mode = 'append', targetMessageId = null, instruction, callerSignal, continuationPrefix, skipWIAN, speakerAvatar }) {
     const composerFiles = source === 'send' && mode === 'append'
         ? Array.from(document.getElementById('file_form_input')?.files ?? []) : [];
-    const identity = getChatIdentity();
+    let identity = getChatIdentity();
     if (!canStartServerGeneration(identity)) {
         const error = Object.assign(new Error('The chat does not have a valid SQLite load token. Reload it before generating.'),
             { code: 'LOAD_TOKEN_REQUIRED' });
@@ -2278,6 +2304,9 @@ async function submitThroughServerGeneration({ text, source, mode = 'append', ta
                         },
                     });
                     if (intercepted?.intercepted) return intercepted;
+                    const refreshed = getChatIdentity();
+                    if (signal.aborted || refreshed.chatId !== identity.chatId || refreshed.state !== 'loaded') return { detached: true };
+                    identity = refreshed;
                 } finally {
                     activateSendButtons();
                 }
@@ -3229,6 +3258,7 @@ export function addOneMessage(mes, { type = undefined, insertAfter = null, scrol
     }
 
 
+    if (mes.extra?.levelUpPhase === 'resolved') syncLevelUpTranscript(document, chat);
     //last_mes should always be updated.
     chatElement.find('.mes').removeClass('last_mes');
     chatElement.find('.mes').last().addClass('last_mes');
@@ -9022,6 +9052,7 @@ export function updateViewMessageIds(startIndex = null) {
         $(element).find('.mesIDDisplay').text(`#${minId + index}`);
     });
 
+    syncLevelUpTranscript(document, chat);
     chatElement.find('.mes').removeClass('last_mes');
     chatElement.find('.mes').last().addClass('last_mes');
 
@@ -11165,7 +11196,7 @@ jQuery(async function () {
         if (button.prop('disabled')) return;
         button.prop('disabled', true);
         try {
-            if (this_del_mes >= 0) await deleteChatTail(this_del_mes, signal);
+            if (this_del_mes >= 0) await deleteChatRange(this_del_mes, signal);
         } finally {
             button.prop('disabled', false);
             if (!signal.aborted) $('#dialogue_del_mes_cancel').trigger('click');

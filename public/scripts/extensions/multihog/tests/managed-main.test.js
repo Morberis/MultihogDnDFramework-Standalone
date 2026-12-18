@@ -1,5 +1,6 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RT_PROMPTS } from '../constants.js';
 import { buildManagedMainPrompt, resolvePromptSettings } from '../../../multihog/managed-main.js';
 import { getMainPromptText, getManagedMainSlot, notifyManagedMainChanged,
     onManagedMainChanged, registerManagedMainResolver, registerManualMainResolver } from '../../../multihog/main-prompt-slot.js';
@@ -12,6 +13,51 @@ afterEach(() => {
 });
 
 describe('derived managed Main', () => {
+    it.each(['sysprompt.txt', 'sysprompt_legacy.txt'])('uses the campaign XP award format in %s', file => {
+        const template = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+        for (const source of [template, RT_PROMPTS[file]]) {
+            const prompt = distribution => buildManagedMainPrompt(source, { progressionSettings: { distribution } });
+            const block = distribution => prompt(distribution).match(/<xp_system>([\s\S]*?)<\/xp_system>/)[1];
+            const partyTag = '[XP:PARTY:150|Found the vault]';
+            const namedTag = '[XP:Nimue Mortis:50|Picked the lock]';
+            const shared = block('shared');
+            expect(prompt()).toBe(prompt('shared'));
+            expect(shared).toContain('Party XP is Shared.');
+            expect(shared).toContain('Always use PARTY');
+            expect(shared).toContain('even when {{user}} is alone or only one character made the check');
+
+            const playerOnly = block('player-only');
+            expect(playerOnly).toContain('Always use PARTY');
+            expect(playerOnly).toContain('Only {{user}} receives the award.');
+            for (const partyOnly of [shared, playerOnly]) {
+                expect(partyOnly.match(/\[XP:[^\]]+\]/g)).toEqual([partyTag]);
+                expect(partyOnly).not.toMatch(/parenthetical|roster label|names collide/i);
+            }
+
+            const split = block('split');
+            expect(split).toContain('Party XP is Split.');
+            expect(split).toContain(`${partyTag} for group wins, fights, and quests`);
+            expect(split).toContain('Price the total reward.');
+            expect(split).toContain('square root of its size');
+            expect(split).toContain(`${namedTag} only for genuinely solo actions`);
+
+            const individual = block('individual');
+            expect(individual).toContain('Party XP is Individual.');
+            expect(individual.match(/\[XP:[^\]]+\]/g)).toEqual([namedTag]);
+            expect(individual).toContain('Emit one tag per character who earned XP.');
+            for (const named of [split, individual]) {
+                expect(named).toContain('omit the class parenthetical when the bare name is unique');
+                expect(named).toContain('If names collide, use the full roster label');
+            }
+
+            for (const xp of [shared, split, individual, playerOnly]) {
+                expect(xp).toContain('Use a positive integer and a reason.');
+                expect(xp).toContain('Use cumulative XP from the tracker for the footer.');
+                expect(xp).not.toContain('{{xpAwardRules}}');
+            }
+        }
+    });
+
     it('fills sparse defaults without persisting or mutating them', () => {
         const values = { syspromptModules: { quests: false }, syspromptSectionOrder: ['base:constraints'] };
         const before = structuredClone(values);

@@ -37,7 +37,8 @@ export function rewindDerivedTimeline(database, { chatId, ordinal, now, deletion
     const selected = database.prepare(`SELECT s.variant_id, m.message_id FROM chat_messages m
         JOIN multihog_variant_selection s ON s.message_id = m.message_id
         WHERE m.chat_id = ? AND m.ordinal >= ? AND coalesce(json_extract(m.payload_json, '$.is_user'), 0) = 0
-        AND coalesce(json_extract(m.payload_json, '$.is_system'), 0) = 0
+        AND (coalesce(json_extract(m.payload_json, '$.is_system'), 0) = 0
+            OR json_extract(m.payload_json, '$.extra.multihogLevelUp') = 1)
         AND coalesce(json_extract(m.payload_json, '$.extra.is_tool_intermediary'), 0) = 0 ORDER BY m.ordinal DESC`).all(chatId, ordinal);
     const result = { componentRevisions: {}, loreChanged: false };
     // Collect conflicts in the same transaction as the proposed rewind. Throwing

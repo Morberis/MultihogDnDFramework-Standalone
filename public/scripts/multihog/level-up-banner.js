@@ -1,5 +1,6 @@
 import { getChatIdentity } from '../chat-state-client.js';
 import { readStateComponent } from '../extensions/multihog/src/state/sqlite-state-store.js';
+import { isLevelUpDeferred, nextQueuedLevelUps } from './level-up-deferral.js';
 import { dismissPendingLevelUp, runLevelUpAgent } from './level-up-agent.js';
 import {
     setLevelUpWorkingState,
@@ -24,7 +25,7 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
     read = readStateComponent,
     identity = getChatIdentity,
     dismiss = dismissPendingLevelUp,
-    report = (error) => globalThis.toastr?.error(error.message || 'Could not dismiss pending level-up.', 'Level-Up Agent'),
+    report = (error) => globalThis.toastr?.error(error.message || 'Could not update pending level-up.', 'Level-Up Agent'),
 } = {}) {
     if (!root) return null;
     const current = identity();
@@ -38,7 +39,8 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
     const working = getLevelUpWorkingState(current.chatId);
     const tracker = working ? null : read('tracker', { chatId: current.chatId, fields: ['pendingLevelUp', 'progressionQueue'] });
     const pending = tracker?.value?.pendingLevelUp;
-    const queued = tracker?.value?.progressionQueue?.[0];
+    const queued = nextQueuedLevelUps(tracker?.value?.progressionQueue)
+        .find(item => !isLevelUpDeferred(current.chatId, item));
     const hasPending = Boolean(pending && Number.isInteger(pending.targetLevel));
 
     if (!working && !hasPending && !queued) {
@@ -69,20 +71,37 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
         dismissBtn.type = 'button';
         dismissBtn.className = 'menu_button interactable rt-pending-levelup-dismiss';
         dismissBtn.textContent = 'Dismiss';
-        dismissBtn.addEventListener('click', () => {
+        dismissBtn.addEventListener('click', async () => {
             dismissBtn.disabled = true;
             const chatId = identity().chatId;
-            void dismiss({ chatId })
-                .then(async () => {
-                    syncPendingLevelUpBanner(root, { read, identity, dismiss, report });
-                    if (identity().chatId !== chatId) return;
-                    const trigger = read('tracker', { chatId, fields: ['progressionQueue'] }).value.progressionQueue?.[0];
-                    if (trigger) await runLevelUpAgent({ chatId, trigger });
-                })
-                .catch(error => {
-                    dismissBtn.disabled = false;
-                    report(error);
-                });
+            try {
+                const pending = read('tracker', { chatId, fields: ['pendingLevelUp'] }).value.pendingLevelUp;
+                if (pending?.actor) {
+                    await runLevelUpAgent({ chatId, trigger: pending.actor, regenerate: true });
+                } else if (pending) {
+                    await dismiss({ chatId });
+                }
+            } catch (error) {
+                report(error);
+            } finally {
+                syncPendingLevelUpBanner(root, { read, identity, dismiss, report });
+            }
+        });
+
+        const deferBtn = doc.createElement('button');
+        deferBtn.type = 'button';
+        deferBtn.className = 'menu_button interactable rt-pending-levelup-defer';
+        deferBtn.textContent = 'Dismiss';
+        deferBtn.addEventListener('click', async () => {
+            deferBtn.disabled = true;
+            try {
+                await dismiss({ chatId: identity().chatId });
+            } catch (error) {
+                report(error);
+            } finally {
+                deferBtn.disabled = false;
+                syncPendingLevelUpBanner(root, { read, identity, dismiss, report });
+            }
         });
 
         const manager = doc.createElement('button');
@@ -98,12 +117,14 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
             const chatId = identity().chatId;
             const currentTracker = read('tracker', { chatId, fields: ['progressionQueue'] });
             try {
-                await runLevelUpAgent({ chatId, trigger: currentTracker.value.progressionQueue?.[0] });
+                const trigger = nextQueuedLevelUps(currentTracker.value.progressionQueue)
+                    .find(item => !isLevelUpDeferred(chatId, item));
+                await runLevelUpAgent({ chatId, trigger });
             } catch (error) {
                 report(error);
             }
         });
-        banner.append(spinner, label, manager, advance, dismissBtn);
+        banner.append(spinner, label, manager, advance, dismissBtn, deferBtn);
         const sendForm = root.querySelector('#send_form');
         if (sendForm?.parentElement) {
             sendForm.parentElement.insertBefore(banner, sendForm);
@@ -117,6 +138,7 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
     const btn = banner.querySelector('.rt-pending-levelup-dismiss');
 
     const advance = banner.querySelector('.rt-advance');
+    banner.querySelector('.rt-pending-levelup-defer').hidden = Boolean(working || !pending?.actor);
     advance.hidden = Boolean(working || pending || !queued);
     advance.textContent = queued?.reverse ? 'Reconcile' : 'Level up';
     if (working) {

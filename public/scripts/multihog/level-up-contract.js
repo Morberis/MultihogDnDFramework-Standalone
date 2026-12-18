@@ -2,20 +2,33 @@ import { MAX_XP_LEVEL, clampXpLevel, getNextLevelXp, normalizeXpForLevel } from 
 
 export { XP_LEVEL_THRESHOLDS as EXTENDED_XP_THRESHOLDS, getNextLevelXp as xpThresholdForLevel } from './xp-progression.js';
 import { mergeTrackerMemo } from '../extensions/multihog/memo-processor.js';
+import { actorName, memoActors } from './memo-actor-identity.js';
 
 export const ASI_FEAT_LEVELS = Object.freeze([4, 8, 12, 16, 19]);
 export const LEVEL_UP_MAX_DOCS_PER_SCOPE = 20;
 export const LEVEL_UP_MAX_DOC_BYTES = 128 * 1024;
 export const LEVEL_UP_MAX_TOTAL_BYTES = 512 * 1024;
 export const LEVEL_UP_MAX_TOKENS_CAP = 200_000;
-export const LEVEL_UP_SECTION_TAGS = Object.freeze(['XP', 'CHARACTER', 'PARTY', 'ABILITIES', 'SPELLS']);
+export const LEVEL_UP_SECTION_TAGS = Object.freeze(['XP', 'CHARACTER', 'PARTY', 'BENCHED PARTY', 'ABILITIES', 'SPELLS']);
+export const LEVEL_UP_CHOICE_STEPS = Object.freeze(['attribute', 'feature', 'bab', 'skills', 'spells', 'other']);
+
+export function isLevelUpPrompt(message, targetLevel) {
+    const extra = message?.extra;
+    return Number.isInteger(targetLevel) && message?.is_system === true && extra?.multihogLevelUp === true && extra.targetLevel === targetLevel
+        && ['proposal', 'clarify'].includes(extra.levelUpPhase);
+}
+
+export function findActiveLevelUpPrompt(messages, targetLevel) {
+    const message = messages.findLast(entry => !(entry?.extra?.multihogLevelUp === true
+        && entry.extra.levelUpPhase === 'choice' && entry.extra.targetLevel === targetLevel));
+    return isLevelUpPrompt(message, targetLevel) ? message : null;
+}
 
 const textEncoder = new TextEncoder();
 
 function byteLength(value) {
     return textEncoder.encode(String(value || '')).byteLength;
 }
-
 function asObject(value) {
     return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
 }
@@ -211,6 +224,27 @@ function unwrapSectionBody(tag, body) {
  */
 export function applyLevelUpMemoSections(currentMemo, updatedMemoSections = {}, xpState = {}) {
     const sections = asObject(updatedMemoSections) || {};
+    if (xpState.actor && !xpState.actor.player) {
+        const findRows = memo => memoActors({ currentMemo: memo })
+            .filter(row => row.tag === 'PARTY' || row.tag === 'BENCHED PARTY');
+        const select = rows => {
+            const matches = rows.filter(row => actorName(row.label) === actorName(xpState.actor.label));
+            if (matches.length !== 1) throw new Error('The level-up must include exactly one sheet for the selected companion.');
+            const row = matches[0];
+            const next = rows[rows.indexOf(row) + 1];
+            const lines = row.content.split('\n');
+            return { row, lines, end: next?.tag === row.tag ? next.line : lines.length };
+        };
+        const { row, lines, end } = select(findRows(currentMemo));
+        const body = unwrapSectionBody(row.tag, sections[row.tag]);
+        const updated = select(findRows(`[${row.tag}]\n${body}\n[/${row.tag}]`));
+        const entry = updated.lines.slice(updated.row.line, updated.end).join('\n').trimEnd();
+        const trailing = lines.slice(row.line, end).join('\n').match(/\s*$/)[0];
+        lines.splice(row.line, end - row.line, entry + trailing);
+        const pattern = new RegExp(`(\\[${row.tag}\\])([\\s\\S]*?)(\\[/${row.tag}\\])`, 'i');
+        return currentMemo.replace(pattern, (_, open, original, close) =>
+            open + original.replace(row.content, () => lines.join('\n')) + close);
+    }
     if (xpState.actor) {
         let memo = currentMemo;
         for (const tag of LEVEL_UP_SECTION_TAGS) {

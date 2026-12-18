@@ -84,6 +84,7 @@ import {
     invalidLevelUpMaxTokens,
     invalidLevelUpReferenceDocs,
     invalidLevelUpTrackerState,
+    isLevelUpPrompt,
 } from '../../public/scripts/multihog/level-up-contract.js';
 import { trackerModulePanelSettings, validateTrackerModuleOperation, trackerModuleOperations } from '../../public/scripts/multihog/tracker-module-panel-contract.js';
 import { NPC_CARD_DEFAULTS, NPC_CARD_FIELDS, validateNpcCardChanges, invalidNpcCardPreferences } from '../../public/scripts/multihog/npc-card-preferences.js';
@@ -100,6 +101,7 @@ import { readStoredMap } from '../lorebooks/map-store.js';
 import { buildLocationPath, descendantEntryRowIds } from '../lorebooks/location-tree.js';
 import { formatEntityBody, readEntryFields, splitEmbeddedCore } from '../lorebooks/entity-fields.js';
 import { normalizeDungeonLabel } from '../../public/scripts/extensions/multihog/dungeon-reality.js';
+import { progressionRoster, reconcileCompanionProgression, trackCompanionXpCrossings } from './progression.js';
 
 const GLOBAL_SCOPE = 'global';
 const CAMPAIGN_SCOPE = 'campaign';
@@ -464,10 +466,6 @@ export class MultihogRepository {
 
     #readHistoryBlob(compressed, rawBytes, expectedChecksum) {
         return readHistoryBlob(compressed, rawBytes, expectedChecksum);
-    }
-
-    #recordMemoHistoryWithinTransaction(chatId, priorMemo, now) {
-        return recordTrackerHistory(this.database, chatId, priorMemo, now, this.memoHistoryRetentionBytes);
     }
 
     listTrackerHistory(chatId) {
@@ -1319,9 +1317,59 @@ export class MultihogRepository {
     }
 
     /** Apply validated owning-field writes inside the caller's synchronous transaction. */
-    #applyComponentWrite({ scope, scopeId, component, expectedRevision, mutationId, operations, variantId = null, actorBindingsOverride = null,
-        benchRequests = [] }, now, options) {
-        this.#assertTarget(scope, scopeId, component, options);
+    #applyComponentWrite(write, now, options) {
+        this.#assertTarget(write.scope, write.scopeId, write.component, options);
+        const response = MultihogRepository.#writeComponent(this.database, this.memoHistoryRetentionBytes, write, now);
+        return [MULTIHOG_COMPONENTS.VISUAL, MULTIHOG_COMPONENTS.TRACKER].includes(write.component) ? this.#componentView(response) : response;
+    }
+
+    static currentLevelUpPrompt(database, chatId, targetLevel) {
+        return database.prepare(`SELECT message_id, payload_json FROM chat_messages
+            WHERE chat_id = ? AND NOT (coalesce(json_extract(payload_json, '$.extra.multihogLevelUp'), 0) = 1
+                AND coalesce(json_extract(payload_json, '$.extra.levelUpPhase'), '') = 'choice'
+                AND coalesce(json_extract(payload_json, '$.extra.targetLevel'), 0) = ?)
+            ORDER BY ordinal DESC LIMIT 1`).get(chatId, targetLevel);
+    }
+
+    static clearOrphanedLevelUp(database, { chatId, mutationId, now }) {
+        const row = database.prepare(`SELECT * FROM multihog_components
+            WHERE scope_type = ? AND scope_id = ? AND component_name = ?`).get(CAMPAIGN_SCOPE, chatId, MULTIHOG_COMPONENTS.TRACKER);
+        const pending = componentRow(row)?.value?.pendingLevelUp;
+        if (!Number.isInteger(pending?.targetLevel)) return null;
+        const prompt = this.currentLevelUpPrompt(database, chatId, pending.targetLevel);
+        if (isLevelUpPrompt(parse(prompt?.payload_json, null), pending.targetLevel)) return null;
+        return this.#writeComponent(database, HISTORY_RETENTION_BYTES, {
+            scope: CAMPAIGN_SCOPE, scopeId: chatId, component: MULTIHOG_COMPONENTS.TRACKER,
+            expectedRevision: Number(row.revision), mutationId, reconcileLevelUp: true,
+            operations: [{ type: 'set', path: 'pendingLevelUp', value: null }],
+        }, now).revision;
+    }
+
+    // The prompt or summary owns its tracker changes. The narrator still owns the XP award.
+    static applyLevelUpMessage(database, { chatId, messageId, mutationId, payload, update, now, replacing }) {
+        const { expectedRevision, values } = update;
+        const { levelUpPhase, targetLevel, multihogLevelUp } = payload.extra || {};
+        const proposal = levelUpPhase === 'proposal' || levelUpPhase === 'clarify';
+        const keys = Object.keys(values || {});
+        const allowed = proposal ? ['pendingLevelUp'] : ['pendingLevelUp', 'currentMemo', 'lastDelta', 'progressionQueue', 'lastProcessedLevel'];
+        if (!database.isTransaction || payload.is_system !== true || payload.is_user !== false || payload.extra?.is_tool_intermediary || multihogLevelUp !== true
+            || !Number.isInteger(targetLevel) || (!proposal && levelUpPhase !== 'resolved')
+            || keys.some(key => !allowed.includes(key))
+            || (proposal ? values?.pendingLevelUp?.targetLevel !== targetLevel
+                : values?.pendingLevelUp !== null || typeof values.currentMemo !== 'string'
+                    || (Object.hasOwn(values, 'progressionQueue') ? Object.hasOwn(values, 'lastProcessedLevel') : values.lastProcessedLevel !== targetLevel))) {
+            throw new MultihogStateError('Invalid level-up message update.', 'INVALID_LEVEL_UP', 400);
+        }
+        const { variant_id: variantId } = database.prepare('SELECT variant_id FROM multihog_variant_selection WHERE message_id = ?').get(messageId);
+        return MultihogRepository.#writeComponent(database, HISTORY_RETENTION_BYTES, {
+            scope: CAMPAIGN_SCOPE, scopeId: chatId, component: MULTIHOG_COMPONENTS.TRACKER,
+            expectedRevision, mutationId, variantId,
+            operations: keys.map(path => ({ type: 'set', path, value: values[path] })),
+        }, now, { ...payload.extra, replacing }).revision;
+    }
+
+    static #writeComponent(database, quota, { scope, scopeId, component, expectedRevision, mutationId, operations, variantId = null, actorBindingsOverride = null,
+        benchRequests = [], reconcileLevelUp = false, trackerProgressionRunId = null }, now, levelUpMessage = null) {
         if (variantId && scope !== CAMPAIGN_SCOPE) {
             throw new MultihogStateError('A message variant can own only campaign state.',
                 'VARIANT_TARGET_CONFLICT', 409, { variantId, scope });
@@ -1329,30 +1377,52 @@ export class MultihogRepository {
         if (!mutationId || !Number.isInteger(expectedRevision) || expectedRevision < 0 || !Array.isArray(operations) || !operations.length) {
             throw new MultihogStateError('A mutationId, expectedRevision, and operations are required.', 'REVISION_CONTRACT_REQUIRED', 428);
         }
-        const current = this.database.prepare(`SELECT * FROM multihog_components
+        const current = database.prepare(`SELECT * FROM multihog_components
             WHERE scope_type = ? AND scope_id = ? AND component_name = ?`).get(scope, scopeId, component);
         const stored = componentRow(current);
         const actualRevision = Number(current?.revision || 0);
         if (actualRevision !== expectedRevision) throw new MultihogRevisionConflictError(expectedRevision, actualRevision);
-        if (variantId && scope === CAMPAIGN_SCOPE && !isSelectedVariantForChat(this.database, variantId, scopeId)) {
+        if (variantId && scope === CAMPAIGN_SCOPE && !isSelectedVariantForChat(database, variantId, scopeId)) {
             throw new MultihogStateError('The owning swipe is no longer selected for this chat.',
                 'VARIANT_TARGET_CONFLICT', 409, { variantId, chatId: scopeId });
         }
+        let selectedLevel;
         if (scope === CAMPAIGN_SCOPE && operations.some(op =>
             ['progressionSettings', 'progressionQueue', 'pendingLevelUp', 'lastProcessedLevel'].includes(pathParts(op.path)[0]))) {
-            const origin = this.database.prepare('SELECT metadata_json FROM chats WHERE id = ?').get(scopeId);
-            if (JSON.parse(origin?.metadata_json || '{}').multihogProgression?.version !== 1) {
-                throw new MultihogStateError('Start a new campaign to use progression.', 'UNSUPPORTED_CAMPAIGN', 409);
-            }
             const queue = stored?.value?.progressionQueue || [];
             const advance = operations.find(op => pathParts(op.path)[0] === 'progressionQueue');
-            if (advance && (!queue.length || advance.path !== 'progressionQueue' || advance.type !== 'set'
-                || serialize(advance.value) !== serialize(queue.slice(1)) || !operations.some(op => op.path === 'currentMemo'))) {
+            const pending = stored?.value?.pendingLevelUp;
+            const actorId = levelUpMessage?.actorId ?? pending?.actor?.actorId;
+            selectedLevel = actorId ? queue.find(item => item.actorId === actorId) : queue[0];
+            if (levelUpMessage) {
+                const proposing = levelUpMessage.levelUpPhase === 'proposal' && !levelUpMessage.replacing;
+                const updating = levelUpMessage.levelUpPhase === 'clarify' || levelUpMessage.replacing;
+                const proposedActor = operations.find(op => op.path === 'pendingLevelUp')?.value?.actor;
+                if ((pending && (proposing || pending.targetLevel !== levelUpMessage.targetLevel
+                    || (pending.actor && pending.actor.actorId !== selectedLevel?.actorId)))
+                    || (updating && !pending)
+                    || (queue.length && selectedLevel?.newLevel !== levelUpMessage.targetLevel)
+                    || (actorId && !selectedLevel)
+                    || (proposedActor && proposedActor.actorId !== selectedLevel?.actorId)
+                    || (levelUpMessage.levelUpPhase === 'resolved' && Boolean(queue.length) !== Boolean(advance))) {
+                    throw new MultihogStateError('The selected level changed.', 'REVISION_CONFLICT', 409);
+                }
+            }
+            if (advance && (!selectedLevel || advance.path !== 'progressionQueue' || advance.type !== 'set'
+                || serialize(advance.value) !== serialize(queue.filter(item => item !== selectedLevel)) || !operations.some(op => op.path === 'currentMemo'))) {
                 throw new MultihogStateError('The selected level changed.', 'REVISION_CONFLICT', 409);
             }
-            if (queue.length && component === MULTIHOG_COMPONENTS.TRACKER) {
-                variantId = queue[0].variantId;
-                if (!isSelectedVariantForChat(this.database, variantId, scopeId)) {
+            if (component === MULTIHOG_COMPONENTS.TRACKER && !reconcileLevelUp) {
+                const clearingPending = !levelUpMessage && pending
+                    && operations.some(op => op.path === 'pendingLevelUp' && (op.type === 'delete' || op.value === null));
+                if (clearingPending) {
+                    const prompt = this.currentLevelUpPrompt(database, scopeId, pending.targetLevel);
+                    if (isLevelUpPrompt(parse(prompt?.payload_json, null), pending.targetLevel)) {
+                        variantId = database.prepare('SELECT variant_id FROM multihog_variant_selection WHERE message_id = ?')
+                            .get(prompt.message_id)?.variant_id ?? null;
+                    }
+                } else if (selectedLevel && !levelUpMessage) variantId = selectedLevel.variantId;
+                if (selectedLevel?.variantId && !isSelectedVariantForChat(database, selectedLevel.variantId, scopeId)) {
                     throw new MultihogStateError('The selected response changed.', 'VARIANT_TARGET_CONFLICT', 409);
                 }
             }
@@ -1368,10 +1438,10 @@ export class MultihogRepository {
         const value = applyOperations(stripRetiredConnections(stored?.value || {}), operations);
         const completedLevel = component === MULTIHOG_COMPONENTS.TRACKER && operations.some(op => op.path === 'progressionQueue');
         if (completedLevel) {
-            const item = stored.value.progressionQueue[0];
+            const item = selectedLevel;
             const records = (value.earnedLevels?.[item.actorId] || []).filter(record => record.newLevel !== item.newLevel);
             if (!item.reverse) records.push({ previousLevel: item.previousLevel, newLevel: item.newLevel,
-                advice: item.advice, gains: stored.value.pendingLevelUp?.precomputedGains });
+                xpThreshold: item.xpThreshold, advice: item.advice, gains: stored.value.pendingLevelUp?.precomputedGains });
             value.earnedLevels = { ...value.earnedLevels, [item.actorId]: records };
         }
         if (component === MULTIHOG_COMPONENTS.SCHEDULER && Object.hasOwn(value, 'mapEvolutionNextDueBySite')) {
@@ -1391,6 +1461,25 @@ export class MultihogRepository {
             const bindings = actorBindingsOverride ? validateMemoActorBindings(actorBindingsOverride) : reconcileMemoActorBindings(stored?.value || {}, value.currentMemo);
             if (Object.keys(bindings).length) value.memoActorBindings = bindings;
             else delete value.memoActorBindings;
+            const item = completedLevel && selectedLevel;
+            if (item && !item.player) {
+                const matches = progressionRoster(value).filter(actor => actor.id === item.actorId);
+                const actor = matches[0];
+                if (matches.length !== 1 || actor.level !== (item.reverse ? item.previousLevel : item.newLevel)
+                    || actor.xp !== item.currentXp || actor.threshold !== item.nextThreshold) {
+                    throw new MultihogStateError('The level-up must update the selected companion and preserve their cumulative XP.',
+                        'INVALID_LEVEL_UP', 422);
+                }
+            }
+            if (!variantId && !completedLevel && scope === CAMPAIGN_SCOPE) {
+                Object.assign(value, reconcileCompanionProgression(value));
+            }
+            if (trackerProgressionRunId) {
+                const config = database.prepare(`SELECT * FROM multihog_components
+                    WHERE scope_type = ? AND scope_id = ? AND component_name = ?`)
+                    .get(scope, scopeId, MULTIHOG_COMPONENTS.CAMPAIGN_CONFIG);
+                trackCompanionXpCrossings(stored?.value || {}, value, trackerProgressionRunId, componentRow(config)?.value?.progressionSettings);
+            }
         }
         if (serialize(value) !== serialize(stripRetiredConnections(value))) {
             throw new MultihogStateError('Direct-provider connection fields are retired. Use a saved generation profile.',
@@ -1456,7 +1545,7 @@ export class MultihogRepository {
         if (panelError) throw new MultihogStateError(panelError, 'INVALID_PANEL_CONFIGURATION', 400);
         const cyoaError = invalidCyoaConfiguration(value, operations.map(operation => pathParts(operation.path)[0]));
         if (cyoaError) throw new MultihogStateError(cyoaError, 'INVALID_CYOA_CONFIGURATION', 400);
-        if (component === MULTIHOG_COMPONENTS.GLOBAL_CONFIG && operations.some(operation => ['mapTheme', 'savedMapThemePresets'].includes(pathParts(operation.path)[0]))) externalizeMapThemeImports(this.database, value);
+        if (component === MULTIHOG_COMPONENTS.GLOBAL_CONFIG && operations.some(operation => ['mapTheme', 'savedMapThemePresets'].includes(pathParts(operation.path)[0]))) externalizeMapThemeImports(database, value);
         const themeError = invalidMapThemeConfiguration(value, operations.map(operation => pathParts(operation.path)[0]));
         if (themeError) throw new MultihogStateError(themeError, 'INVALID_MAP_THEME', 400);
         const connectionError = invalidConnectionPreferences(value, operations.map(operation => pathParts(operation.path)[0]));
@@ -1474,11 +1563,11 @@ export class MultihogRepository {
                 throw new MultihogStateError('Existing visual references require verified conversion.', 'VISUAL_REFERENCE_CONVERSION_REQUIRED', 503);
             }
             for (const field of ['customPortraits', 'customLocationImages', 'visualReferencesByEntryId', 'visualReferencesByActorId', 'visualReferencesBySubjectId']) delete value[field];
-            validateVisualReferences(this.database, scopeId, value.visualReferences || {});
-            externalizeVisualImports(this.database, value);
+            validateVisualReferences(database, scopeId, value.visualReferences || {});
+            externalizeVisualImports(database, value);
         }
         if (component === MULTIHOG_COMPONENTS.GLOBAL_CONFIG && operations.some(operation => pathParts(operation.path)[0] === 'npcLibrary')) {
-            externalizeLibraryImports(this.database, value);
+            externalizeLibraryImports(database, value);
         }
         const priorValue = stored?.value || {};
         if (writesMemo && isCombatMemoActive(priorValue.currentMemo) && !isCombatMemoActive(value.currentMemo)) {
@@ -1495,7 +1584,7 @@ export class MultihogRepository {
                 }
             }
         }
-        if (writesMemo) updateBenchTimers(this.database, scopeId, priorValue, value, now, benchRequests, variantId);
+        if (writesMemo) updateBenchTimers(database, scopeId, priorValue, value, now, benchRequests, variantId);
         const payload = serialize(value);
         const bytes = Buffer.byteLength(payload);
         if (bytes > MAX_COMPONENT_BYTES) {
@@ -1506,9 +1595,9 @@ export class MultihogRepository {
         let undoAvailable = false;
         if (scope === CAMPAIGN_SCOPE && component === MULTIHOG_COMPONENTS.TRACKER
             && priorValue.currentMemo !== undefined && value.currentMemo !== priorValue.currentMemo) {
-            undoAvailable = this.#recordMemoHistoryWithinTransaction(scopeId, priorValue.currentMemo, now);
+            undoAvailable = recordTrackerHistory(database, scopeId, priorValue.currentMemo, now, quota);
         }
-        this.database.prepare(`INSERT INTO multihog_components(
+        database.prepare(`INSERT INTO multihog_components(
             scope_type, scope_id, component_name, revision, payload, checksum, mutation_id, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(scope_type, scope_id, component_name) DO UPDATE SET
@@ -1517,11 +1606,11 @@ export class MultihogRepository {
             .run(scope, scopeId, component, revision, payload, payloadChecksum, mutationId, now);
         const eventType = scope === GLOBAL_SCOPE ? 'global:changed' : 'campaign:changed';
         const revisions = { [component]: revision };
-        const variant = variantId ? this.database.prepare(`SELECT message_id, source_run_id
+        const variant = variantId ? database.prepare(`SELECT message_id, source_run_id
             FROM multihog_message_variants WHERE id = ?`).get(variantId) : null;
         const chat = scope === CAMPAIGN_SCOPE
-            ? this.database.prepare('SELECT revision FROM chats WHERE id = ?').get(scopeId) : null;
-        recordLifecycleEvent(this.database, {
+            ? database.prepare('SELECT revision FROM chats WHERE id = ?').get(scopeId) : null;
+        recordLifecycleEvent(database, {
             type: eventType, chatId: scope === CAMPAIGN_SCOPE ? scopeId : null,
             chatRevision: chat ? Number(chat.revision) : null, variantId: variantId || null,
             messageId: variant?.message_id || null, generationId: variant?.source_run_id || null,
@@ -1529,7 +1618,7 @@ export class MultihogRepository {
             payload: { component, operations: operations.map(operation => operation.type) }, now,
         });
         if (variantId && scope === CAMPAIGN_SCOPE) {
-            recordComponentEffect(this.database, {
+            recordComponentEffect(database, {
                 variantId, chatId: scopeId, component, before: priorValue, after: value,
                 paths: [...operations.map(operation => operation.path),
                     ...(completedLevel ? ['earnedLevels'] : []),
@@ -1538,7 +1627,7 @@ export class MultihogRepository {
         }
         const response = { scope, scopeId, component, revision, checksum: payloadChecksum, value, committedAt: now, idempotent: false,
             ...(component === MULTIHOG_COMPONENTS.TRACKER ? { undoAvailable } : {}) };
-        return [MULTIHOG_COMPONENTS.VISUAL, MULTIHOG_COMPONENTS.TRACKER].includes(component) ? this.#componentView(response) : response;
+        return response;
     }
 
     renameMemoActor({ chatId, actorId, label, expectedChatRevision, expectedTrackerRevision, mutationId, ...extra }) {
@@ -2103,14 +2192,11 @@ export class MultihogRepository {
                         throw new MultihogStateError('Campaign utility generation requires chatId and expectedChatRevision.',
                             'REVISION_CONTRACT_REQUIRED', 428);
                     }
-                    const chat = this.database.prepare('SELECT revision, metadata_json FROM chats WHERE id = ? AND deleted_at IS NULL')
+                    const chat = this.database.prepare('SELECT revision FROM chats WHERE id = ? AND deleted_at IS NULL')
                         .get(cleanChatId);
                     if (!chat) throw new MultihogStateError('Chat not found.', 'CHAT_NOT_FOUND', 404);
                     if (Number(chat.revision) !== expectedChatRevision) {
                         throw new MultihogRevisionConflictError(expectedChatRevision, Number(chat.revision));
-                    }
-                    if (callerId === 'level-up-agent' && parse(chat.metadata_json, {}).multihogProgression?.version !== 1) {
-                        throw new MultihogStateError('Start a new campaign to use progression.', 'UNSUPPORTED_CAMPAIGN', 409);
                     }
                     inputRevisions = this.#generationInputRevisions(cleanChatId, profile.revision).revisions;
                 } else {
@@ -3045,6 +3131,7 @@ export class MultihogRepository {
                             mutationId: `job-component:${job.id}:${write?.component}`,
                             variantId: effectTarget.selectedVariantId,
                             benchRequests: job.kind === 'map-and-relationships' ? parse(job.payload_json, {}).benchRequests : undefined,
+                            trackerProgressionRunId: job.kind === 'state-tracker' && run.mode === 'manual' ? job.run_id : null,
                         }, now);
                         componentRevisions[result.component] = result.revision;
                     }
@@ -3056,7 +3143,11 @@ export class MultihogRepository {
                         writes: componentWrites, loreOperations: loreWrite?.operations, before: evolutionBefore, now,
                         variantId: effectTarget.selectedVariantId,
                         grouped: Boolean(run.promptSnapshot?.manualEvolution?.historyGroupId) }) : null;
-                    const committedOutput = componentWrites.length || scopeWrite || loreWrite ? { ...output,
+                    const trigger = job.kind === 'state-tracker' && run.mode !== 'rebuild'
+                        && this.getComponent(CAMPAIGN_SCOPE, job.chat_id, MULTIHOG_COMPONENTS.TRACKER).value?.progressionQueue?.find(item =>
+                            !item.reverse && (item.trackerRunId === run.id || (run.selectedVariantId && item.variantId === run.selectedVariantId)));
+                    const committedOutput = componentWrites.length || scopeWrite || loreWrite || trigger ? { ...output,
+                        ...(trigger ? { levelUp: true, levelUpTrigger: trigger } : {}),
                         ...(evolutionBefore ? { evolutionUndoAvailable, evolutionHistoryId: evolutionUndoAvailable ? evolutionHistoryId : null } : {}),
                         ...(loreResult ? { changed: loreResult.affectedIds.length > 0, affectedIds: loreResult.affectedIds,
                             created: loreResult.created, revisions: loreResult.revisions,

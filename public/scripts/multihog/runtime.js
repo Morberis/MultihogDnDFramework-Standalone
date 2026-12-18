@@ -67,6 +67,14 @@ export async function notifyFirstPartyChatOpened(identity) {
         revision: identity.revision, state: identity.state }));
 }
 
+/** Recover an earned advancement if the chat was closed when its turn finished. */
+export async function offerFirstPartyQueuedLevelUp(chatId) {
+    if (!initialization) return;
+    await initialization;
+    const { offerCommittedLevelUps } = await import('../extensions/multihog/index.js');
+    await offerCommittedLevelUps({ chatId });
+}
+
 /**
  * Phase 2 interception: when a pending level-up choice awaits on the current chat,
  * route the user's message directly to the Level-Up Agent instead of the Narrator.
@@ -77,15 +85,18 @@ export async function maybeInterceptPendingLevelUp(options = {}) {
     const { getChatIdentity } = await import('../chat-state-client.js');
     const current = getChatIdentity();
     const chatId = options.chatId || current.chatId;
-    if (!chatId || current.state !== 'loaded') return { intercepted: false };
+    if (!chatId || current.chatId !== chatId || current.state !== 'loaded') return { intercepted: false };
     const tracker = readStateComponent('tracker', { chatId, fields: ['pendingLevelUp', 'progressionQueue'] });
     if (!tracker?.value?.pendingLevelUp) {
         const { runLevelUpAgent } = await import('./level-up-agent.js');
-        let trigger = tracker?.value?.progressionQueue?.[0];
+        const { isLevelUpDeferred, nextQueuedLevelUps } = await import('./level-up-deferral.js');
+        const select = queue => nextQueuedLevelUps(queue).find(item =>
+            !isLevelUpDeferred(chatId, item) && (!options.selectTrigger || options.selectTrigger(item)));
+        let trigger = select(tracker?.value?.progressionQueue);
         while (trigger) {
             const result = await runLevelUpAgent({ chatId, trigger, onMessageCommitted: options.onAgentMessageCommitted });
             if (result?.status !== 'resolved' || getChatIdentity().chatId !== chatId) return { intercepted: true };
-            trigger = readStateComponent('tracker', { chatId, fields: ['progressionQueue'] }).value?.progressionQueue?.[0];
+            trigger = select(readStateComponent('tracker', { chatId, fields: ['progressionQueue'] }).value?.progressionQueue);
         }
         return { intercepted: false };
     }

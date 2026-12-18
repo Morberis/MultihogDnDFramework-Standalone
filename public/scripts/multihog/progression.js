@@ -16,6 +16,12 @@ const slots = {
     third: '- - 2 3 3 3 42 42 42 43 43 43 432 432 432 433 433 433 4331 4331',
 };
 
+/** Maximum spell slots by tier, starting at tier 1. */
+export function spellSlotsAtLevel(casting, level) {
+    const row = Object.hasOwn(slots, casting) ? slots[casting].split(' ')[level - 1] : undefined;
+    return row && row !== '-' ? Array.from(row, Number) : [];
+}
+
 export function benchReward(level, weight, outcome) {
     const span = floors[level] - floors[level - 1];
     const factor = { routine: 0, minor: 2, standard: 4, major: 8 }[weight];
@@ -40,7 +46,7 @@ export function suggestLevel({ level, archetype, casting, int, con, dex, wis, hp
     };
     const start = { full: 1, half: 2, third: 3 }[casting];
     if (level >= start) {
-        advice.slots = Array.from(slots[casting].split(' ')[level - 1], Number);
+        advice.slots = spellSlotsAtLevel(casting, level);
         advice.newSpells = casting === 'full' ? (level === 1 ? 4 : 2)
             : level === start ? 2 : casting === 'half' ? 1 : level % 2;
         advice.newCantrips = level === start ? (start === 1 ? 3 : 2) : Number([4, 10].includes(level));
