@@ -163,6 +163,27 @@ describe('server-owned Level-Up Agent pipeline', () => {
         expect(new Set(value.progressionQueue.map(item => item.actorId)).size).toBe(2);
     });
 
+    test.each([
+        ['a persona macro in the sheet', '{{user}}'],
+        ['a literal name with a class in the sheet', 'Kieran Coppervein'],
+    ])('credits an individual player award with %s', async (_case, heading) => {
+        const current = chats.getChat(chat.chatId);
+        chats.commitChat({
+            chatId: chat.chatId, expectedRevision: current.revision, loadToken: current.loadToken, mutationId: 'set-persona',
+            operations: [{ type: 'metadata.patch', patch: { persona_name: 'Kieran Coppervein' } }],
+        });
+        const narration = '[XP:Kieran Coppervein:50|Examined the ford-soldier\'s corpse]';
+        await finalizeTrackerTurn(
+            `[CHARACTER]${heading} (Necromancer): 32/32 HP[/CHARACTER]\n[XP]Total: 6,500 / 14,000 XP (Level 5)[/XP]`,
+            'NO_CHANGES_DETECTED',
+            narration,
+        );
+        const tracker = multihog.getComponent('campaign', chat.chatId, 'tracker').value;
+        expect(tracker.currentMemo).toContain('[XP]Total: 6550 / 14,000 XP (Level 5)[/XP]');
+        expect(tracker.currentMemo).toContain(`[CHARACTER]${heading} (Necromancer): 32/32 HP[/CHARACTER]`);
+        expect(chats.getChat(chat.chatId).messages.at(-1).mes).toBe(narration);
+    });
+
     test('swiping away and returning restores XP and original dice after reopening', async () => {
         const chatId = chat.chatId;
         multihog.commitComponent({ scope: 'campaign', scopeId: chatId, component: 'campaign-config',

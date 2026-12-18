@@ -1,6 +1,7 @@
+import showdown from 'showdown';
 import { guidance, guidanceText } from '../../../multihog/progression-guidance.js';
 import { applyLevelUpMemoSections } from '../../../multihog/level-up-contract.js';
-import { allocateAwards, stripAwards } from '../../../multihog/xp-awards.js';
+import { allocateAwards, formatAwards, stripAwards } from '../../../multihog/xp-awards.js';
 import { memoActors, reconcileMemoActorBindings } from '../../../../../src/multihog/memo-actors.js';
 import { it, expect } from 'vitest';
 import { suggestLevel, benchReward, conAdjustment } from '../../../multihog/progression.js';
@@ -38,6 +39,18 @@ it('binds a pasted companion once and retains grants through renames', () => {
     expect(stripAwards(text + 'story')).toBe('story');
     expect(reconcileMemoActorBindings({ currentMemo, memoActorBindings: bindings },
         currentMemo.replaceAll('PARTY', 'BENCHED PARTY'))).toEqual(bindings);
+});
+
+it('renders XP amount, recipient and reason through chat Markdown', () => {
+    const markdown = new showdown.Converter({ simpleLineBreaks: true });
+    const text = "Discovery.\n\n[XP:Kieran Coppervein:50|Examined the ford-soldier's corpse]";
+    const html = markdown.makeHtml(formatAwards(text));
+    expect(html).toContain('<strong>+50 XP for Kieran Coppervein</strong> — Examined the ford&#45;soldier&#39;s corpse');
+    expect(html).toContain('<p>Discovery.</p>');
+    expect(html).not.toContain('[XP:');
+    expect(markdown.makeHtml(formatAwards('[XP:PARTY:150|Found <b>the vault</b>]')))
+        .toContain('<strong>+150 XP for the party</strong> — Found &#60;b&#62;the vault&#60;&#47;b&#62;');
+    expect(formatAwards('[XP:PARTY:0|No award]')).toBe('[XP:PARTY:0|No award]');
 });
 
 it('orders personal guidance first, opts out and returns to zero documents', () => {

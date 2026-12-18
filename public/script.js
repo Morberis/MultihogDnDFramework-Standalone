@@ -200,7 +200,7 @@ import {
 } from './scripts/chat-state-client.js';
 
 import { applyExtensionSettings, cancelDebouncedMetadataSave, doDailyExtensionUpdatesCheck, extension_settings, initExtensions, loadExtensionSettings, runGenerationInterceptors } from './scripts/extensions.js';
-import { stripAwards } from './scripts/multihog/xp-awards.js';
+import { formatAwards, stripAwards } from './scripts/multihog/xp-awards.js';
 import { flushFirstPartyMultihogState, readFirstPartyGenerationConfiguration, readFirstPartyAgentConnection, initFirstPartyMultihog, notifyFirstPartyChatOpened, refreshFirstPartyCampaign, syncFirstPartyServerRun, maybeInterceptPendingLevelUp } from './scripts/multihog/runtime.js';
 import { COMMENT_NAME_DEFAULT, CONNECT_API_MAP, executeSlashCommandsOnChatInput, initDefaultSlashCommands, initSlashCommandAutoComplete, isExecutingCommandsFromChatInput, pauseScriptExecution, stopScriptExecution, UNIQUE_APIS } from './scripts/slash-commands.js';
 import { initMacroAutoComplete } from './scripts/autocomplete/MacroAutoComplete.js';
@@ -2455,7 +2455,7 @@ registerWorldTaskController(createManualTaskController({
  * @returns {string} Sanitized HTML string ready to assign to `innerHTML`.
  */
 export function messageFormatting(mes, ch_name, isSystem, isUser, messageId, sanitizerOverrides = {}, isReasoning = false) {
-    if (!isSystem && !isUser && typeof mes === 'string') mes = stripAwards(mes);
+    if (!isSystem && !isUser && isReasoning && typeof mes === 'string') mes = stripAwards(mes);
     if (!mes) {
         return '';
     }
@@ -2590,6 +2590,7 @@ export function messageFormatting(mes, ch_name, isSystem, isUser, messageId, san
 
         mes = mes.replaceAll('\\begin{align*}', '$$');
         mes = mes.replaceAll('\\end{align*}', '$$');
+        if (!isUser && !isReasoning) mes = formatAwards(mes);
         mes = converter.makeHtml(mes);
 
         mes = mes.replace(/<code(.*)>[\s\S]*?<\/code>/g, function (match) {

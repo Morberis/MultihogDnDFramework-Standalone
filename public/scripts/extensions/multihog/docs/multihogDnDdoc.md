@@ -427,7 +427,7 @@ Clock + last long rest. Format variants exist (12h/24h, Day N vs DD MMM YYYY). U
 
 #### `[XP]`
 
-The memo displays level and XP; the framework accounts for awards when the Narrator's completed response commits. The Narrator can award `[XP:PARTY:150|Found the vault]` or `[XP:Name:50|Picked the lock]` using the actor's unique memo name. Valid tags are hidden in rendered prose. Plain narration alone grants no XP. Unknown or ambiguous individual names cannot receive an award.
+The memo displays level and XP. The framework accounts for awards when the Narrator's completed response commits. The Narrator can award `[XP:PARTY:150|Found the vault]` or `[XP:Name:50|Picked the lock]` using the character's name as the Narrator sees it. Chat displays the award amount, recipient, and reason. Plain narration alone grants no XP. Unknown or ambiguous individual names cannot receive an award.
 
 #### `[QUESTS]`
 

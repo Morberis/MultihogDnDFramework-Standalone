@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { allocateAwards } from '../../public/scripts/multihog/xp-awards.js';
+import { resolveCampaignPlayer } from '../../public/scripts/extensions/multihog/src/state/player-identity.js';
 import { benchReward, suggestLevel } from '../../public/scripts/multihog/progression.js';
 import { getNextLevelXp } from '../../public/scripts/multihog/xp-progression.js';
 import { findMemoActorId } from '../../public/scripts/multihog/memo-actor-identity.js';
@@ -16,7 +17,7 @@ const xpPattern = /\b(?:XP|Total)\s*:\s*(\d+(?:,\d{3})*)|\bLevel\s+\d+\s*:\s*([\
 const earnedPattern = /(?:^|\n)XP from awards: ([+-]?\d+)\b/i;
 const levelPattern = /\bLevel\s*:?\s*(\d+)\b/i;
 
-export function progressionRoster(tracker, playerId) {
+export function progressionRoster(tracker, playerId, narratorPlayerName) {
     const memo = tracker.currentMemo || '';
     const actors = memoActors(tracker).filter(a => a.tag !== 'COMBAT');
     const result = [];
@@ -40,7 +41,8 @@ export function progressionRoster(tracker, playerId) {
             const digits = match?.[1] || match?.[2] || earned?.[1];
             const token = match || earned;
             const level = Number(source.match(levelPattern)?.[1] || entry.match(levelPattern)?.[1]);
-            result.push({ id, label: member.label, player, benched: tag === 'BENCHED PARTY', entry, level,
+            const label = player ? resolveCampaignPlayer(tracker).name || narratorPlayerName || member.label : member.label;
+            result.push({ id, label, player, benched: tag === 'BENCHED PARTY', entry, level,
                 xp: digits ? Number(digits.replaceAll(',', '')) : null,
                 partial: !match, end: start + source.trimEnd().length,
                 position: token ? start + token.index + token[0].lastIndexOf(digits) : null, digits });
@@ -148,7 +150,7 @@ export function applyAwards(tracker, actors, awards, previous, variantId, messag
 }
 
 // Called inside the owning chat mutation, after the outer response has been assembled.
-export function commitAwards(db, { chatId, messageId, variantId, text, now, mutationId, returns = [], components, edit = false }) {
+export function commitAwards(db, { chatId, messageId, variantId, text, now, mutationId, returns = [], snapshot, edit = false }) {
     const chat = db.prepare('SELECT metadata_json, revision FROM chats WHERE id = ?').get(chatId);
     const origin = JSON.parse(chat.metadata_json).multihogProgression;
     if (origin?.version !== 1) return;
@@ -161,10 +163,12 @@ export function commitAwards(db, { chatId, messageId, variantId, text, now, muta
     if (hash(row.payload) !== row.checksum || (settings && hash(settings.payload) !== settings.checksum)) {
         throw new ChatStateError('Progression data failed verification.', 'CHECKSUM_MISMATCH', 503);
     }
+    const components = snapshot?.components;
     const config = (components ? components['campaign-config']?.value : JSON.parse(settings?.payload || '{}'))?.progressionSettings || {};
     const tracker = JSON.parse(row.payload);
-    const actors = progressionRoster(tracker, origin.playerId);
-    const original = components?.tracker?.value ? progressionRoster(components.tracker.value, origin.playerId) : actors;
+    const narratorPlayerName = snapshot?.player?.name || snapshot?.persona?.name;
+    const actors = progressionRoster(tracker, origin.playerId, narratorPlayerName);
+    const original = progressionRoster(components?.tracker?.value || tracker, origin.playerId, narratorPlayerName);
     const roster = previous?.roster || original.map(({ id, label, player, benched }) => ({ id, label, player, benched }));
     const mode = previous?.mode || config.distribution || 'shared';
     const awards = allocateAwards(text, roster, mode, previous?.awards);
