@@ -2014,10 +2014,13 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
             const startTimeInputVal = obSettings.initialTime || '08:00 AM';
 
             return `<div class="rt-empty" style="text-align: left; align-items: flex-start; padding: 12px; gap: 10px; overflow-y: auto;">
+                <div class="rt-onboarding-header-actions">
+                <button type="button" class="rt-whatsnew-open rt-whatsnew-start"><i class="fa-solid fa-scroll" aria-hidden="true"></i> What’s New</button>
                 <a class="rt-bmc-btn" href="https://buymeacoffee.com/multihog" target="_blank" rel="noopener noreferrer" title="Buy Me a Coffee">
                     <img src="${escapeHtml(BUY_ME_A_COFFEE_ICON)}" alt="" width="14" height="20">
                     <span>Buy Me a Coffee</span>
                 </a>
+                </div>
                 <div style="text-align: center; width: 100%; margin-bottom: 2px; flex-shrink: 0;">
                     <div class="rt-empty-icon rt-onboarding-crest">
                         <img class="rt-onboarding-crest-logo" src="/img/multihog-192.png" alt="Multihog" width="56" height="56">

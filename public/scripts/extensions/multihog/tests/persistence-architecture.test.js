@@ -63,6 +63,7 @@ describe('SQLite-only persistence architecture', () => {
             'rpg_tracker_geometry_lorebook_agent', 'rpg_tracker_visible',
             'rpg_tracker_deferred_level_ups',
             'multihog_onboarding_drafts_v1',
+            'multihog.lastSeenPatchId',
         ]);
         // These owners build a geometry key for a panel or validate against the typed UI definitions.
         const dynamic = new Map([

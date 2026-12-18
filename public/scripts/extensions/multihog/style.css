@@ -2288,10 +2288,44 @@
     line-height: 1.5;
 }
 
+.rt-onboarding-header-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    width: 100%;
+}
+
+.rt-whatsnew-start, .rt-whatsnew-indicator {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 1px solid #6c63a9;
+    border-radius: 999px;
+    background: #282343;
+    color: #e2dbff;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.rt-whatsnew-start { padding: 5px 10px; font-size: 11px; }
+.rt-whatsnew-indicator { padding: 2px 6px; font-size: 9px; box-shadow: 0 0 8px #8970ff80; }
+.rt-whatsnew-indicator[hidden] { display: none; }
+.rt-whatsnew-start:hover, .rt-whatsnew-indicator:hover { background: #403568; }
+.popup.rt-whatsnew-popup {
+    width: min(1200px, 94vw);
+    max-width: 94vw;
+}
+.rt-whatsnew-content { max-width: 1100px; margin: auto; overflow-wrap: anywhere; }
+.rt-whatsnew-content img { display: block; width: auto; max-width: 100%; height: auto; margin: 12px auto; }
+.rt-whatsnew-content hr { border: 0; border-top: 1px solid var(--SmartThemeBorderColor, #555); margin: 20px 0; opacity: 0.7; }
+.rt-whatsnew-content h2 { margin-top: 1.4em; }
+
 .rt-bmc-btn {
-    position: absolute;
-    top: 8px;
-    right: 8px;
+    margin-left: auto;
     z-index: 2;
     display: inline-flex;
     align-items: center;

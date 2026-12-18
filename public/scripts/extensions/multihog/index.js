@@ -146,6 +146,7 @@ import {
     setSettingsDrawerOpen,
 } from './src/ui/settings-overlay.js';
 import { installSillyTavernChangesNotice } from './src/ui/sillytavern-changes-notice.js';
+import { installWhatsNew } from './src/ui/whatsnew.js';
 import { replaceCyoaChoiceHosts, restoreEscapedCyoaChoiceMarkup, splitMixedCyoaChoiceHost } from './src/ui/panel/cyoa-markup.js';
 
 
@@ -784,6 +785,7 @@ export const multihogReady = (async function init() {
             updateButton?.closest('.rt-so-update-card')?.remove();
         }
         installSillyTavernChangesNotice();
+        installWhatsNew();
         bindNativeAgentConfiguration(document, { afterSaved: onNativeConfigurationSaved });
         bindCalendarConfiguration(document);
         bindNativePromptResets(document);
