@@ -1854,7 +1854,7 @@ export class ChatStateRepository {
         const derived = historical
             ? rewindDerivedTimeline(this.database, { chatId, ordinal, now })
             : applyVariantDerivedState(this.database, {
-                chatId, outgoingVariantId, incomingVariantId: null, allowAlreadyReverted: true, now,
+                chatId, outgoingVariantId, incomingVariantId: null, allowAlreadyReverted: true, preservePortraits: true, now,
             });
         return { ...derived, profile };
     }

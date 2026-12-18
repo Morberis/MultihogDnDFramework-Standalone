@@ -9,7 +9,7 @@ const namedXpRecipient = 'Use the active character’s name. For companions, omi
 
 const xpAwardRules = {
     shared: 'Party XP is Shared. Always use PARTY for XP awards, as in [XP:PARTY:150|Found the vault], even when {{user}} is alone or only one character made the check. Each active party member, including {{user}}, receives the full amount.',
-    split: `Party XP is Split. Use [XP:PARTY:150|Found the vault] for group wins, fights, and quests. Price the total reward. The engine divides PARTY awards across the active party by the square root of its size, rounded to the nearest integer with a minimum of 1 XP per recipient. Use [XP:Nimue Mortis:50|Picked the lock] only for genuinely solo actions. ${namedXpRecipient}`,
+    split: 'Party XP is Split. Always use PARTY for XP awards, as in [XP:PARTY:150|Found the vault], even when {{user}} is alone or only one character made the check. Price the total reward. The engine divides PARTY awards across the active party by the square root of its size, rounded to the nearest integer with a minimum of 1 XP per recipient.',
     individual: `Party XP is Individual. Award XP only with named tags, such as [XP:Nimue Mortis:50|Picked the lock]. Emit one tag per character who earned XP. ${namedXpRecipient}`,
     'player-only': 'Party XP is Player-only. Always use PARTY for XP awards, as in [XP:PARTY:150|Found the vault]. Only {{user}} receives the award.',
 };

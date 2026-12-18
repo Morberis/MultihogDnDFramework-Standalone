@@ -54,7 +54,7 @@ export function rewindDerivedTimeline(database, { chatId, ordinal, now, deletion
         let reverted;
         try {
             reverted = applyVariantDerivedState(database, {
-                chatId, outgoingVariantId: row.variant_id, incomingVariantId: null, allowAlreadyReverted: true, now, review,
+                chatId, outgoingVariantId: row.variant_id, incomingVariantId: null, allowAlreadyReverted: true, preservePortraits: true, now, review,
             });
         } catch (error) {
             if (error.code !== 'VARIANT_EFFECT_CONFLICT') throw error;

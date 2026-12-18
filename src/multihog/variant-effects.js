@@ -598,11 +598,23 @@ function writeComponent(database, chatId, component, value, now) {
     return revision;
 }
 
+function retainPortraitOnRewind(database, chatId, path) {
+    const [root, subjectId] = path.split('.');
+    if (root === 'customPortraits') return true;
+    if (root !== 'visualReferences') return false;
+    // Keep references for unavailable subjects too. Rewinding lore or the
+    // tracker can temporarily remove the source without removing its image.
+    const subject = database.prepare(`SELECT s.source_kind, e.category FROM multihog_visual_subjects s
+        LEFT JOIN entries e ON s.source_kind = 'lore' AND e.public_id = s.source_key
+        WHERE s.chat_id = ? AND s.id = ?`).get(chatId, subjectId ?? '');
+    return subject?.source_kind !== 'scene' && subject?.category !== 'LOC';
+}
+
 /**
  * Check the outgoing variant's derived rows and write the incoming variant's
  * rows. Caller supplies the open transaction.
  */
-export function applyVariantDerivedState(database, { chatId, outgoingVariantId, incomingVariantId, allowAlreadyReverted = false, review, now = Date.now() }) {
+export function applyVariantDerivedState(database, { chatId, outgoingVariantId, incomingVariantId, allowAlreadyReverted = false, preservePortraits = false, review, now = Date.now() }) {
     const outgoing = parseEffect(readEffectRow(database, outgoingVariantId));
     const incoming = incomingVariantId ? parseEffect(readEffectRow(database, incomingVariantId)) : emptyEffect();
     if (!outgoing && !incomingVariantId) return { componentRevisions: {}, loreChanged: false };
@@ -626,6 +638,7 @@ export function applyVariantDerivedState(database, { chatId, outgoingVariantId, 
             && [memoChange.before, memoChange.after].some(recorded => sameLeaf(leaf(current.value, 'currentMemo'), recorded));
         const changes = [];
         for (const path of paths) {
+            if (preservePortraits && component === 'visual' && retainPortraitOnRewind(database, chatId, path)) continue;
             // Older effects can address both a parent and its individual keys.
             // Protect the entire reviewed field across all older turns.
             const root = path.split('.')[0];

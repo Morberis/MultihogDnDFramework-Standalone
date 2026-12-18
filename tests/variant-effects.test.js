@@ -818,6 +818,36 @@ describe('variant-owned derived state', () => {
         }
     });
 
+    test('tail rewind retains a turn portrait and reverts its location image', () => {
+        const saved = chats.commitChat({
+            chatId: chat.chatId, expectedRevision: chat.revision, loadToken: chat.loadToken, mutationId: 'image-turn',
+            operations: ['Greeting', 'Later reply'].map(mes => ({ type: 'message.append', payload: { mes } })),
+        });
+        const [greeting, reply] = chats.getChat(chat.chatId).messages;
+        const variantId = chats.listMessageVariants({ chatId: chat.chatId, messageId: reply.message_id }).selectedVariantId;
+        const entries = lorebooks.commitEntries({ scopeId: chat.chatId, mutationId: 'image-subjects', operations: [
+            { op: 'create', book: 'Characters', category: 'NPC', label: 'Ash', content: 'A traveler.' },
+            { op: 'create', book: 'Locations', category: 'LOC', label: 'Village', content: 'A village.' },
+        ] }).created;
+        const references = ['https://example.invalid/ash.png', 'https://example.invalid/village.png'];
+        const subjects = entries.map(({ id }, index) => {
+            const kind = index === 0 ? 'npc' : 'location';
+            const { subject } = chats.resolveVisualSubject({ chatId: chat.chatId, expectedRevision: saved.revision,
+                loadToken: saved.loadToken, selector: { kind, entryId: id }, mutationId: `resolve-${kind}` });
+            multihog.commitVisualReference({ chatId: chat.chatId, expectedChatRevision: saved.revision,
+                expectedVisualRevision: index, target: { subjectId: subject.id, subjectChecksum: subject.checksum },
+                reference: references[index], variantId, mutationId: `apply-${kind}` });
+            return subject;
+        });
+
+        chats.commitChat({ chatId: chat.chatId, expectedRevision: saved.revision, loadToken: saved.loadToken,
+            mutationId: 'rewind-image-turn', operations: [{ type: 'snapshot.replace', messages: [greeting] }] });
+
+        const visual = multihog.getComponent('campaign', chat.chatId, 'visual').value;
+        expect(visual.visualReferences).toEqual({ [subjects[0].id]: references[0] });
+        expect(visual.visualReferencesByEntryId[entries[0].id].reference).toBe(references[0]);
+    });
+
     test.each(['independent move', 'overlapping edit', 'edit to turn-created asset'])('tail deletion after a map roster change checks a later %s', outcome => {
         const saved = chats.commitChat({
             chatId: chat.chatId, expectedRevision: chat.revision, loadToken: chat.loadToken, mutationId: 'asset-turn',
