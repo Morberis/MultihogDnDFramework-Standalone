@@ -1,6 +1,7 @@
 import { executeManualArchitectJob } from './map-architect-executor.js';
 import { chatReaderForRebuild, getJobGenerationRun } from './derived-rebuild.js';
 import { MultihogStateError } from './errors.js';
+import { DEFAULT_JOB_LEASE_MS } from './repository.js';
 import { prepareNarratorRecall } from './narrator-recall.js';
 import { executeNarratorJob, NARRATOR_LEASE_MS } from './narrator-executor.js';
 import { DETERMINISTIC_POST_TURN_KINDS, executePostTurnJob } from './post-turn-executor.js';
@@ -133,9 +134,7 @@ export class GenerationCoordinator {
                 } else {
                     const recall = prepareNarratorRecall(this.repository, job, this.getNarratorRecallProvider);
                     if (recall) {
-                        // The initial context lease expires before the first asynchronous job heartbeat.
-                        this.repository.renewJobLease({ jobId: job.id, leaseToken: job.leaseToken, leaseMs: NARRATOR_LEASE_MS });
-                        this.#launchJob(job, recall, 'Narrator recall', 'GENERATION_CONTEXT_FAILED');
+                        this.#launchJob(job, recall, 'Narrator recall', 'GENERATION_CONTEXT_FAILED', DEFAULT_JOB_LEASE_MS);
                     } else {
                         this.repository.completePromptSnapshotJob({ jobId: job.id, leaseToken: job.leaseToken });
                     }
@@ -253,14 +252,14 @@ export class GenerationCoordinator {
         }
     }
 
-    #launchJob(job, execute, label, fallbackCode) {
+    #launchJob(job, execute, label, fallbackCode, leaseMs = NARRATOR_LEASE_MS) {
         const controller = new AbortController();
         const active = { controller, runId: job.runId, type: job.kind, job, readPendingDraft: null, execution: null };
         this.inFlight.set(job.id, active);
-        active.execution = this.#runModeledAgent(job, execute, label, fallbackCode, controller, active);
+        active.execution = this.#runModeledAgent(job, execute, label, fallbackCode, controller, active, leaseMs);
     }
 
-    async #runModeledAgent(job, execute, label, fallbackCode, controller, active) {
+    async #runModeledAgent(job, execute, label, fallbackCode, controller, active, leaseMs) {
         const upstream = this.provider;
         const appendPreview = (source, text) => this.#appendAgentPreview(job, source, text);
         const recordAccounting = event => this.repository.recordProviderAccounting({
@@ -268,7 +267,7 @@ export class GenerationCoordinator {
         }, event);
         const signal = controller.signal;
         const renewLease = () => this.repository.renewJobLease({
-            jobId: job.id, leaseToken: job.leaseToken, leaseMs: NARRATOR_LEASE_MS,
+            jobId: job.id, leaseToken: job.leaseToken, leaseMs,
         });
         const heartbeat = setInterval(() => {
             if (signal.aborted) return;
@@ -277,7 +276,7 @@ export class GenerationCoordinator {
                 // expiry/retry path remains responsible for reclaiming work.
                 controller.abort();
             }
-        }, JOB_HEARTBEAT_MS);
+        }, Math.min(JOB_HEARTBEAT_MS, leaseMs / 2));
         heartbeat.unref?.();
         // All nested model/tool requests inherit the owning job's cancellation.
         // Check after iteration as well: an aborted provider must not let a pass

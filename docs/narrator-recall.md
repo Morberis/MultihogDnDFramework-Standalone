@@ -99,7 +99,8 @@ the token limit. Both the raw return and the quoted section must fit within the 
 block the server while it counts tokens. A separate check estimates their combined
 cost before tokenization. If either safeguard rejects a candidate, `fits(text)`
 returns `false`. Try fewer whole passages. Neither check changes the configured allowance.
-Stop cancels the turn. A late result cannot change the committed prompt.
+While a lookup is pending, the worker renews its 30-second job lease every 15 seconds.
+The lookup timeout does not extend crash recovery. Stop cancels the turn. A late result cannot change the committed prompt.
 
 The passage goes to the configured Narrator model as quoted history before the current input.
 Include only text suitable for that model and this user. The passage is retained in the

@@ -310,14 +310,26 @@ describe('generation HTTP restart and reconnect acceptance', () => {
         const entered = Promise.withResolvers();
         const lookup = Promise.withResolvers();
         recall = jest.fn(() => { entered.resolve(); return lookup.promise; });
-        const { body } = await queue();
-        await entered.promise;
-        const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31000);
+        // Advance the real coordinator heartbeat without delaying I/O or the HTTP test.
+        jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate',
+            'setTimeout', 'clearTimeout', 'performance', 'hrtime'] });
         try {
+            const { body } = await queue();
+            await entered.promise;
+            const query = multihog.database.prepare(`SELECT lease_token, lease_expires_at, attempt_count, status
+                FROM multihog_generation_jobs WHERE run_id = ? AND kind = 'prompt-snapshot'`);
+            const initial = query.get(body.runId);
+            expect(initial.lease_expires_at - Date.now()).toBe(30_000);
+            for (let i = 0; i < 2; i++) {
+                jest.advanceTimersByTime(15_000);
+                expect(query.get(body.runId)).toMatchObject({ lease_token: initial.lease_token, attempt_count: 1,
+                    status: 'running', lease_expires_at: Date.now() + 30_000 });
+            }
+            jest.advanceTimersByTime(1000);
             expect(multihog.claimNextJob()).toBeNull();
-            expect(multihog.getGenerationRun(body.runId).jobs.find(job => job.kind === 'prompt-snapshot')?.status).toBe('running');
+            expect(query.get(body.runId).status).toBe('running');
         } finally {
-            clock.mockRestore();
+            jest.useRealTimers();
             lookup.resolve('Still waiting.');
         }
         const request = await started;
