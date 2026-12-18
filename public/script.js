@@ -573,8 +573,10 @@ async function notifyMultihogUpdate() {
             heading.textContent = t`Multihog update available`;
             const message = document.createElement('p');
             message.textContent = t`Pull the latest Multihog changes from GitHub? Restart the server after the update finishes.`;
+            const startupTip = document.createElement('p');
+            startupTip.textContent = t`On Windows, you can start Multihog with UpdateAndStart.bat to automatically check for and install updates at startup.`;
             const content = document.createElement('div');
-            content.append(heading, message);
+            content.append(heading, message, startupTip);
             const optOutId = 'multihog-update-use-notifications';
             const popup = new Popup(content, POPUP_TYPE.CONFIRM, '', {
                 okButton: t`Pull update`,
