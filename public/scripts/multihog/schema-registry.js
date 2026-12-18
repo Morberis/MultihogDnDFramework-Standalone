@@ -65,7 +65,7 @@ const COMPONENT_KEYS = Object.freeze({
     ]),
     [MULTIHOG_COMPONENTS.COMPANION]: Object.freeze(['adventureCompanion']),
     [MULTIHOG_COMPONENTS.CAMPAIGN_CONFIG]: Object.freeze([
-        'syspromptSectionOrder', 'syspromptModules', 'cyoaConfig', 'narrativePacing',
+        'syspromptSectionOrder', 'syspromptModules', 'cyoaConfig', 'narrativePacing', 'combatManual',
         'npcRelationshipBars', 'rngEnabled', 'diceFunctionTool', 'diceD100Mode', 'benchTriggerMode',
         'rngToolD20', 'rngToolD100', 'rngQueueD20', 'rngQueueD100',
         'systemPromptTemplate', 'userPromptSuffix', 'modules', 'blockOrder', 'stockPrompts',

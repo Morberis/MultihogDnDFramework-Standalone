@@ -2783,6 +2783,12 @@ export class MultihogRepository {
                 if (startCombatTool) snapshotDraft.startCombatTool = startCombatTool;
                 snapshotDraft.accounting = measurePromptSnapshot(snapshotDraft);
                 const promptSnapshot = { ...snapshotDraft, checksum: checksum(snapshotDraft) };
+                // Inherit only the mode. Grants and waiting state belong to a single turn.
+                if (components[MULTIHOG_COMPONENTS.CAMPAIGN_CONFIG]?.value?.combatManual === true) {
+                    this.database.prepare(`UPDATE multihog_generation_jobs SET
+                        payload_json = json_set(payload_json, '$.combatManual', json('true'))
+                        WHERE run_id = ? AND kind = 'narrator' AND status = 'queued'`).run(run.id);
+                }
                 this.database.prepare(`UPDATE multihog_generation_runs SET prompt_snapshot_json = ?, updated_at = ?
                 WHERE id = ?`).run(serialize(promptSnapshot), now, run.id);
                 this.database.prepare(`UPDATE multihog_generation_jobs SET status = 'succeeded', output_json = ?,
@@ -3201,6 +3207,16 @@ export class MultihogRepository {
                 }
                 const now = Date.now();
                 const payload = { ...job.payload, combatManual: action !== 'auto', combatWaiting: false };
+                if (action !== 'next') {
+                    const component = MULTIHOG_COMPONENTS.CAMPAIGN_CONFIG;
+                    const config = this.getStoredComponent(CAMPAIGN_SCOPE, run.chatId, component);
+                    if (config.value.combatManual !== payload.combatManual) {
+                        this.#applyComponentWrite({
+                            scope: CAMPAIGN_SCOPE, scopeId: run.chatId, component, expectedRevision: config.revision,
+                            mutationId, operations: [{ type: 'set', path: 'combatManual', value: payload.combatManual }],
+                        }, now);
+                    }
+                }
                 if (waiting) payload.combatGranted = count;
                 this.database.prepare(`UPDATE multihog_generation_jobs SET payload_json = ?, updated_at = ?,
                     status = CASE WHEN ? THEN 'queued' ELSE status END,

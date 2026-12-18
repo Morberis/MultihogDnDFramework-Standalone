@@ -67,7 +67,7 @@ function syncControls(doc, banner, run, job, waiting, control) {
     mode.textContent = manual ? 'Manual' : 'Auto';
     mode.setAttribute('aria-label', 'Automatically continue combat batches');
     mode.setAttribute('aria-pressed', String(!manual));
-    mode.title = manual ? 'Resume automatic batches' : 'Pause after the current batch';
+    mode.title = (manual ? 'Resume automatic batches' : 'Pause after the current batch') + '. Saved for this chat.';
     next.textContent = 'Next batch';
     next.hidden = !waiting;
     const submit = async action => {

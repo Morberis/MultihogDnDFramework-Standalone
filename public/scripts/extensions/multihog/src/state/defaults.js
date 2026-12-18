@@ -1206,6 +1206,7 @@ Include the entity name/title itself (without timestamps like "[Day 1]") as a ke
 
         combatProfileAutoSwitch: false,
         combatBatchSize: COMBAT_BATCH_SIZE,
+        combatManual: false,
 
         combatConnectionProfileId: "",
 

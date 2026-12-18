@@ -147,7 +147,8 @@ export function createGenerationSession({
     function detach() {
         const session = active;
         if (!session) return;
-        if (session.signal.aborted && session.run?.draft?.payload?.combatProgress && !isTerminalGenerationStatus(session.run.status)) {
+        if (session.signal.aborted && session.run?.draft?.payload?.combatProgress && !isTerminalGenerationStatus(session.run.status)
+            && !session.run.jobs?.some(job => job.payload?.combatWaiting)) {
             const { id, chatRevision } = session.run;
             void abort(id, { ...transportOptions(), expectedRevision: chatRevision, mutationId: generateUuid() })
                 .catch(error => console.warn('Could not pause combat on navigation.', error));

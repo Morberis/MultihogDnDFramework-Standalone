@@ -88,7 +88,7 @@ describe('server-owned State Tracker execution', () => {
         });
     }
 
-    test.each([7, 10, 13, 19, 37])('combat resolves %i actors in durable slices', async size => {
+    test.each([7, 10, 13, 19, 8, 37])('combat resolves %i actors in durable slices', async size => {
         const batchSize = size === 10 ? 3 : 6;
         const setSize = value => multihog.commitComponent({ scope: 'global', scopeId: 'current', component: 'global-config',
             expectedRevision: multihog.getComponent('global', 'current', 'global-config').revision, mutationId: randomUUID(),
@@ -123,10 +123,16 @@ describe('server-owned State Tracker execution', () => {
             multihog.retryGeneration(queued.runId);
             job = multihog.claimNextJob({ kinds: ['narrator'] });
         }
+        const control = (action, count, turn = queued) => multihog.setCombatBatchMode(turn.runId, {
+            action, count, mutationId: randomUUID(), expectedRevision: chats.getLoadIdentity(chat.chatId).revision,
+        });
+        if (size === 8) {
+            control('manual', 0);
+            await execute();
+            control('next', 1);
+            job = multihog.claimNextJob({ kinds: ['narrator'] });
+        }
         if (size === 19) {
-            const control = (action, count) => multihog.setCombatBatchMode(queued.runId, {
-                action, count, mutationId: randomUUID(), expectedRevision: chats.getLoadIdentity(chat.chatId).revision,
-            });
             control('manual', 0);
             await execute();
             const first = multihog.getGenerationRun(queued.runId);
@@ -159,6 +165,30 @@ describe('server-owned State Tracker execution', () => {
         expect(messages.at(-1).mes.match(/A strike/g)).toHaveLength(count);
         expect(messages.at(-1).mes.match(/<choices>/g)).toHaveLength(1);
         expect(multihog.getGenerationRun(queued.runId).jobs.find(item => item.kind === 'narrator').output.combatTracked).toBe(true);
+        if (size === 8) await verifyNextRound();
+
+        async function verifyNextRound() {
+            // Isolate the next generation from unrelated background jobs.
+            multihog.database.prepare(`UPDATE multihog_generation_jobs SET status = 'succeeded' WHERE run_id = ?`).run(queued.runId);
+            multihog.database.prepare(`UPDATE multihog_generation_runs SET status = 'finalized' WHERE id = ?`).run(queued.runId);
+            close();
+            open();
+            const identity = chats.getLoadIdentity(chat.chatId);
+            const second = chats.queueGeneration({ chatId: chat.chatId, expectedRevision: identity.revision, loadToken: identity.loadToken,
+                mutationId: 'round-two', profileId: multihog.getGenerationRun(queued.runId).profile.id,
+                userMessage: { is_user: true, mes: 'Hold position.' } });
+            new GenerationCoordinator(multihog).runOnce();
+            job = multihog.claimNextJob({ kinds: ['narrator'] });
+            await execute();
+            const paused = multihog.getGenerationRun(second.runId);
+            expect(paused.status).toBe('awaiting_client_tool');
+            expect(paused.draft.payload.combatProgress.count).toBe(1);
+            expect(paused.jobs.find(item => item.kind === 'narrator').payload).toMatchObject({ combatManual: true, combatWaiting: true });
+            control('auto', 1, second);
+            job = multihog.claimNextJob({ kinds: ['narrator'] });
+            await execute();
+            expect(multihog.getComponent('campaign', chat.chatId, 'campaign-config').value.combatManual).toBe(false);
+        }
     });
 
     function finalizeTurn(mes = 'Cormac follows the gravel lip downstream.') {
