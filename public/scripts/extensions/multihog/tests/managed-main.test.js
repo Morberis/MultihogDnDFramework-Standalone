@@ -2,6 +2,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RT_PROMPTS } from '../constants.js';
 import { buildManagedMainPrompt, resolvePromptSettings } from '../../../multihog/managed-main.js';
+import { extractTopLevelSections, normalizeSectionOrder } from '../../../multihog/prompt-sections.js';
 import { getMainPromptText, getManagedMainSlot, notifyManagedMainChanged,
     onManagedMainChanged, registerManagedMainResolver, registerManualMainResolver } from '../../../multihog/main-prompt-slot.js';
 
@@ -80,6 +81,29 @@ describe('derived managed Main', () => {
         expect(content).toContain('<quests>My rules.</quests>');
         expect(content).not.toContain('Shipped quests');
         expect(content).not.toContain('Never send');
+    });
+
+    it('keeps chat-bound overrides in their built-in slot across campaigns', () => {
+        const values = {
+            syspromptSectionOrder: ['base:role', 'lib:role-override'],
+            syspromptSnippetDatabase: [{
+                id: 'role-override', tag: 'role', origin: 'unlocked_base', baseTag: 'role', scope: 'chat',
+                content: '<role>Custom referee.</role>',
+            }],
+        };
+        const sections = extractTopLevelSections(raw);
+        for (const [states, expectedRole] of [
+            [{}, 'Referee for {{user}}.'],
+            [{ 'role-override': true }, 'Custom referee.'],
+            [{ 'role-override': false }, null],
+        ]) {
+            const campaign = { ...values, setup: { version: 4, syspromptSnippetStates: states } };
+            const order = normalizeSectionOrder(resolvePromptSettings(campaign), sections);
+            expect(order.filter(key => key.includes('role'))).toEqual(['base:role']);
+            const prompt = buildManagedMainPrompt(raw, campaign);
+            expect(Array.from(prompt.matchAll(/<role>\s*([^<]+?)\s*<\/role>/g), match => match[1]))
+                .toEqual(expectedRole ? [expectedRole] : []);
+        }
     });
 
     it('hydrates only the selected campaign activation record from shared catalogs', () => {

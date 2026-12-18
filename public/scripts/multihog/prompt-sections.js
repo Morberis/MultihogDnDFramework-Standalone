@@ -182,8 +182,8 @@ ${DC_SCALE_PROMPT}
 
 /**
  * Reconciles settings.syspromptSectionOrder against the live set of base tags and
- * orderable library entries (everything except unlocked_base overrides, which ride
- * along on their base:<tag> slot instead of getting their own order entry). Drops
+ * orderable library entries. Unlocked overrides only appear in their base:<tag>
+ * slot when they belong to the current campaign. Drops
  * stale keys, appends missing base tags defensively, and inserts any new library
  * entries right before base:constraints (matching the legacy "append before
  * <constraints>" behavior) or at the end if there's no constraints row.
@@ -202,7 +202,7 @@ export function normalizeSectionOrder(settings, baseSections) {
     });
     const library = settings.customSyspromptLibrary || [];
     const orderableLibKeys = new Set(library
-        .filter(p => p.origin !== 'unlocked_base' || p._chatSetupMember === false)
+        .filter(p => p.origin !== 'unlocked_base')
         .map(p => `lib:${p.id}`));
     const baseKeys = baseSections.map(s => `base:${s.tag}`);
     const baseKeySet = new Set(baseKeys);
