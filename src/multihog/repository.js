@@ -1339,7 +1339,7 @@ export class MultihogRepository {
                 'VARIANT_TARGET_CONFLICT', 409, { variantId, chatId: scopeId });
         }
         if (scope === CAMPAIGN_SCOPE && operations.some(op =>
-            ['progressionSettings', 'progressionQueue', 'pendingLevelUp', 'lastProcessedLevel', 'unallocatedXp'].includes(pathParts(op.path)[0]))) {
+            ['progressionSettings', 'progressionQueue', 'pendingLevelUp', 'lastProcessedLevel'].includes(pathParts(op.path)[0]))) {
             const origin = this.database.prepare('SELECT metadata_json FROM chats WHERE id = ?').get(scopeId);
             if (JSON.parse(origin?.metadata_json || '{}').multihogProgression?.version !== 1) {
                 throw new MultihogStateError('Start a new campaign to use progression.', 'UNSUPPORTED_CAMPAIGN', 409);
@@ -1760,7 +1760,7 @@ export class MultihogRepository {
             throw new MultihogStateError('Skeleton source choices require inspected immutable-book intents.', 'SKELETON_SOURCE_INTENT_REQUIRED', 410);
         }
         if (component === MULTIHOG_COMPONENTS.TRACKER && Array.isArray(operations)
-            && operations.some(operation => ['earnedLevels', 'unallocatedXp', 'combatSchedule', 'combatAftermath', 'memoActorBindings', 'benchTimerIds', 'benchEtaByActorId', 'debugBenchEtaByActorId'].includes(pathParts(operation.path)[0]))) {
+            && operations.some(operation => ['earnedLevels', 'combatSchedule', 'combatAftermath', 'memoActorBindings', 'benchTimerIds', 'benchEtaByActorId', 'debugBenchEtaByActorId'].includes(pathParts(operation.path)[0]))) {
             throw new MultihogStateError('Memo actor bindings belong to the owning memo writer.', 'MEMO_ACTOR_INTENT_REQUIRED', 410);
         }
         if (component === MULTIHOG_COMPONENTS.VISUAL && Array.isArray(operations)
@@ -2103,11 +2103,14 @@ export class MultihogRepository {
                         throw new MultihogStateError('Campaign utility generation requires chatId and expectedChatRevision.',
                             'REVISION_CONTRACT_REQUIRED', 428);
                     }
-                    const chat = this.database.prepare('SELECT revision FROM chats WHERE id = ? AND deleted_at IS NULL')
+                    const chat = this.database.prepare('SELECT revision, metadata_json FROM chats WHERE id = ? AND deleted_at IS NULL')
                         .get(cleanChatId);
                     if (!chat) throw new MultihogStateError('Chat not found.', 'CHAT_NOT_FOUND', 404);
                     if (Number(chat.revision) !== expectedChatRevision) {
                         throw new MultihogRevisionConflictError(expectedChatRevision, Number(chat.revision));
+                    }
+                    if (callerId === 'level-up-agent' && parse(chat.metadata_json, {}).multihogProgression?.version !== 1) {
+                        throw new MultihogStateError('Start a new campaign to use progression.', 'UNSUPPORTED_CAMPAIGN', 409);
                     }
                     inputRevisions = this.#generationInputRevisions(cleanChatId, profile.revision).revisions;
                 } else {

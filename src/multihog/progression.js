@@ -12,7 +12,8 @@ import { HISTORY_RETENTION_BYTES } from '../user-state/history-retention.js';
 import { ChatStateError } from '../chat-state/errors.js';
 
 const hash = text => createHash('sha256').update(text).digest('hex');
-const xpPattern = /\b(?:XP|Total)\s*:\s*([\d,]+)|\bLevel\s+\d+\s*:\s*([\d,]+)\s*\//i;
+const xpPattern = /\b(?:XP|Total)\s*:\s*(\d+(?:,\d{3})*)|\bLevel\s+\d+\s*:\s*([\d,]+)\s*\//i;
+const earnedPattern = /(?:^|\n)XP from awards: ([+-]?\d+)\b/i;
 const levelPattern = /\bLevel\s*:?\s*(\d+)\b/i;
 
 export function progressionRoster(tracker, playerId) {
@@ -35,28 +36,57 @@ export function progressionRoster(tracker, playerId) {
             const source = xpBlock ? xpBlock[1] : entry;
             const start = xpBlock ? xpBlock.index + 4 : offset + lines.slice(0, member.line).reduce((n, line) => n + line.length + 1, 0);
             const match = source.match(xpPattern);
-            const digits = match?.[1] || match?.[2];
+            const earned = !match && source.match(earnedPattern);
+            const digits = match?.[1] || match?.[2] || earned?.[1];
+            const token = match || earned;
             const level = Number(source.match(levelPattern)?.[1] || entry.match(levelPattern)?.[1]);
             result.push({ id, label: member.label, player, benched: tag === 'BENCHED PARTY', entry, level,
                 xp: digits ? Number(digits.replaceAll(',', '')) : null,
-                position: match ? start + match.index + match[0].lastIndexOf(digits) : null, digits });
+                partial: !match, end: start + source.trimEnd().length,
+                position: token ? start + token.index + token[0].lastIndexOf(digits) : null, digits });
         }
     }
     return result;
 }
 
-function suggestion(actor, level, config) {
+// Tracker output can describe an injury or relocation but has no authority to award XP.
+export function preserveTrackedXp(tracker, memo) {
+    const prior = progressionRoster(tracker);
+    const actors = progressionRoster({ ...tracker, currentMemo: memo });
+    for (const actor of actors.reverse()) {
+        if (!actor.id || actor.player || actor.position === null) continue;
+        const matches = prior.filter(other => other.id === actor.id && other.partial === actor.partial);
+        const old = matches[0];
+        if (matches.length !== 1 || !old.digits || old.digits === actor.digits) continue;
+        memo = memo.slice(0, actor.position) + old.digits + memo.slice(actor.position + actor.digits.length);
+    }
+    return memo;
+}
+
+function suggestion(actor, level, config, rolls) {
     const entry = actor.entry;
     const mod = stat => {
         const value = entry.match(new RegExp('\\b' + stat + '(?: mod)?\\s*:?\\s*(?:\\d+\\s*\\()?([+-]\\d+)', 'i'));
         return value ? Number(value[1]) : undefined;
     };
     const hp = entry.match(/(\d+)\s*\/\s*(\d+)\s*HP\b/i);
-    return suggestLevel({ level, hpMode: config.hpMode,
+    return suggestLevel({ level, hpMode: config.hpMode, rolls,
+        contributions: entry.match(/Pre-CON HP:\s*(\d+(?:\s*,\s*\d+)*)/i)?.[1]?.split(',').map(Number),
+        previousCon: Number(entry.match(/Previous CON mod:\s*([+-]?\d+)/i)?.[1]),
         archetype: entry.match(/Archetype:\s*([^|,\n]+)/i)?.[1],
         casting: entry.match(/Casting:\s*(full|half|third)/i)?.[1]?.toLowerCase(),
         int: mod('INT'), con: mod('CON'), dex: mod('DEX'), wis: mod('WIS'),
         hp: Number(hp?.[1]), maxHp: Number(hp?.[2]) }, secureRollDie);
+}
+
+/** Re-read the memo after each level without allocating another die roll. */
+export function currentSuggestion(tracker, item) {
+    if (!item.actorId || item.reverse) return item;
+    const matches = progressionRoster(tracker, item.player ? item.actorId : undefined).filter(a => a.id === item.actorId);
+    if (matches.length !== 1) return { ...item, advice: { rolls: item.advice?.rolls } };
+    const actor = matches[0];
+    const advice = suggestion(actor, item.newLevel, item, item.advice?.rolls || []);
+    return { ...item, label: actor.label, advice };
 }
 
 function totals(awards) {
@@ -74,18 +104,19 @@ export function applyAwards(tracker, actors, awards, previous, variantId, messag
     const queue = next.progressionQueue || [];
     for (const item of queue) if (item.messageId === messageId) item.variantId = variantId;
     const completed = tracker.earnedLevels || {};
-    for (const actor of actors.slice().sort((a, b) => b.position - a.position)) {
+    for (const actor of actors.slice().sort((a, b) => b.end - a.end)) {
         const { id, player, label, level, position, digits } = actor;
         const delta = (sums[id] || 0) - (old[id] || 0);
         if (!id || !delta || actors.filter(a => a.id === id).length !== 1) continue;
         if (position === null) {
-            next.unallocatedXp = { ...next.unallocatedXp, [id]: (next.unallocatedXp?.[id] || 0) + delta };
+            // A missing baseline cannot establish eligibility. Keep the delta in the editable sheet.
+            next.currentMemo = next.currentMemo.slice(0, actor.end) + '\nXP from awards: ' + delta + next.currentMemo.slice(actor.end);
             continue;
         }
         const xp = actor.xp + delta;
         if (!Number.isSafeInteger(xp) || xp < 0) throw new ChatStateError('Review the edited XP total.', 'XP_CONFLICT', 409);
         next.currentMemo = next.currentMemo.slice(0, position) + xp + next.currentMemo.slice(position + digits.length);
-        if (!Number.isInteger(level) || level < 1 || level > 20) continue;
+        if (actor.partial || !Number.isInteger(level) || level < 1 || level > 20) continue;
         const earned = target => xp >= getNextLevelXp(target - 1);
         for (let i = queue.length - 1; i >= 0; i--) {
             const pending = queue[i];
@@ -109,7 +140,7 @@ export function applyAwards(tracker, actors, awards, previous, variantId, messag
             if (queue.some(item => item.actorId === id && item.newLevel === target)) continue;
             queue.push({ actorId: id, player, label, variantId, messageId, previousLevel: target - 1, newLevel: target,
                 currentXp: xp, rolledXp: xp, xpThreshold: getNextLevelXp(target - 1), nextThreshold: getNextLevelXp(target),
-                advice: suggestion(actor, target, config) });
+                hpMode: config.hpMode || 'fixed', advice: suggestion(actor, target, config) });
         }
     }
     if (queue.length || tracker.progressionQueue) next.progressionQueue = queue;
@@ -117,7 +148,7 @@ export function applyAwards(tracker, actors, awards, previous, variantId, messag
 }
 
 // Called inside the owning chat mutation, after the outer response has been assembled.
-export function commitAwards(db, { chatId, messageId, variantId, text, now, mutationId, returns = [], edit = false }) {
+export function commitAwards(db, { chatId, messageId, variantId, text, now, mutationId, returns = [], components, edit = false }) {
     const chat = db.prepare('SELECT metadata_json, revision FROM chats WHERE id = ?').get(chatId);
     const origin = JSON.parse(chat.metadata_json).multihogProgression;
     if (origin?.version !== 1) return;
@@ -130,10 +161,11 @@ export function commitAwards(db, { chatId, messageId, variantId, text, now, muta
     if (hash(row.payload) !== row.checksum || (settings && hash(settings.payload) !== settings.checksum)) {
         throw new ChatStateError('Progression data failed verification.', 'CHECKSUM_MISMATCH', 503);
     }
-    const config = JSON.parse(settings?.payload || '{}').progressionSettings || {};
+    const config = (components ? components['campaign-config']?.value : JSON.parse(settings?.payload || '{}'))?.progressionSettings || {};
     const tracker = JSON.parse(row.payload);
     const actors = progressionRoster(tracker, origin.playerId);
-    const roster = previous?.roster || actors.map(({ id, label, player, benched }) => ({ id, label, player, benched }));
+    const original = components?.tracker?.value ? progressionRoster(components.tracker.value, origin.playerId) : actors;
+    const roster = previous?.roster || original.map(({ id, label, player, benched }) => ({ id, label, player, benched }));
     const mode = previous?.mode || config.distribution || 'shared';
     const awards = allocateAwards(text, roster, mode, previous?.awards);
     const bench = [...previous?.bench || []];
@@ -156,7 +188,7 @@ export function commitAwards(db, { chatId, messageId, variantId, text, now, muta
         .run(payload, hash(payload), mutationId, now, chatId, row.revision);
     if (!updated.changes) throw new ChatStateError('Tracker changed.', 'REVISION_CONFLICT', 409);
     recordComponentEffect(db, { chatId, variantId, component: 'tracker', before: tracker, after: next,
-        paths: ['currentMemo', 'progressionQueue', 'pendingLevelUp', 'unallocatedXp'], now });
+        paths: ['currentMemo', 'progressionQueue', 'pendingLevelUp'], now });
     recordLifecycleEvent(db, { type: 'campaign:changed', chatId, variantId, messageId, chatRevision: chat.revision + 1,
         componentRevisions: { tracker: row.revision + 1 }, mutationId, now });
     return row.revision + 1;

@@ -115,8 +115,7 @@ async function defaultAppendMessage(message, { headers, identity, signal, onMess
 }
 
 /**
- * Phase 1: Execute the isolated Level-Up Agent after a State Tracker [XP] trigger.
- * Non-choice level-ups commit updated stats + party sync immediately.
+ * Phase 1: Run the accepted actor's next queued level.
  * Choice level-ups persist `pendingLevelUp` on the campaign tracker and pause normal narration.
  */
 export async function runLevelUpAgent({
@@ -140,6 +139,7 @@ export async function runLevelUpAgent({
 
     try {
         await flush();
+        if (trigger.actorId && !trigger.variantId) return { skipped: 'stale' };
         const currentIdentity = identity();
         if (currentIdentity.state !== 'loaded' || currentIdentity.chatId !== chatId) {
             return { skipped: 'chat-unloaded' };
@@ -226,6 +226,7 @@ export async function runLevelUpAgent({
                 expectedRevision: latestTracker.revision,
                 mutationId: generateUuid(),
             });
+            if (viewSignal.aborted || identity().chatId !== chatId) return { skipped: 'chat-changed' };
             await appendMessage({
                 name: 'Level-Up Agent',
                 is_user: false,
@@ -268,11 +269,13 @@ export async function runLevelUpAgent({
             expectedRevision: latestTracker.revision,
             mutationId: generateUuid(),
         });
+        if (viewSignal.aborted || identity().chatId !== chatId) return { skipped: 'chat-changed' };
         await appendMessage({
             name: 'Level-Up Agent',
             is_user: false,
             is_system: true,
-            mes: result.summaryMarkdown,
+            mes: [result.summaryMarkdown, result.choicePrompt && !result.summaryMarkdown.includes(result.choicePrompt)
+                ? result.choicePrompt : ''].filter(Boolean).join('\n\n'),
             extra: {
                 type: 'level_up',
                 multihogLevelUp: true,
@@ -332,7 +335,7 @@ export async function resolvePendingLevelUp({
     const headers = getHeaders();
     const viewSignal = signal();
     const resolvingKey = `${activeChatId}:resolve:${pending.targetLevel}`;
-    trackInFlightLevelUp(resolvingKey);
+    if (!trackInFlightLevelUp(resolvingKey)) return { intercepted: true };
     setLevelUpWorkingState({
         chatId: activeChatId,
         previousLevel: pending.previousLevel,
@@ -364,6 +367,7 @@ export async function resolvePendingLevelUp({
         const campaign = read('campaign-config', { chatId: activeChatId, fields: [] });
         const freshTracker = read('tracker', { chatId: activeChatId, fields: ['currentMemo', 'progressionQueue', 'pendingLevelUp'] });
 
+        if (freshTracker.revision !== tracker.revision) throw new Error('Review the updated memo before resolving the choice.');
         const run = await runUtility({
             callerId: 'level-up-agent',
             purpose: 'Level-Up Agent',
@@ -409,6 +413,7 @@ export async function resolvePendingLevelUp({
                 expectedRevision: latestTracker.revision,
                 mutationId: generateUuid(),
             });
+            if (viewSignal.aborted || identity().chatId !== activeChatId) return { intercepted: true, detached: true };
             await appendMessage({
                 name: 'Level-Up Agent',
                 is_user: false,

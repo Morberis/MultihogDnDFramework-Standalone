@@ -180,12 +180,13 @@ export function cloneBranchState(database, { baseline, targetChatId, name, mutat
     }
     const sourceBookIds = {};
     const eligibleSourceBooks = new Set(baseline.books.filter(book => book.entries.some(entry => JSON.parse(entry.extra_json).extensions?.rpgSkeleton !== true)).map(book => book.id));
+    const variantMap = new Map();
     const remap = (value, sourceSelection = false) => {
         if (sourceSelection && typeof value === 'number') {
             if (!sourceBookIds[value] || !eligibleSourceBooks.has(value)) throw new ChatStateError('A selected source book is unavailable in this branch baseline.', 'BRANCH_BASELINE_UNAVAILABLE', 409);
             return sourceBookIds[value];
         }
-        if (typeof value === 'string') return entryMap[value] || bookMap[value] || messageMap[value] || subjectMap[value] || actorMap[value]
+        if (typeof value === 'string') return variantMap.get(value) || entryMap[value] || bookMap[value] || messageMap[value] || subjectMap[value] || actorMap[value]
             || ([baseline.scopeId, baseline.chatId].includes(value) ? targetChatId : value.replace(/\b[A-Z][A-Z0-9_]{0,31}:[1-9]\d*\b/g, id => entryMap[id] || id));
         if (Array.isArray(value)) return value.map(item => remap(item, sourceSelection));
         if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [entryMap[key] || bookMap[key] || messageMap[key] || subjectMap[key] || actorMap[key] || visualPathMap[key] || key,
@@ -227,6 +228,12 @@ export function cloneBranchState(database, { baseline, targetChatId, name, mutat
     }
     database.prepare('INSERT INTO scope_state(scope_id, state_json, revision, updated_at) VALUES (?, ?, 1, ?)')
         .run(targetChatId, JSON.stringify(remap(baseline.scopeState)), now);
+    createMessages(remap);
+    for (const row of baseline.effects) {
+        const selected = row.selected && database.prepare('SELECT variant_id FROM multihog_variant_selection WHERE message_id = ?')
+            .get(messageMap[row.messageId]);
+        variantMap.set(row.variantId, row.selected ? selected?.variant_id : crypto.randomUUID());
+    }
     const components = baseline.components.map(component => ({ ...component, value: remap(component.value) }));
     if (!components.some(component => component.name === 'campaign-config')) components.push({ name: 'campaign-config', value: {} });
     for (const component of components) {
@@ -235,13 +242,10 @@ export function cloneBranchState(database, { baseline, targetChatId, name, mutat
         database.prepare(`INSERT INTO multihog_components(scope_type, scope_id, component_name, revision, payload, checksum, mutation_id, updated_at)
             VALUES ('campaign', ?, ?, 1, ?, ?, ?, ?)`).run(targetChatId, component.name, payload, hash(payload), `${mutationId}:${component.name}`, now);
     }
-    createMessages(remap);
     for (const row of baseline.effects) {
         const targetMessageId = messageMap[row.messageId];
-        let variantId;
-        if (row.selected) variantId = database.prepare('SELECT variant_id FROM multihog_variant_selection WHERE message_id = ?').get(targetMessageId)?.variant_id;
-        else {
-            variantId = crypto.randomUUID();
+        const variantId = variantMap.get(row.variantId);
+        if (!row.selected) {
             const payload = JSON.stringify(remap(row.payload));
             database.prepare(`INSERT INTO multihog_message_variants(id, chat_id, message_id, payload_json, checksum, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)`).run(variantId, targetChatId, targetMessageId, payload, hash(payload), now);

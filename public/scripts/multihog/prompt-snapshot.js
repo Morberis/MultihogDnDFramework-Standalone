@@ -1,4 +1,4 @@
-import { formatCumulativeXpLine, parseXpBlock } from './level-up-contract.js';
+import { formatXpBlockLine, parseXpBlock } from './level-up-contract.js';
 import { normalizeCalendarDates } from './calendar-date.js';
 ﻿/**
  * First-party Narrator prompt composer.
@@ -277,7 +277,7 @@ function footerReminder(settings, snapshot, memo, combatEnd = false) {
     const userCount = chatPayloads(snapshot).filter(message => message.is_user).length;
     if (userCount > 1) return '';
     const xp = parseXpBlock(memo);
-    const xpReminder = xp ? `\nCopy the opening level and XP into the footer from this tracker value: ${formatCumulativeXpLine(xp.level, xp.currentXp)}.` : '';
+    const xpReminder = xp ? `\nCopy the opening level and XP into the footer from this tracker value: ${formatXpBlockLine(xp)}.` : '';
     return expandPromptMacros(`<end_of_output_footer>
 [CRITICAL — MANDATORY END-OF-OUTPUT FOOTER (REQUIRED ON THIS OPENING/FIRST MESSAGE)]
 Do NOT stop after the narrative or <choices>. Your response is INCOMPLETE unless the absolute final two lines of your output match this exact format (placed AFTER </choices> if <choices> is present):

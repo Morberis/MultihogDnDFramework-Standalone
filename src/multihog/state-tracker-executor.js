@@ -1,3 +1,4 @@
+import { preserveTrackedXp } from './progression.js';
 import { guidance, guidanceText } from '../../public/scripts/multihog/progression-guidance.js';
 import { stripAwards } from '../../public/scripts/multihog/xp-awards.js';
 import { isCombatMemoActive } from '../../public/scripts/multihog/combat-state.js';
@@ -239,8 +240,8 @@ export async function executeStateTrackerJob({
         combatDefeatedUi: composed.trackerDocument.value.combatDefeatedUi || [] });
     const reconciled = reconcileTrackerMemo(merge.memo,
         composed.quests, { ...composed.memoPolicy, checkDeadlines: true });
-    const merged = reconciled.memo;
     const tracker = composed.trackerDocument;
+    const merged = setup || run.mode === 'manual' ? reconciled.memo : preserveTrackedXp(tracker.value, reconciled.memo);
     const priorMemo = String(tracker.value.currentMemo || '').trim();
     const operations = [];
     if (JSON.stringify(merge.combatDefeatedUi) !== JSON.stringify(tracker.value.combatDefeatedUi || [])) {

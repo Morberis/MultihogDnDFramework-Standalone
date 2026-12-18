@@ -32,7 +32,7 @@ export const NORMALIZED_HISTORY_STATE_KEYS = Object.freeze(['memoHistory', 'dung
 const COMPONENT_KEYS = Object.freeze({
     [MULTIHOG_COMPONENTS.TRACKER]: Object.freeze([
         'currentMemo', 'combatDefeatedUi', 'combatSchedule', 'combatAftermath', 'lastDelta', 'quests',
-        'lastProcessedLevel', 'pendingLevelUp', 'progressionQueue', 'unallocatedXp', 'earnedLevels',
+        'lastProcessedLevel', 'pendingLevelUp', 'progressionQueue', 'earnedLevels',
         'playerCharacter', 'npcRelationshipMax', 'npcRelationshipValues', 'npcRelationshipLog',
         'memoActorBindings', 'benchEtaByActorId', 'debugBenchEtaByActorId',
     ]),

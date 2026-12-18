@@ -35,7 +35,7 @@ export function suggestLevel({ level, archetype, casting, int, con, dex, wis, hp
     if (!Number.isInteger(level) || !Object.hasOwn(floors, level - 1)) return {};
     const advice = {
         level, xpMin: floors[level - 1], xpMax: level < 20 ? floors[level] - 1 : null,
-        feat: level === 1 || level === 3 || level % 3 === 0,
+        feat: level === 1 || level % 3 === 0,
         attribute: level % 4 === 0, feature: level === 1 || level % 2 === 0,
     };
     const start = { full: 1, half: 2, third: 3 }[casting];
@@ -45,7 +45,7 @@ export function suggestLevel({ level, archetype, casting, int, con, dex, wis, hp
             : level === start ? 2 : casting === 'half' ? 1 : level % 2;
         advice.newCantrips = level === start ? (start === 1 ? 3 : 2) : Number([4, 10].includes(level));
     }
-    const key = archetype?.trim().toLowerCase();
+    const key = typeof archetype === 'string' ? archetype.trim().toLowerCase() : '';
     if (!Object.hasOwn(tracks, key)) return advice;
     const [die, rate, strong, ranks] = tracks[key];
     advice.bab = Math.floor(level * rate);

@@ -258,7 +258,7 @@ Last Rest: HH:MM AM/PM, Day N
 Current Time: HH:MM AM/PM, Day N
 
 'Last Rest' is ONLY triggered on Long Rest, NOT Short Rest (when Hit Dice, etc, are spent.) If the [TIME] delta between PREVIOUS STATE MEMO and your current update is only an hour, it is a Short Rest.`,
-  xp: "Character Level and cumulative Experience Points (XP). Keep total XP across level-ups. Format as `Level: X | XP: current/max`. You MUST output this field whenever the narrative mentions gaining experience or leveling up.",
+  xp: "Character Level and cumulative Experience Points (XP). Keep total XP across level-ups. Format as `Level: X | XP: current/max`. Initialize this only during creation. Never award XP or change levels during tracking.",
   quests: `Track quests using the [QUESTS] block. Only add a quest if {{user}} clearly takes on a task, even self-imposed. A quest/task simply being listed or offered does not mean it is accepted. The engine archives completed and failed quests automatically — output only active quests in [QUESTS].
 
 Format each quest exactly as shown. NEVER deviate from this format, even if the narrative presents quests in a different one:

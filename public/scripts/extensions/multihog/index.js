@@ -54,16 +54,11 @@ import { initializeDebugViewer, refreshDebugViewer, toggleDebugViewer } from './
 import { getLorebookManifest, deleteDungeonMapFromLocationEntry, isRouterRunning, stopRouterPass } from './router.js';
 import { isUpdaterTaskRunning as isMapUpdaterRunning, stopUpdaterTask as stopMapUpdaterPass } from '../../chat-submission-service.js';
 import { isMapEvolutionRunning, listMappedEvolutionSites, runMapEvolutionPass, stopMapEvolutionPass } from './map-evolution.js';
-import { applyMultihogUpdate, chat, doNavbarIconClick, getCurrentChatId, getRequestHeaders, getShowMultihogUpdateDialog, setShowMultihogUpdateDialog, addOneMessage } from '../../../script.js';
-import {
-    registerLevelUpDetectedHandler,
-    registerLevelUpTriggerHandler,
-} from '../../multihog/generation-progress-view.js';
-import { registerLevelUpChatBridge, runLevelUpAgent } from '../../multihog/level-up-agent.js';
+import { applyMultihogUpdate, chat, chat_metadata, doNavbarIconClick, getCurrentChatId, getRequestHeaders, getShowMultihogUpdateDialog, setShowMultihogUpdateDialog, addOneMessage } from '../../../script.js';
+import { registerLevelUpChatBridge } from '../../multihog/level-up-agent.js';
 import { bindLevelUpDocsControls, refreshLevelUpDocsControls } from '../../multihog/level-up-docs-ui.js';
 import {
     clearLevelUpWorkingState,
-    setLevelUpWorkingState,
     syncPendingLevelUpBanner,
 } from '../../multihog/level-up-banner.js';
 import {
@@ -767,7 +762,7 @@ export const multihogReady = (async function init() {
 
         organizeConnectionSettingsUI();
         bindConnectionControls(document);
-        bindLevelUpDocsControls(document);
+        bindLevelUpDocsControls(document, { supported: () => chat_metadata?.multihogProgression?.version === 1 });
         syncPendingLevelUpBanner(document);
         registerLevelUpChatBridge({
             getHeaders: getRequestHeaders,
@@ -786,45 +781,6 @@ export const multihogReady = (async function init() {
                 syncPendingLevelUpBanner(document);
                 syncLevelUpChoicesRef?.();
             },
-        });
-        registerLevelUpDetectedHandler(({ chatId, trigger, cancelled }) => {
-            if (cancelled || !trigger) {
-                clearLevelUpWorkingState(chatId);
-                syncPendingLevelUpBanner(document);
-                return;
-            }
-            const tracker = readStateComponent('tracker', {
-                chatId,
-                fields: ['lastProcessedLevel', 'pendingLevelUp'],
-            });
-            if (Number.isInteger(tracker?.value?.lastProcessedLevel)
-                && tracker.value.lastProcessedLevel >= trigger.newLevel) {
-                return;
-            }
-            if (Number.isInteger(tracker?.value?.pendingLevelUp?.targetLevel)
-                && tracker.value.pendingLevelUp.targetLevel >= trigger.newLevel) {
-                return;
-            }
-            setLevelUpWorkingState({
-                chatId,
-                previousLevel: trigger.previousLevel,
-                targetLevel: trigger.newLevel,
-                phase: 'working',
-            });
-            syncPendingLevelUpBanner(document);
-        });
-        registerLevelUpTriggerHandler(async ({ chatId, trigger }) => {
-            try {
-                await refreshCommittedCampaign(chatId);
-                await runLevelUpAgent({ chatId, trigger });
-            } catch (error) {
-                clearLevelUpWorkingState(chatId);
-                syncPendingLevelUpBanner(document);
-                if (error?.name !== 'AbortError') {
-                    console.error('[Multihog] Level-Up Agent failed:', error);
-                    toastr?.error(error.message || 'Level-Up Agent failed.', 'Level-Up Agent');
-                }
-            }
         });
 
         const settingsDrawerToggleSelector = '#rt-settings-overlay .rpg-tracker-settings .inline-drawer-toggle';

@@ -71,10 +71,11 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
         dismissBtn.textContent = 'Dismiss';
         dismissBtn.addEventListener('click', () => {
             dismissBtn.disabled = true;
-            void dismiss({ chatId: identity().chatId })
+            const chatId = identity().chatId;
+            void dismiss({ chatId })
                 .then(async () => {
                     syncPendingLevelUpBanner(root, { read, identity, dismiss, report });
-                    const chatId = identity().chatId;
+                    if (identity().chatId !== chatId) return;
                     const trigger = read('tracker', { chatId, fields: ['progressionQueue'] }).value.progressionQueue?.[0];
                     if (trigger) await runLevelUpAgent({ chatId, trigger });
                 })
@@ -115,7 +116,9 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
     const textNode = banner.querySelector('.rt-pending-levelup-text');
     const btn = banner.querySelector('.rt-pending-levelup-dismiss');
 
-    banner.querySelector('.rt-advance').hidden = Boolean(working || pending || !queued);
+    const advance = banner.querySelector('.rt-advance');
+    advance.hidden = Boolean(working || pending || !queued);
+    advance.textContent = queued?.reverse ? 'Reconcile' : 'Level up';
     if (working) {
         banner.classList.add('is-working');
         banner.setAttribute('aria-busy', 'true');

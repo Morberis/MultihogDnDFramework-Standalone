@@ -20,7 +20,7 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
     commitGlobal = commitGlobalValues,
     commitCampaign = commitCampaignValues,
     identity = getChatIdentity,
-    supported = () => globalThis.SillyTavern?.getContext?.().chatMetadata?.multihogProgression?.version === 1,
+    supported = () => false,
     report = (error) => globalThis.toastr?.error(error.message || 'Could not save Level-Up reference document.', 'Level-Up Agent'),
 } = {}) {
     if (!root) return null;

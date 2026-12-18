@@ -137,7 +137,14 @@ export function prepareMemoActorRename(tracker, actorId, label) {
     const memo = String(tracker.currentMemo || '').replace(/\[(PARTY|BENCHED PARTY|COMBAT)\]([\s\S]*?)\[\/\1\]/gi, (block, tag, body) => {
         const renamed = body.split('\n').map(line => {
             const match = line.match(/^(\s*(?:[-*+•–—]\s*)?)(.+?)(:\s*[\d,]+(?:\/[\d,]+)?\s*HP\b.*)$/i);
-            if (!match || actorName(match[2]) !== actorName(actor.label)) return line;
+            if (!match) {
+                const pasted = line.match(/^(\s*(?:[-*+•–—]\s*)?Name:\s*)([^|]+)(.*)$/i)
+                    || line.match(/^(\s*(?:[-*+•–—]\s*)?)([^:|]+)(:\s*(?:Level\b|Benched\b).*)$/i);
+                if (!pasted || actorName(pasted[2]) !== actorName(actor.label)) return line;
+                changed++;
+                return pasted[1] + nextLabel + pasted[2].slice(pasted[2].trimEnd().length) + pasted[3];
+            }
+            if (actorName(match[2]) !== actorName(actor.label)) return line;
             changed++;
             return match[1] + nextLabel + match[3];
         }).join('\n');

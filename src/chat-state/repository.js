@@ -714,11 +714,12 @@ export class ChatStateRepository {
                 ? this.#defaultCampaignPreferences()
                 : this.#readSourceCampaignPreferences(preferenceSource, owner.id);
             const now = Date.now();
+            const multihogProgression = { version: 1, playerId: crypto.randomUUID() };
             try {
                 this.database.prepare(`INSERT INTO chats(id, owner_id, kind, display_name, normalized_name, metadata_json,
                     revision, parent_chat_id, branch_message_id, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`)
-                    .run(chatId, owner.id, kind, String(name || '').trim(), normalizeName(name), json({ ...metadata, multihogProgression: { version: 1, playerId: crypto.randomUUID() } }),
+                    .run(chatId, owner.id, kind, String(name || '').trim(), normalizeName(name), json({ ...metadata, multihogProgression }),
                         parentChatId, branchMessageId, now, now);
             } catch (error) {
                 if (String(error.message).includes('UNIQUE')) {
@@ -731,7 +732,7 @@ export class ChatStateRepository {
             this.database.prepare(`INSERT INTO chat_owner_state(owner_id, current_chat_id, revision, updated_at)
                 VALUES (?, ?, 1, ?) ON CONFLICT(owner_id) DO UPDATE SET current_chat_id = excluded.current_chat_id,
                 revision = chat_owner_state.revision + 1, updated_at = excluded.updated_at`).run(owner.id, chatId, now);
-            return { chatId, revision: 1, name: String(name || '').trim(), createdMessageIds: prepared.map(x => x.messageId),
+            return { chatId, multihogProgression, revision: 1, name: String(name || '').trim(), createdMessageIds: prepared.map(x => x.messageId),
                 ...(Object.keys(componentRevisions).length ? { componentRevisions } : {}) };
         } });
         this.#projectSafely(response.chatId);
@@ -2033,7 +2034,7 @@ export class ChatStateRepository {
                 const permanentDepartures = parsePermanentDepartures(newText);
                 const nextRevision = Number(chat.revision) + 1;
                 const awardRevision = commitAwards(this.database, { chatId: chat.id, messageId: run.assistant_message_id,
-                    variantId, text: cleanAssistantPayload.mes, returns: snapshot.benchReturns, mutationId, now });
+                    variantId, text: cleanAssistantPayload.mes, returns: snapshot.benchReturns, components: snapshot.components, mutationId, now });
                 const trackerRevision = commitPartyDepartures(this.database, { chatId: chat.id, variantId,
                     requests: benchRequests, departures: permanentDepartures, mutationId, runId,
                     messageId: run.assistant_message_id, chatRevision: nextRevision, now }) ?? awardRevision;

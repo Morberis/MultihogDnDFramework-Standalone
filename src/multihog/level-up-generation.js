@@ -1,10 +1,11 @@
+import { currentSuggestion } from './progression.js';
 import { jsonSyntaxHint } from '../../public/scripts/extensions/multihog/model-json-error.js';
 import crypto from 'node:crypto';
 import { MultihogStateError } from './errors.js';
 import { cleanToolCallMessage } from '../../public/scripts/extensions/multihog/memo-processor.js';
 import { LEVEL_UP_SECTION_TAGS, formatXpBlockLine } from '../../public/scripts/multihog/level-up-contract.js';
 import { guidance, guidanceText } from '../../public/scripts/multihog/progression-guidance.js';
-import { formatXpTablePromptBlock, normalizeXpForLevel, getNextLevelXp } from '../../public/scripts/multihog/xp-progression.js';
+import { formatXpTablePromptBlock, getNextLevelXp } from '../../public/scripts/multihog/xp-progression.js';
 
 const checksum = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const fail = (message, code = 'INVALID_LEVEL_UP_INTENT', status = 400) => {
@@ -126,7 +127,7 @@ function advancementMessages({ actor, memo, playstyle, docs, mode, pending, inte
         ? 'Resolve the player reply against the pending proposal. If unclear set resolved false and ask for clarification. Provide replyMarkdown and appliedChoiceSummary.'
         : allocation[mode];
     return [{ role: 'system', content: [
-        'You are the Multihog Level-Up Agent. Advance ONLY the named actor, one level. The complete editable memo is canon. Keep explicit exceptions, invented abilities, arbitrary fields, all other actors and unrelated wording intact. Never infer a missing track or force a BAB update. Suggestions are advisory. Preserve damage and use recorded rolls. Do not change earned XP.',
+        'You are the Multihog Level-Up Agent. Advance ONLY the named actor, one level. The complete editable memo is canon. Keep explicit exceptions, invented abilities, arbitrary fields, all other actors and unrelated wording intact. Never infer a missing track or force a BAB update. Suggestions are advisory. INT changes affect future budgets only. Apply permanent CON changes once to available original pre-CON HP contributions, minimum 1 per level including the new level with final CON. Preserve damage and use recorded rolls. Do not change earned XP.',
         actor.reverse ? 'Return to previousLevel. Undo only benefits from newLevel using the recorded gains. Keep later unrelated edits. Set requiresChoice false.' : task,
         'Return JSON matching the schema. For updatedMemoSections return full changed section bodies without wrappers and empty strings for unchanged sections. Update level and threshold in place. Only update XP section for player. Never synchronize the party. Include a concise summaryMarkdown and precomputedGains in phase one. For a choice keep sections empty and supply choicePrompt with <choices><button> and an emoji for each editable option.',
         'When adding a feat to a conventional sheet use Feats: Feat_Name (Effect). NEVER mix feats into `Traits:` or `Gear:`. Respect existing custom syntax.',
@@ -146,8 +147,8 @@ export function buildLevelUpPayload(intent, _values, _main, { database, scope = 
     validateLevelUpIntent(intent, scope);
     const trackerValue = components.tracker?.value || {};
     const config = components['campaign-config']?.value?.progressionSettings || {};
-    const actor = trackerValue.progressionQueue?.[0] || { player: true, newLevel: intent.newLevel ?? trackerValue.pendingLevelUp?.targetLevel,
-        currentXp: intent.currentXp ?? trackerValue.pendingLevelUp?.currentXp };
+    const actor = currentSuggestion(trackerValue, trackerValue.progressionQueue?.[0] || { player: true, newLevel: intent.newLevel ?? trackerValue.pendingLevelUp?.targetLevel,
+        currentXp: intent.currentXp ?? trackerValue.pendingLevelUp?.currentXp });
     const key = actor.player ? 'player' : actor.actorId;
     const mode = config.actors?.[key]?.mode || (actor.player ? 'assisted' : 'automatic');
     const docs = intent.kind === 'level-up-resolve' ? [] : guidance(components['global-config']?.value?.progressionLibrary, config, key);
@@ -158,7 +159,6 @@ export function buildLevelUpPayload(intent, _values, _main, { database, scope = 
     inputRevisions.levelUpDocs = checksum(docs.map(doc => ({ id: doc.id, scope: doc.scope, title: doc.title, updatedAt: doc.updatedAt })));
 
     if (intent.kind === 'level-up') {
-        const { xp, nextLevelXp } = normalizeXpForLevel(intent.newLevel, intent.currentXp);
         return {
             messages,
             tools: [],
@@ -172,8 +172,8 @@ export function buildLevelUpPayload(intent, _values, _main, { database, scope = 
                 resultContract: 'level-up-v1',
                 targetLevel: intent.newLevel,
                 previousLevel: intent.previousLevel,
-                rolledXp: xp,
-                nextThreshold: nextLevelXp,
+                rolledXp: actor.currentXp,
+                nextThreshold: getNextLevelXp(actor.reverse ? actor.previousLevel : actor.newLevel),
                 jsonSchema: LEVEL_UP_PHASE1_SCHEMA,
             },
         };
@@ -183,7 +183,6 @@ export function buildLevelUpPayload(intent, _values, _main, { database, scope = 
     if (!pending || typeof pending !== 'object') {
         throw new MultihogStateError('No pending level-up exists for this campaign.', 'PENDING_LEVEL_UP_REQUIRED', 409);
     }
-    const { xp, nextLevelXp } = normalizeXpForLevel(pending.targetLevel, pending.currentXp ?? pending.rolledXp);
     return {
         messages,
         tools: [],
@@ -197,8 +196,8 @@ export function buildLevelUpPayload(intent, _values, _main, { database, scope = 
             resultContract: 'level-up-resolve-v1',
             targetLevel: Number(pending.targetLevel),
             previousLevel: Number(pending.previousLevel),
-            rolledXp: xp,
-            nextThreshold: nextLevelXp,
+            rolledXp: actor.currentXp,
+            nextThreshold: getNextLevelXp(actor.reverse ? actor.previousLevel : actor.newLevel),
             jsonSchema: LEVEL_UP_PHASE2_SCHEMA,
         },
     };
