@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { executeNarratorJob } from '../src/multihog/narrator-executor.js';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -95,7 +96,7 @@ describe('server-owned State Tracker execution', () => {
             operations: [{ type: 'set', path: 'combatBatchSize', value }] });
         if (size === 10) setSize(batchSize);
         const names = Array.from({ length: size }, (_, i) => 'Bandit ' + (i + 1));
-        const memo = ['[CHARACTER]', 'Hero: 10/10 HP', '[/CHARACTER]', '[COMBAT]', 'COMBAT ROUND 1',
+        const memo = ['[XP]Level: 1 | XP: 0/300[/XP]', '[CHARACTER]', 'Hero: 10/10 HP', '[/CHARACTER]', '[COMBAT]', 'COMBAT ROUND 1',
             'Initiative/Turn Order: Hero (20) -> ' + names.map(name => name + ' (10)').join(' -> '),
             'ENEMIES:', ...names.map(name => name + ': 10/10 HP'), '[/COMBAT]'].join('\n');
         multihog.commitComponent({ scope: 'campaign', scopeId: chat.chatId, component: 'tracker',
@@ -110,6 +111,14 @@ describe('server-owned State Tracker execution', () => {
             if (request.purpose === 'state-tracker') {
                 if (fail) { fail = false; yield { type: 'delta', text: 'invalid' }; }
                 else yield { type: 'delta', text: 'NO_CHANGES_DETECTED' };
+            } else if (size === 7) {
+                const state = multihog.getComponent('campaign', chat.chatId, 'tracker').value;
+                assert.ok(state.currentMemo.includes('XP: 0/300'));
+                assert.equal(state.progressionQueue, undefined);
+                const continuation = request.messages.find(message => message.content?.includes('Already narrated'));
+                if (continuation) assert.ok(!continuation.content.includes('BoundaryAward'));
+                const award = continuation ? '[XP:PARTY:200|Finish]' : '[XP:PARTY:100|BoundaryAward]' + 'a'.repeat(7970);
+                yield { type: 'delta', text: award + ' A strike. <choices>Move</choices>' };
             } else yield { type: 'delta', text: 'A strike. <choices>Move</choices>' };
         } };
         const execute = () => executeNarratorJob({ repository: multihog, chats, lore, job, directories, provider, readSecret });
@@ -165,6 +174,13 @@ describe('server-owned State Tracker execution', () => {
         expect(messages.at(-1).mes.match(/A strike/g)).toHaveLength(count);
         expect(messages.at(-1).mes.match(/<choices>/g)).toHaveLength(1);
         expect(multihog.getGenerationRun(queued.runId).jobs.find(item => item.kind === 'narrator').output.combatTracked).toBe(true);
+        if (size === 7) {
+            assert.ok(messages.at(-1).mes.includes('[XP:PARTY:100|BoundaryAward]'));
+            assert.ok(messages.at(-1).mes.includes('[XP:PARTY:200|Finish]'));
+            const state = multihog.getComponent('campaign', chat.chatId, 'tracker').value;
+            assert.ok(state.currentMemo.includes('XP: 300/300'));
+            assert.equal(state.progressionQueue.length, 1);
+        }
         if (size === 8) await verifyNextRound();
 
         async function verifyNextRound() {
@@ -323,7 +339,7 @@ describe('server-owned State Tracker execution', () => {
             expectedRevision: multihog.getComponent('campaign', chat.chatId, 'tracker').revision,
             operations: [{ type: 'set', path: 'currentMemo', value }],
         });
-        writeMemo('[TIME]\nDay 1, 06:00\n[/TIME]\n[PARTY]\nGarrick: 20/20 HP\nKey Skills: Perception +2\n[/PARTY]', 'seed-party');
+        writeMemo('[TIME]\nDay 1, 06:00\n[/TIME]\n[PARTY]\nGarrick: 20/20 HP\nLevel: 5 | XP: 6500/14000\nKey Skills: Perception +2\n[/PARTY]', 'seed-party');
         await maintainRecoveryBases(chats);
         const earlyRng = jest.spyOn(Math, 'random').mockReturnValue(0);
         let first;
@@ -394,6 +410,8 @@ describe('server-owned State Tracker execution', () => {
         const finalized = chats.finalizeGeneration({ runId: retry.id, jobId: narrator.id, leaseToken: narrator.leaseToken,
             mutationId: 'commit-return', payload: { name: 'Narrator', mes: 'News arrives from the mill.' } });
         await work('NO_CHANGES_DETECTED');
+        const expectedReward = { SUCCESS: 750, FAILURE: 187, 'CRITICAL SUCCESS': 1125, 'CRITICAL FAILURE': 0 }[rollResult.tier];
+        expect(multihog.getComponent('campaign', chat.chatId, 'tracker').value.currentMemo).toContain('XP: ' + (6500 + expectedReward));
         expect(multihog.getGenerationRun(retry.id).jobs.map(({ kind, status, error }) => ({ kind, status, error })))
             .not.toContainEqual(expect.objectContaining({ status: 'waiting_retry' }));
         close();
@@ -406,6 +424,7 @@ describe('server-owned State Tracker execution', () => {
             targetChatId: randomUUID(), name: 'Mill branch', expectedRevision: identity.revision, loadToken: identity.loadToken,
             mutationId: 'branch-return' });
         const branchTracker = multihog.getComponent('campaign', branch.chatId, 'tracker').value;
+        expect(branchTracker.currentMemo).toContain('XP: ' + (6500 + expectedReward));
         const [[branchMemberId, branchTimerId]] = Object.entries(branchTracker.benchTimerIds);
         expect(branchMemberId).not.toBe(memberId);
         const branchResolution = multihog.database.prepare(`SELECT t.member_id, t.roll_result_json FROM multihog_bench_timers t

@@ -486,6 +486,29 @@ describe('Level-Up connection profile routing & fallback', () => {
 });
 
 describe('two-phase Level-Up Agent resolution', () => {
+    it('keeps the original actor, dice and custom wording through a choice and regeneration', async () => {
+        const trigger = { actorId: 'player-id', variantId: 'variant', player: true, previousLevel: 2, newLevel: 3,
+            currentXp: 950, rolledXp: 950, xpThreshold: 900, nextThreshold: 2700, advice: { rolls: [3] } };
+        mocks.trackerValue.progressionQueue = [trigger, { ...trigger, actorId: 'ally', player: false }];
+        mocks.trackerValue.currentMemo += '\n[SONGS]Starlight ◇ — BAB frozen at +2[/SONGS]';
+        const propose = () => mocks.runUtility.mockResolvedValueOnce({ output: { levelUp: {
+            requiresChoice: true, summaryMarkdown: 'Choose', choicePrompt: 'Moon or sun?', precomputedGains: {},
+        } } });
+        propose();
+        await runLevelUpAgent({ chatId: mocks.chatId, trigger });
+        expect(mocks.trackerValue.pendingLevelUp.actor).toEqual(trigger);
+        await dismissPendingLevelUp({ chatId: mocks.chatId });
+        expect(mocks.trackerValue.progressionQueue[0]).toEqual(trigger);
+        propose();
+        await runLevelUpAgent({ chatId: mocks.chatId, trigger });
+        mocks.runUtility.mockResolvedValueOnce({ output: { levelUpResolve: { resolved: true, replyMarkdown: 'Moon',
+            updatedMemoSections: { XP: 'Level: 3 | XP: 950/2700', ABILITIES: 'Moon' } } } });
+        await resolvePendingLevelUp({ chatId: mocks.chatId, playerMessage: 'Moon' });
+        expect(mocks.trackerValue.currentMemo).toContain('Starlight ◇ — BAB frozen at +2');
+        expect(mocks.trackerValue.progressionQueue.map(item => item.actorId)).toEqual(['ally']);
+        expect(mocks.trackerValue.pendingLevelUp).toBeNull();
+    });
+
     it('resolves non-choice level-ups in one pass and updates tracker + party sync', async () => {
         mocks.runUtility.mockResolvedValueOnce({
             status: 'succeeded',

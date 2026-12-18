@@ -23,8 +23,8 @@ describe('Character Creator fields', () => {
         expect(creatorSource).not.toMatch(/^Abilities:\s/m);
     });
 
-    it('instructs the model to defer entirely to the module instructions, never a generic D&D fallback', () => {
-        expect(creatorSource).toContain('do not invent, omit, rename, or substitute fields');
+    it('preserves custom wording while respecting disabled modules', () => {
+        expect(creatorSource).toContain('Preserve all explicit player wording, custom fields and mechanical exceptions');
         expect(creatorSource).toContain('do not fall back to a generic D&D template');
         expect(creatorSource).toContain('it is disabled — do NOT output that block or its concept');
     });

@@ -72,7 +72,7 @@ describe('server-owned Level-Up Agent pipeline', () => {
         fs.rmSync(directories.root, { recursive: true, force: true });
     });
 
-    async function finalizeTrackerTurn(memoBefore, trackerOutput, narration = 'Battle ends.') {
+    async function finalizeTrackerTurn(memoBefore, trackerOutput, narration = 'Battle ends.', targetMessageId) {
         const trackerBefore = multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER);
         if (memoBefore !== undefined) {
             multihog.commitComponent({
@@ -90,7 +90,7 @@ describe('server-owned Level-Up Agent pipeline', () => {
             expectedRevision: refreshedChat.revision,
             loadToken: refreshedChat.loadToken,
             mutationId: `turn-${Date.now()}-${Math.random()}`,
-            userMessage: { name: 'Player', is_user: true, mes: 'Finish the fight.' },
+            ...(targetMessageId ? { mode: 'swipe', targetMessageId } : { userMessage: { name: 'Player', is_user: true, mes: 'Finish the fight.' } }),
             profileId: profile.id,
         });
         const pre = multihog.claimNextJob();
@@ -161,6 +161,74 @@ describe('server-owned Level-Up Agent pipeline', () => {
         expect(value.currentMemo.match(/XP: 900/g)).toHaveLength(2);
         expect(value.progressionQueue.map(item => item.newLevel)).toEqual([2, 3, 2, 3]);
         expect(new Set(value.progressionQueue.map(item => item.actorId)).size).toBe(2);
+    });
+
+    test('swiping away and returning restores XP and original dice after reopening', async () => {
+        const chatId = chat.chatId;
+        multihog.commitComponent({ scope: 'campaign', scopeId: chatId, component: 'campaign-config',
+            expectedRevision: 0, mutationId: 'roll-hp', operations: [{ type: 'set', path: 'progressionSettings', value: { hpMode: 'higher' } }] });
+        await finalizeTrackerTurn('[XP]Level: 1 | XP: 0/300[/XP]\n[CHARACTER]Iris: 8/8 HP\nArchetype: Martial[/CHARACTER]',
+            'NO_CHANGES_DETECTED', '[XP:PARTY:300|Door]');
+        const read = () => multihog.getComponent('campaign', chatId, 'tracker').value;
+        const earned = read().progressionQueue[0];
+        expect(earned.advice.rolls).toHaveLength(2);
+        await finalizeTrackerTurn(undefined, 'NO_CHANGES_DETECTED', 'The door remains locked.', earned.messageId);
+        expect(read().currentMemo).toContain('XP: 0/300');
+        expect(read().progressionQueue?.length || 0).toBe(0);
+        multihog.close();
+        multihog = new MultihogRepository(directories.root);
+        const current = chats.getChat(chatId);
+        chats.selectMessageVariant({ chatId, messageId: earned.messageId, variantId: earned.variantId,
+            loadToken: current.loadToken, expectedRevision: current.revision, mutationId: 'restore-award' });
+        expect(read().progressionQueue).toEqual([earned]);
+        expect(read().currentMemo).toContain('XP: 300/300');
+    });
+
+    test('edits retain rolls, reverse only lost awards and reject stale advancement', async () => {
+        await finalizeTrackerTurn('[XP]Level: 1 | XP: 0/300[/XP]\n[CHARACTER]Iris: 8/8 HP\nArchetype: Martial\nSongcraft **night**[/CHARACTER]',
+            'NO_CHANGES_DETECTED', '[XP:PARTY:900|Discovery]');
+        const chatId = chat.chatId;
+        const tracker = () => multihog.getComponent('campaign', chatId, 'tracker');
+        const edit = (mes, mutationId) => {
+            const current = chats.getChat(chatId);
+            const message = current.messages.at(-1);
+            const request = { chatId, expectedRevision: current.revision, loadToken: current.loadToken, mutationId,
+                operations: [{ type: 'message.replace', messageId: message.message_id, payload: { ...message, mes } }] };
+            chats.commitChat(request);
+            chats.commitChat(request);
+        };
+        const before = tracker();
+        edit('Reworded. [XP:PARTY:900|Discovery]', 'edit-wording');
+        const after = tracker();
+        expect(after.value.progressionQueue[0].advice).toEqual(before.value.progressionQueue[0].advice);
+        expect(after.value.currentMemo).toContain('XP: 900');
+        const resolve = row => multihog.commitComponent({ scope: 'campaign', scopeId: chatId, component: 'tracker',
+            expectedRevision: row.revision, mutationId: 'accept-' + row.revision, operations: [
+                { type: 'set', path: 'currentMemo', value: row.value.currentMemo.replace('Level: 1', 'Level: 2') },
+                { type: 'set', path: 'progressionQueue', value: row.value.progressionQueue.slice(1) },
+            ] });
+        expect(() => resolve(before)).toThrow();
+        resolve(after);
+        edit('A smaller discovery [XP:PARTY:300|Discovery]', 'edit-less');
+        expect(tracker().value.progressionQueue).toHaveLength(0);
+        edit('No discovery.', 'edit-none');
+        expect(tracker().value.currentMemo).toContain('Songcraft **night**');
+        expect(tracker().value.progressionQueue).toMatchObject([{ newLevel: 2, reverse: true }]);
+    });
+
+    test('unsupported chats cannot enable progression with metadata patches or memo writes', async () => {
+        multihog.database.prepare('UPDATE chats SET metadata_json = ? WHERE id = ?').run('{}', chat.chatId);
+        const current = chats.getChat(chat.chatId);
+        chats.commitChat({ chatId: chat.chatId, expectedRevision: current.revision, mutationId: 'old-patch',
+            loadToken: current.loadToken, operations: [{ type: 'metadata.patch', patch: { multihogProgression: { version: 1 } } }] });
+        expect(() => multihog.commitComponent({ scope: 'campaign', scopeId: chat.chatId, component: 'campaign-config',
+            expectedRevision: 0, mutationId: 'old-config', operations: [{ type: 'set', path: 'progressionSettings', value: {} }] }))
+            .toThrow('Start a new campaign');
+        await finalizeTrackerTurn('[CHARACTER]Iris: 8/8 HP[/CHARACTER]\n[XP]Level: 1 | XP: 0/300[/XP]',
+            'NO_CHANGES_DETECTED', '[XP:PARTY:300|Door]');
+        const { value } = multihog.getComponent('campaign', chat.chatId, 'tracker');
+        expect(value.currentMemo).toContain('XP: 0/300');
+        expect(value.progressionQueue).toBeUndefined();
     });
 
     test('queues isolated level-up & level-up-resolve runs with reference docs and excludes unrelated lore', async () => {

@@ -1,3 +1,5 @@
+import { guidance, guidanceText } from '../../../multihog/progression-guidance.js';
+import { applyLevelUpMemoSections } from '../../../multihog/level-up-contract.js';
 import { allocateAwards, stripAwards } from '../../../multihog/xp-awards.js';
 import { memoActors, reconcileMemoActorBindings } from '../../../../../src/multihog/memo-actors.js';
 import { it, expect } from 'vitest';
@@ -36,4 +38,37 @@ it('binds a pasted companion once and retains grants through renames', () => {
     expect(stripAwards(text + 'story')).toBe('story');
     expect(reconcileMemoActorBindings({ currentMemo, memoActorBindings: bindings },
         currentMemo.replaceAll('PARTY', 'BENCHED PARTY'))).toEqual(bindings);
+});
+
+it('orders personal guidance first, opts out and returns to zero documents', () => {
+    const library = [{ id: 'a', title: 'A', content: 'Keep my curse.' }, { id: 'b', title: 'B', content: 'Other rule.' }];
+    const actors = { nimue: { docs: ['b', 'a'], optOut: true } };
+    expect(guidance(library, { actors, shared: ['core'] }, 'nimue')).toEqual([library[1], library[0]]);
+    actors.nimue.optOut = false;
+    expect(guidance(library, { actors, shared: ['a', 'core'] }, 'nimue').map(doc => doc.id)).toEqual(['b', 'a', 'core']);
+    expect(guidanceText(guidance(library, { shared: [] }))).toBe('');
+    expect(guidanceText(guidance(library, {}))).toBe('');
+});
+
+it('applies companion sections without normalizing player exceptions', () => {
+    const memo = '[XP]Level: 5 | XP: 0/14000[/XP]\n[CHARACTER]BAB frozen at +2. Mooncraft ◇[/CHARACTER]\n[PARTY]Ali[/PARTY]';
+    const result = applyLevelUpMemoSections(memo, { PARTY: 'Ali · awakened', XP: 'Level: 9' }, { actor: { player: false } });
+    expect(result).toContain(memo.split('[PARTY]')[0]);
+    expect(result).toContain('Ali · awakened');
+});
+
+it('caps spell tiers, grants the correct budgets and skips benched recipients', () => {
+    for (const [casting, tiers, spells, cantrips] of [['full', 9, 42, 5], ['half', 5, 20, 4], ['third', 4, 10, 4]]) {
+        const gains = Array.from({ length: 20 }, (_, i) => suggestLevel({ level: i + 1, casting }));
+        expect(gains.at(-1).slots).toHaveLength(tiers);
+        expect(gains.reduce((total, gain) => total + (gain.newSpells || 0), 0)).toBe(spells);
+        expect(gains.reduce((total, gain) => total + (gain.newCantrips || 0), 0)).toBe(cantrips);
+        expect(gains.filter(gain => gain.feature)).toHaveLength(11);
+        expect(gains.filter(gain => gain.feat)).toHaveLength(7);
+    }
+    const actors = [{ id: 'a', player: true }, { id: 'b' }, { id: 'c', benched: true }];
+    const award = '[XP:PARTY:150|Vault]';
+    expect(allocateAwards(award, actors, 'shared')[0].grants).toEqual({ a: 150, b: 150 });
+    expect(allocateAwards(award, actors, 'split')[0].grants).toEqual({ a: 75, b: 75 });
+    expect(allocateAwards(award, actors, 'player-only')[0].grants).toEqual({ a: 150 });
 });
