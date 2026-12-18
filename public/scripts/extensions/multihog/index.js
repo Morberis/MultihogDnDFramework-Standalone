@@ -143,7 +143,7 @@ import {
     setSettingsDrawerOpen,
 } from './src/ui/settings-overlay.js';
 import { installSillyTavernChangesNotice } from './src/ui/sillytavern-changes-notice.js';
-import { replaceCyoaChoiceHosts, restoreEscapedCyoaChoiceMarkup } from './src/ui/panel/cyoa-markup.js';
+import { replaceCyoaChoiceHosts, restoreEscapedCyoaChoiceMarkup, splitMixedCyoaChoiceHost } from './src/ui/panel/cyoa-markup.js';
 
 
 import { applyMapThemeToRoot } from './src/state/map-themes.js';
@@ -1456,7 +1456,10 @@ export const multihogReady = (async function init() {
                     const tag = /** @type {Element} */ (n).tagName;
                     return tag === 'BUTTON' || tag === 'BR';
                 });
-                if (!isChoiceBlock) return;
+                if (!isChoiceBlock) {
+                    splitMixedCyoaChoiceHost(host, isSillyTavernChromeButton);
+                    return;
+                }
                 replaceCyoaChoiceHosts([host], buttons);
             });
 
