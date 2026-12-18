@@ -1,3 +1,4 @@
+import { suggestLevel } from '../../multihog/progression.js';
 import { DEFAULT_CALENDAR_DATE, normalizeCalendarDate } from '../../multihog/calendar-date.js';
 import { Popup } from '../../popup.js';
 import { DEFAULT_PC_SECTIONS } from './src/state/schema-sections.js';
@@ -217,7 +218,7 @@ export function buildCharacterGenerationPrompt(opts) {
     const activeBlocks = buildOnboardingActiveBlocks(s);
     const closingTagExamples = activeBlocks.map(b => `[/${b}]`).join(', ');
     const blockListStr = activeBlocks.join(', ');
-    const CHARACTER_FORMAT_HINT = `\n\nCRITICAL TAG WRAPPING RULE: Every block you output MUST be enclosed in matching opening and closing tags (${closingTagExamples}).\nCRITICAL PARTY RULE: Do NOT output a [PARTY] block under any circumstances unless explicitly instructed.\nCRITICAL QUESTS RULE: Do NOT add quests or output a [QUESTS] block under any circumstances unless explicitly instructed.\nCRITICAL FORMAT RULE: Follow the exact field format, structure, and terminology defined in the module instructions provided in this system prompt for each block you output (${blockListStr}) — do not invent, omit, rename, or substitute fields, and do not fall back to a generic D&D template if the defined format differs from one. If a module (e.g. [ABILITIES], [INVENTORY], [SPELLS]) has no instructions in this system prompt, it is disabled — do NOT output that block or its concept (e.g. an "Abilities" list) anywhere in the response.`;
+    const CHARACTER_FORMAT_HINT = `\n\nCRITICAL TAG WRAPPING RULE: Every block you output MUST be enclosed in matching opening and closing tags (${closingTagExamples}).\nCRITICAL PARTY RULE: Do NOT output a [PARTY] block under any circumstances unless explicitly instructed.\nCRITICAL QUESTS RULE: Do NOT add quests or output a [QUESTS] block under any circumstances unless explicitly instructed.\nUse module formatting as a starting point. Preserve all explicit player wording, custom fields and mechanical exceptions. If a module (e.g. [ABILITIES], [INVENTORY], [SPELLS]) has no instructions in this system prompt, it is disabled — do NOT output that block or its concept (e.g. an "Abilities" list) anywhere in the response.`;
     const spellsClause = hasSpells ? " Only include [SPELLS] if the class genuinely uses magic." : '';
 
     const SETTING_HINTS = {
@@ -268,7 +269,8 @@ ${noLevel
 ${combatSkillHint}
 ${CHARACTER_FORMAT_HINT}${xpHint}${TIME_FORMAT_HINT}${settingHint}${economyAnchorSection}`;
 
-    return { prompt, extraHints, cardSnippet };
+    const suggestions = level ? '\nSuggested starting rewards and XP range: ' + JSON.stringify(suggestLevel({ level })) : '';
+    return { prompt: prompt + suggestions, extraHints, cardSnippet };
 }
 
 /**

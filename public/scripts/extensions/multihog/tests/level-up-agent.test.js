@@ -610,39 +610,38 @@ describe('two-phase Level-Up Agent resolution', () => {
 describe('Reference Docs UI & Pending Level-Up Banner DOM', () => {
     it('adds, edits, toggles, uploads, and deletes reference docs in SQLite', async () => {
         const { root, container } = createDomHarness();
-        bindLevelUpDocsControls(root);
+        bindLevelUpDocsControls(root, { supported: () => true });
 
         container.querySelector('.rt-levelup-doc-add').click();
         container.querySelector('.rt-levelup-doc-title-input').value = 'My Homebrew Table';
         container.querySelector('.rt-levelup-doc-content-input').value = 'Level 3: +1d10 HP';
         container.querySelector('.rt-levelup-doc-save').click();
 
-        await vi.waitFor(() => expect(container.querySelector('.rt-levelup-doc-toggle')).not.toBeNull());
-        expect(mocks.campaignValue.campaignLevelUpReferenceDocs).toHaveLength(1);
-        expect(mocks.campaignValue.campaignLevelUpReferenceDocs[0]).toMatchObject({
+        await vi.waitFor(() => expect(mocks.globalValue.progressionLibrary).toHaveLength(1));
+        await vi.waitFor(() => expect(container.querySelectorAll('.rt-levelup-doc-toggle')).toHaveLength(2));
+        expect(mocks.globalValue.progressionLibrary[0]).toMatchObject({
             title: 'My Homebrew Table',
             content: 'Level 3: +1d10 HP',
-            enabled: true,
         });
 
-        // Toggle enabled off
+        // Library entries are inactive until selected in the current chat.
         const toggle = container.querySelector('.rt-levelup-doc-toggle');
-        toggle.checked = false;
+        toggle.checked = true;
         toggle.dispatchEvent({ type: 'change' });
-        await vi.waitFor(() => expect(mocks.campaignValue.campaignLevelUpReferenceDocs[0].enabled).toBe(false));
+        await vi.waitFor(() => expect(mocks.campaignValue.progressionSettings.shared).toEqual([mocks.globalValue.progressionLibrary[0].id]));
         await vi.waitFor(() => expect(container.querySelector('.rt-levelup-doc-toggle').disabled).toBe(false));
 
         // Upload .md file
         const fileInput = container.querySelector('.rt-levelup-doc-file-input');
         fileInput.files = [{ name: 'feat-list.md', text: async () => '- Cleave\n- Toughness' }];
         fileInput.dispatchEvent({ type: 'change' });
-        await vi.waitFor(() => expect(mocks.campaignValue.campaignLevelUpReferenceDocs).toHaveLength(2));
+        await vi.waitFor(() => expect(mocks.globalValue.progressionLibrary).toHaveLength(2));
         await vi.waitFor(() => expect(container.querySelectorAll('.rt-levelup-doc-delete')).toHaveLength(2));
-        expect(mocks.campaignValue.campaignLevelUpReferenceDocs[1].title).toBe('feat-list');
+        expect(mocks.globalValue.progressionLibrary[1].title).toBe('feat-list');
 
         // Delete first doc
         container.querySelectorAll('.rt-levelup-doc-delete')[0].click();
-        await vi.waitFor(() => expect(mocks.campaignValue.campaignLevelUpReferenceDocs).toHaveLength(1));
+        await vi.waitFor(() => expect(mocks.globalValue.progressionLibrary).toHaveLength(1));
     });
 
     it('renders pending banner when pendingLevelUp is active and dismisses cleanly', async () => {

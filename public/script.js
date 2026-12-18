@@ -7200,7 +7200,7 @@ export async function createNarratorCampaign(avatar, signal, title) {
     selected_button = 'character_edit';
     setCharacterId(narratorIndex);
     characters[narratorIndex].chat = created.name;
-    chat_metadata = {};
+    chat_metadata = { multihogProgression: created.multihogProgression };
     setLoadedChatIdentity(created);
     const openedView = getChatViewSignal();
     await getChatResult();
@@ -7249,7 +7249,7 @@ async function loadOrCreateCharacterChat() {
     character.chat = preferredName || `${name2} - ${humanizedDateTime()}`;
     chat_metadata = {};
     chat.length = 0;
-    await createSqliteChat({
+    const created = await createSqliteChat({
         kind: 'character',
         ownerKey: String(character.avatar || '').replace(/\.png$/i, ''),
         name: character.chat,
@@ -7257,6 +7257,7 @@ async function loadOrCreateCharacterChat() {
         messages: chat,
         headers: getRequestHeaders(),
     });
+    chat_metadata.multihogProgression = created.multihogProgression;
     await getChatResult();
     await eventSource.emit(event_types.CHAT_CREATED, { chatId: getCurrentChatId(), name: getCurrentChatName() });
 }
@@ -10010,7 +10011,7 @@ export async function doNewChat({ deleteCurrentChat = false } = {}) {
         sourceView.throwIfAborted();
         await clearChat({ clearData: true });
         narrator.chat = created.name;
-        chat_metadata = {};
+        chat_metadata = { multihogProgression: created.multihogProgression };
         setLoadedChatIdentity(created);
         await getChatResult();
         await eventSource.emit(event_types.CHAT_CREATED, { chatId: getCurrentChatId(), name: getCurrentChatName() });

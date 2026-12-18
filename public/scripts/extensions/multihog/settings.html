@@ -5,6 +5,18 @@
             <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
         </div>
         <div class="inline-drawer-content">
+            <div class="inline-drawer">
+                <div class="inline-drawer-toggle inline-drawer-header">
+                    <b>Progression</b>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
+                </div>
+                <div class="inline-drawer-content">
+                    <button type="button" class="menu_button" data-progression="shared">Progression Manager</button>
+                    <dialog id="rt-progression-dialog">
+                        <div id="rpg_level_up_docs_container" class="rt-levelup-docs-container"></div>
+                    </dialog>
+                </div>
+            </div>
             <!-- SUB-DRAWER 1: GENERAL SETTINGS -->
             <div class="inline-drawer">
                 <div class="inline-drawer-toggle inline-drawer-header">
@@ -1033,8 +1045,6 @@
                                         </div>
                                     </div>
                                 </div>
-                                <small style="font-size: 0.78em; opacity: 0.72; line-height: 1.35;">Attach class tables, homebrew progression rules, feat lists, or build plans. Injected exclusively into the Level-Up Agent (zero token cost during normal play).</small>
-                                <div id="rpg_level_up_docs_container" class="rt-levelup-docs-container"></div>
                             </div>
                         </div>
                     </div>

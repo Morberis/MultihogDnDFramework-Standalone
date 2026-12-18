@@ -1,3 +1,4 @@
+import { coreRules } from './progression-guidance.js';
 import { generateUuid } from './uuid.js';
 import { getChatIdentity } from '../chat-state-client.js';
 import {
@@ -13,15 +14,13 @@ function stripExtension(name) {
     return String(name || '').replace(/\.(?:md|txt)$/i, '').trim() || 'Reference Document';
 }
 
-/**
- * Compact UI for managing Level-Up Reference Documents (Global & Campaign scopes).
- * Stored exclusively in SQLite and injected exclusively into the Level-Up Agent.
- */
+/** One library, with independent selections for each chat and actor. */
 export function bindLevelUpDocsControls(root = globalThis.document, {
     read = readStateComponent,
     commitGlobal = commitGlobalValues,
     commitCampaign = commitCampaignValues,
     identity = getChatIdentity,
+    supported = () => globalThis.SillyTavern?.getContext?.().chatMetadata?.multihogProgression?.version === 1,
     report = (error) => globalThis.toastr?.error(error.message || 'Could not save Level-Up reference document.', 'Level-Up Agent'),
 } = {}) {
     if (!root) return null;
@@ -35,47 +34,42 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
     if (!container) return null;
 
     const document = root.ownerDocument || root;
-    const state = {
-        busy: false,
-        editing: null, // { id: string|null, scope: 'global'|'campaign', title: string, content: string, enabled: boolean }
-    };
+    const dialog = root.querySelector('#rt-progression-dialog');
+    const state = { busy: false, editing: null, target: 'shared' };
 
     function readAllDocs() {
-        const global = read('global-config', { fields: ['levelUpReferenceDocs'] });
-        const current = identity();
-        const campaignLoaded = current.state === 'loaded' && Boolean(current.chatId);
-        const campaign = campaignLoaded
-            ? read('campaign-config', { chatId: current.chatId, fields: ['campaignLevelUpReferenceDocs'] })
-            : { revision: 0, value: { campaignLevelUpReferenceDocs: [] } };
-        return {
-            campaignLoaded,
-            chatId: current.chatId || '',
-            globalRevision: global.revision,
-            globalDocs: Array.isArray(global.value?.levelUpReferenceDocs) ? global.value.levelUpReferenceDocs : [],
-            campaignRevision: campaign.revision,
-            campaignDocs: Array.isArray(campaign.value?.campaignLevelUpReferenceDocs) ? campaign.value.campaignLevelUpReferenceDocs : [],
-        };
+        const global = read('global-config', { fields: ['progressionLibrary'] });
+        const { state: status, chatId } = identity();
+        const loaded = status === 'loaded' && chatId && supported();
+        const campaign = loaded && read('campaign-config', { chatId, fields: ['progressionSettings'] });
+        const tracker = loaded && read('tracker', { chatId, fields: ['memoActorBindings', 'progressionQueue'] });
+        return { chatId, loaded, actors: tracker?.value?.memoActorBindings || {}, head: tracker?.value?.progressionQueue?.[0],
+            revision: campaign?.revision, config: structuredClone(campaign?.value?.progressionSettings || {}),
+            globalRevision: global.revision, docs: global.value.progressionLibrary || [] };
     }
 
-    async function saveDocsForScope(scope, nextDocs, snapshot) {
-        const key = scope === 'campaign' ? 'campaignLevelUpReferenceDocs' : 'levelUpReferenceDocs';
-        const errorMsg = invalidLevelUpReferenceDocs({ [key]: nextDocs }, [key]);
-        if (errorMsg) throw new Error(errorMsg);
-        if (scope === 'campaign') {
-            if (!snapshot.campaignLoaded) throw new Error('Load a campaign chat before saving a campaign-scoped document.');
-            await commitCampaign({ [key]: nextDocs }, {
-                chatId: snapshot.chatId,
-                component: 'campaign-config',
-                expectedRevision: snapshot.campaignRevision,
-                mutationId: generateUuid(),
-            });
-        } else {
-            await commitGlobal({ [key]: nextDocs }, {
-                expectedRevision: snapshot.globalRevision,
-                mutationId: generateUuid(),
-            });
+    async function saveLibrary(docs, snapshot) {
+        const error = invalidLevelUpReferenceDocs({ progressionLibrary: docs }, ['progressionLibrary']);
+        if (error) throw new Error(error);
+        await commitGlobal({ progressionLibrary: docs }, { expectedRevision: snapshot.globalRevision, mutationId: generateUuid() });
+    }
+
+    function open(target) {
+        const snapshot = readAllDocs();
+        state.target = target === 'current' ? (snapshot.head?.player ? 'player' : snapshot.head?.actorId || 'player') : target;
+        state.editing = null;
+        refresh();
+        if (dialog && !dialog.open) {
+            document.body.appendChild(dialog);
+            dialog.showModal();
         }
     }
+
+    function handleOpen(event) {
+        const button = event.target.closest?.('[data-progression]');
+        if (button) open(button.dataset.progression);
+    }
+    root.addEventListener?.('click', handleOpen);
 
     async function withLock(task) {
         if (state.busy) return;
@@ -117,20 +111,7 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
         titleInput.value = state.editing.title;
         titleInput.disabled = state.busy;
 
-        const scopeSelect = document.createElement('select');
-        scopeSelect.className = 'text_pole rt-levelup-doc-scope-select';
-        scopeSelect.disabled = state.busy || state.editing.id !== null;
-        const optCampaign = document.createElement('option');
-        optCampaign.value = 'campaign';
-        optCampaign.textContent = 'This Campaign';
-        optCampaign.disabled = !snapshot.campaignLoaded;
-        const optGlobal = document.createElement('option');
-        optGlobal.value = 'global';
-        optGlobal.textContent = 'Global (All)';
-        scopeSelect.append(optCampaign, optGlobal);
-        scopeSelect.value = state.editing.scope === 'campaign' && snapshot.campaignLoaded ? 'campaign' : 'global';
-
-        row.append(titleInput, scopeSelect);
+        row.append(titleInput);
 
         const textarea = document.createElement('textarea');
         textarea.className = 'text_pole rt-levelup-doc-content-input';
@@ -144,9 +125,7 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
 
         const saveBtn = createButton('Save Doc', 'rt-levelup-doc-save', () => {
             void withLock(async () => {
-                const latest = readAllDocs();
-                const targetScope = scopeSelect.value === 'campaign' ? 'campaign' : 'global';
-                const docs = [...(targetScope === 'campaign' ? latest.campaignDocs : latest.globalDocs)];
+                const docs = [...snapshot.docs];
                 const title = titleInput.value.trim();
                 const content = textarea.value;
                 if (!title) throw new Error('Enter a title for the reference document.');
@@ -154,13 +133,12 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
                     id: state.editing.id || generateUuid(),
                     title,
                     content,
-                    enabled: state.editing.enabled !== false,
                     updatedAt: Date.now(),
                 };
                 const existingIdx = docs.findIndex(item => item.id === entry.id);
                 if (existingIdx >= 0) docs[existingIdx] = entry;
                 else docs.push(entry);
-                await saveDocsForScope(targetScope, docs, latest);
+                await saveLibrary(docs, snapshot);
                 state.editing = null;
             });
         });
@@ -179,16 +157,17 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
         const snapshot = readAllDocs();
         container.replaceChildren();
 
+        const heading = document.createElement('h3');
+        heading.textContent = 'Progression Manager';
+        container.appendChild(heading);
         const toolbar = document.createElement('div');
         toolbar.className = 'rt-levelup-docs-toolbar';
 
         const addBtn = createButton('+ Add Doc', 'rt-levelup-doc-add', () => {
             state.editing = {
                 id: null,
-                scope: snapshot.campaignLoaded ? 'campaign' : 'global',
                 title: '',
                 content: '',
-                enabled: true,
             };
             refresh();
         });
@@ -203,17 +182,14 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
             if (!file) return;
             void withLock(async () => {
                 const content = await file.text();
-                const latest = readAllDocs();
-                const scope = latest.campaignLoaded ? 'campaign' : 'global';
-                const docs = [...(scope === 'campaign' ? latest.campaignDocs : latest.globalDocs)];
+                const docs = [...snapshot.docs];
                 docs.push({
                     id: generateUuid(),
                     title: stripExtension(file.name),
                     content,
-                    enabled: true,
                     updatedAt: Date.now(),
                 });
-                await saveDocsForScope(scope, docs, latest);
+                await saveLibrary(docs, snapshot);
             });
         });
 
@@ -230,79 +206,120 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
 
         const list = document.createElement('div');
         list.className = 'rt-levelup-docs-list';
-        const combined = [
-            ...snapshot.campaignDocs.map(doc => ({ doc, scope: 'campaign' })),
-            ...snapshot.globalDocs.map(doc => ({ doc, scope: 'global' })),
-        ];
-
-        if (!combined.length) {
-            const empty = document.createElement('div');
-            empty.className = 'rt-levelup-docs-empty';
-            empty.textContent = 'No Level-Up reference documents attached. Added docs are injected only into the Level-Up Agent.';
-            list.appendChild(empty);
-        } else {
-            for (const { doc, scope } of combined) {
-                const item = document.createElement('div');
-                item.className = 'rt-levelup-doc-row';
-                item.dataset.docId = doc.id;
-                item.dataset.docScope = scope;
-
-                const toggle = document.createElement('input');
-                toggle.type = 'checkbox';
-                toggle.className = 'rt-levelup-doc-toggle';
-                toggle.checked = doc.enabled !== false;
-                toggle.disabled = state.busy;
-                toggle.title = 'Include this document in Level-Up Agent prompts';
-                toggle.addEventListener('change', () => {
-                    void withLock(async () => {
-                        const latest = readAllDocs();
-                        const docs = [...(scope === 'campaign' ? latest.campaignDocs : latest.globalDocs)]
-                            .map(entry => entry.id === doc.id ? { ...entry, enabled: toggle.checked, updatedAt: Date.now() } : entry);
-                        await saveDocsForScope(scope, docs, latest);
-                    });
-                });
-
-                const badge = document.createElement('span');
-                badge.className = 'rt-levelup-doc-scope';
-                badge.textContent = scope === 'campaign' ? 'Campaign' : 'Global';
-
-                const title = document.createElement('span');
-                title.className = 'rt-levelup-doc-title';
-                title.textContent = doc.title;
-
-                const rowActions = document.createElement('div');
-                rowActions.className = 'rt-levelup-doc-row-actions';
-                const editBtn = createButton('Edit', 'rt-levelup-doc-edit', () => {
-                    state.editing = {
-                        id: doc.id,
-                        scope,
-                        title: doc.title,
-                        content: doc.content,
-                        enabled: doc.enabled !== false,
-                    };
-                    refresh();
-                });
-                const deleteBtn = createButton('Delete', 'rt-levelup-doc-delete', () => {
-                    void withLock(async () => {
-                        const latest = readAllDocs();
-                        const docs = (scope === 'campaign' ? latest.campaignDocs : latest.globalDocs)
-                            .filter(entry => entry.id !== doc.id);
-                        await saveDocsForScope(scope, docs, latest);
-                        if (state.editing?.id === doc.id) state.editing = null;
-                    });
-                });
-                rowActions.append(editBtn, deleteBtn);
-
-                item.append(toggle, badge, title, rowActions);
-                list.appendChild(item);
+        const { config, loaded, actors } = snapshot;
+        const key = state.target;
+        const shared = key === 'shared';
+        const preference = config.actors?.[key] || {};
+        const selected = (shared ? config.shared : preference.docs) || [];
+        function save(update) {
+            void withLock(async () => {
+                if (!loaded || identity().chatId !== snapshot.chatId) throw new Error('Reopen the campaign.');
+                update();
+                await commitCampaign({ progressionSettings: config }, { chatId: snapshot.chatId, component: 'campaign-config',
+                    expectedRevision: snapshot.revision, mutationId: generateUuid() });
+            });
+        }
+        function changeActor(update) {
+            config.actors = { ...config.actors, [key]: { ...preference, ...update } };
+        }
+        function changeOrder(ids) {
+            save(() => {
+                if (shared) config.shared = ids;
+                else changeActor({ docs: ids });
+            });
+        }
+        function field(title, value, choices, change) {
+            const row = document.createElement('label');
+            row.textContent = title;
+            const select = document.createElement('select');
+            for (const [id, name] of Object.entries(choices)) {
+                const option = document.createElement('option');
+                option.value = id;
+                option.textContent = name;
+                select.appendChild(option);
+            }
+            select.value = value;
+            select.disabled = state.busy;
+            select.addEventListener('change', () => change(select.value));
+            row.appendChild(select);
+            list.appendChild(row);
+        }
+        if (loaded) {
+            field('Applies to', key, { shared: 'Party', player: 'Player', ...Object.fromEntries(
+                Object.entries(actors).map(([id, actor]) => [id, actor.label])) }, target => open(target));
+            if (shared) {
+                field('Party XP', config.distribution || 'shared', { shared: 'Shared', split: 'Split', 'player-only': 'Player only' },
+                    mode => save(() => { config.distribution = mode; }));
+                field('HP gains', config.hpMode || 'fixed', { fixed: 'Fixed', roll: 'Roll once', minimum: 'Half minimum', higher: 'Higher of two', maximum: 'Maximum' },
+                    mode => save(() => { config.hpMode = mode; }));
+            } else {
+                field('Level-up', preference.mode || (key === 'player' ? 'assisted' : 'automatic'),
+                    { assisted: 'Assisted', automatic: 'Automatic', manual: 'Manual' }, mode => save(() => changeActor({ mode })));
+                field('Shared guidance', preference.optOut ? 'off' : 'on', { on: 'After personal', off: 'Ignore' },
+                    value => save(() => changeActor({ optOut: value === 'off' })));
             }
         }
+        const note = document.createElement('p');
+        note.textContent = loaded ? 'Select optional guidance in priority order. Pending choices keep their proposal until regenerated.'
+            : 'Start a new campaign to use progression. Earlier campaigns are unsupported.';
+        list.appendChild(note);
+        if (!snapshot.chatId && identity().state === 'unloaded') {
+            list.appendChild(createButton('Start new campaign', '', async () => {
+                try {
+                    const { ensureCharacterSetupSession } = await import('./character-setup-client.js');
+                    await ensureCharacterSetupSession();
+                    open(key);
+                } catch (error) {
+                    report(error);
+                }
+            }));
+        }
+        const docs = [...snapshot.docs, coreRules];
+        const order = doc => selected.includes(doc.id) ? selected.indexOf(doc.id) : Infinity;
+        for (const doc of docs.sort((a, b) => order(a) - order(b))) {
+            const row = document.createElement('section');
+            const title = document.createElement('label');
+            const toggle = document.createElement('input');
+            toggle.className = 'rt-levelup-doc-toggle';
+            toggle.type = 'checkbox';
+            toggle.checked = selected.includes(doc.id);
+            toggle.disabled = state.busy || !loaded;
+            toggle.addEventListener('change', () => changeOrder(toggle.checked ? [...selected, doc.id] : selected.filter(id => id !== doc.id)));
+            const text = document.createElement('span');
+            text.textContent = (toggle.checked ? (order(doc) + 1) + '. ' : '') + doc.title;
+            title.append(toggle, text);
+            row.appendChild(title);
+            if (toggle.checked && order(doc) > 0) row.appendChild(createButton('Move up', '', () => {
+                const ids = [...selected];
+                const index = order(doc);
+                ids.splice(index - 1, 0, ...ids.splice(index, 1));
+                changeOrder(ids);
+            }));
+            if (doc !== coreRules) {
+                row.append(createButton('Edit', 'rt-levelup-doc-edit', () => {
+                    state.editing = { ...doc };
+                    refresh();
+                }), createButton('Delete', 'rt-levelup-doc-delete', () => {
+                    void withLock(() => saveLibrary(snapshot.docs.filter(item => item.id !== doc.id), snapshot));
+                }));
+            } else {
+                row.appendChild(createButton('Read rules', '', () => {
+                    const content = document.createElement('p');
+                    content.textContent = doc.content;
+                    row.appendChild(content);
+                }));
+            }
+            list.appendChild(row);
+        }
         container.appendChild(list);
+        if (dialog) container.appendChild(createButton('Close', '', () => dialog.close()));
     }
 
     const binding = {
         refresh,
+        open,
         dispose() {
+            root.removeEventListener?.('click', handleOpen);
             container.replaceChildren();
             bindings.delete(root);
         },

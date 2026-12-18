@@ -1,6 +1,6 @@
 import { getChatIdentity } from '../chat-state-client.js';
 import { readStateComponent } from '../extensions/multihog/src/state/sqlite-state-store.js';
-import { dismissPendingLevelUp } from './level-up-agent.js';
+import { dismissPendingLevelUp, runLevelUpAgent } from './level-up-agent.js';
 import {
     setLevelUpWorkingState,
     clearLevelUpWorkingState,
@@ -36,11 +36,12 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
     }
 
     const working = getLevelUpWorkingState(current.chatId);
-    const tracker = working ? null : read('tracker', { chatId: current.chatId, fields: ['pendingLevelUp'] });
+    const tracker = working ? null : read('tracker', { chatId: current.chatId, fields: ['pendingLevelUp', 'progressionQueue'] });
     const pending = tracker?.value?.pendingLevelUp;
+    const queued = tracker?.value?.progressionQueue?.[0];
     const hasPending = Boolean(pending && Number.isInteger(pending.targetLevel));
 
-    if (!working && !hasPending) {
+    if (!working && !hasPending && !queued) {
         existing?.remove();
         return null;
     }
@@ -71,14 +72,37 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
         dismissBtn.addEventListener('click', () => {
             dismissBtn.disabled = true;
             void dismiss({ chatId: identity().chatId })
-                .then(() => syncPendingLevelUpBanner(root, { read, identity, dismiss, report }))
+                .then(async () => {
+                    syncPendingLevelUpBanner(root, { read, identity, dismiss, report });
+                    const chatId = identity().chatId;
+                    const trigger = read('tracker', { chatId, fields: ['progressionQueue'] }).value.progressionQueue?.[0];
+                    if (trigger) await runLevelUpAgent({ chatId, trigger });
+                })
                 .catch(error => {
                     dismissBtn.disabled = false;
                     report(error);
                 });
         });
 
-        banner.append(spinner, label, dismissBtn);
+        const manager = doc.createElement('button');
+        manager.type = 'button';
+        manager.className = 'menu_button';
+        manager.textContent = 'Progression';
+        manager.setAttribute('data-progression', 'current');
+        const advance = doc.createElement('button');
+        advance.type = 'button';
+        advance.className = 'menu_button rt-advance';
+        advance.textContent = 'Level up';
+        advance.addEventListener('click', async () => {
+            const chatId = identity().chatId;
+            const currentTracker = read('tracker', { chatId, fields: ['progressionQueue'] });
+            try {
+                await runLevelUpAgent({ chatId, trigger: currentTracker.value.progressionQueue?.[0] });
+            } catch (error) {
+                report(error);
+            }
+        });
+        banner.append(spinner, label, manager, advance, dismissBtn);
         const sendForm = root.querySelector('#send_form');
         if (sendForm?.parentElement) {
             sendForm.parentElement.insertBefore(banner, sendForm);
@@ -91,6 +115,7 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
     const textNode = banner.querySelector('.rt-pending-levelup-text');
     const btn = banner.querySelector('.rt-pending-levelup-dismiss');
 
+    banner.querySelector('.rt-advance').hidden = Boolean(working || pending || !queued);
     if (working) {
         banner.classList.add('is-working');
         banner.setAttribute('aria-busy', 'true');
@@ -112,6 +137,12 @@ export function syncPendingLevelUpBanner(root = globalThis.document, {
     banner.classList.remove('is-working');
     banner.removeAttribute('aria-busy');
     if (spinnerNode) spinnerNode.hidden = true;
+    if (!pending) {
+        textNode.textContent = queued.label + (queued.reverse ? ' · Review lost level ' : ' · Level ') + queued.newLevel;
+        btn.hidden = true;
+        return banner;
+    }
+    btn.textContent = pending.actor ? 'Regenerate' : 'Dismiss';
     if (textNode) {
         const from = Number.isInteger(pending.previousLevel) ? `Level ${pending.previousLevel} → ` : '';
         textNode.textContent = `⬆ Level Up Pending (${from}Level ${pending.targetLevel}) — Choose an option below or reply in chat to continue.`;

@@ -2254,6 +2254,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                 <div class="rt-onboarding-drawer-body" id="rt-onboarding-instant-body">
                 <div class="rt-onboarding-drawer-body-inner">
                 <div class="rt-quickstart">
+                    <button type="button" data-progression="player" class="menu_button">Progression</button>
                     <div class="rt-quickstart-sub">Choose a genre, optionally enter a name or Initial Setup, then begin. Leave the name blank to let the AI choose it. The extension uses your Narrator Configuration, starts at Level 1 with 0 XP unless Random Level is on, rolls a class and other unspecified details, and builds a Lorebook Agent Player Card for this chat. Uncheck Send Starter Message if you want to type your own first action instead of letting the AI open the campaign.</div>
                     <div class="rt-quickstart-genres" role="group" aria-label="Quick Start genre">
                         <button type="button" class="rt-quickstart-genre-btn" data-genre="fantasy" aria-pressed="false">⚔️ Fantasy</button>
@@ -2402,6 +2403,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                 </div>
 
                 <div class="rt-onboarding-buttons" style="width: 100%; display: flex; justify-content: center; margin: 4px 0; flex-shrink: 0;">
+                    <button type="button" data-progression="player" class="menu_button">Progression</button>
                     <button class="rt-random-char-btn" data-archetype="custom" data-name-required="true" disabled title="Roll or enter a character name first">Create Character</button>
                 </div>
                 </div>
@@ -2876,12 +2878,13 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
         ` : '';
 
         const personaFromCharBtn = tag === 'CHARACTER' ? `
+            <button type="button" data-progression="player" class="menu_button">Progression</button>
             <button class="rt-char-to-persona-btn" data-tag="CHARACTER" title="Create a Lorebook Agent Player Card from this CHARACTER sheet (uses the sheet plus the last 3 story messages)">
                 Create PC Card
             </button>
         ` : '';
 
-        const partyCompactBtn = tag === 'PARTY' ? renderPartyCompactButton(isPartyCompact) : '';
+        const partyCompactBtn = tag === 'PARTY' ? '<button type="button" data-progression="shared" class="menu_button">Progression</button>' + renderPartyCompactButton(isPartyCompact) : '';
 
         const fullViewBtn = NO_PAGINATE.has(renderType) ? '' : `
             <button class="rt-fullview-btn${isFullView ? ' active' : ''}" data-tag="${tag}" title="${isFullView ? 'Switch to Paged View' : 'Switch to Full List'}">

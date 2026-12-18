@@ -1,3 +1,4 @@
+import { guidance, guidanceText } from '../../public/scripts/multihog/progression-guidance.js';
 import { stripAwards } from '../../public/scripts/multihog/xp-awards.js';
 import { isCombatMemoActive } from '../../public/scripts/multihog/combat-state.js';
 import { modelCorrection } from './model-correction.js';
@@ -93,6 +94,7 @@ export function composeStateTrackerMessages(repository, chats, run, sliceText) {
         'The framework alone accounts for XP and levels. Preserve existing party XP and level values verbatim.',
         `## TRACKER STATE 0 (Current)\n${currentMemo || '(empty)'}`,
         `## NARRATIVE HISTORY (This turn)\n${history}`,
+        'On recruitment preserve custom mechanics and wording. For generated companions suggest a name, level and cumulative XP within the starting range.',
         direct ? `## DIRECT PROMPT\n${direct}` : '',
         economyAnchor ? `## ECONOMY ANCHOR (AUTHORITATIVE PRICING)\n${economyAnchor}\nPRICING RULE: Override generic D&D or module example prices (ignore sample values like "~350 GP"). Derive every item worth, starting cash amount, and gear price directly from the Benchmarks above: ordinary gear stays near the working-gear benchmark, +1/fine/enchanted gear scales modestly above it (not 20–50×), and pocket money matches a realistic fraction of the character's daily/weekly wage.` : '',
         settings.userPromptSuffix || '## OUTPUT ONLY CHANGED SECTIONS:',
@@ -132,7 +134,11 @@ function composeManualTrackerMessages(repository, run, job) {
             .replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')}`).join('\n\n');
     const includeEconomyAnchor = Boolean(plan.economyAnchor)
         && !String(plan.options.instruction || '').includes('--- ECONOMY ANCHOR');
-    const user = [plan.lore ? `## WORLD LORE (Active campaign scope)\n${plan.lore}` : '',
+    const creation = plan.options.mode === 'character-setup';
+    const settings = creation ? generationSettings(repository, run, []) : {};
+    const user = [creation ? guidanceText(guidance(settings.progressionLibrary, settings.progressionSettings)) : '',
+        creation ? 'Preserve every custom memo fact and user exception. Suggest cumulative XP in the starting level range only when unspecified.' : '',
+        plan.lore ? `## WORLD LORE (Active campaign scope)\n${plan.lore}` : '',
         history,
         `## ${showPriorMemo ? 'PRIOR MEMO' : 'TRACKER STATE 0 (Current)'}\n${promptMemo || '(empty)'}`,
         `## NARRATIVE HISTORY${audit ? ` (Chunk ${index + 1} of ${plan.chunks.length})` : ''}\n${plan.chunks[index]}`,
