@@ -367,8 +367,12 @@ export function updateOpenRouterProvidersWarning(providersSelector) {
     $warning.toggleClass('displayNone', !showWarning);
 }
 
+const openRouterProviderSyncs = new Map();
+
 export async function syncOpenRouterProvidersForModel(modelId, providersSelector) {
     const $providers = $(providersSelector);
+    const sync = Symbol();
+    openRouterProviderSyncs.set(providersSelector, sync);
 
     const refreshWarningState = () => {
         updateOpenRouterProvidersWarning(providersSelector);
@@ -394,6 +398,9 @@ export async function syncOpenRouterProvidersForModel(modelId, providersSelector
         }
 
         const providerNames = await response.json();
+        if (openRouterProviderSyncs.get(providersSelector) !== sync) {
+            return;
+        }
 
         if (!Array.isArray(providerNames) || providerNames.length === 0) {
             $providers.find('option').prop('disabled', false);

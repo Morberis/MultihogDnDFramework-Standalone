@@ -14,6 +14,9 @@ import { SlashCommandParser } from '../../slash-commands/SlashCommandParser.js';
 import { SlashCommandScope } from '../../slash-commands/SlashCommandScope.js';
 import { collapseSpaces, getUniqueName, isFalseBoolean, isTrueBoolean, uuidv4, waitUntilCondition } from '../../utils.js';
 import { t } from '../../i18n.js';
+import { chat_completion_sources, oai_settings } from '../../openai.js';
+import { textgen_types, textgenerationwebui_settings } from '../../textgen-settings.js';
+import { updateOpenRouterProvidersWarning } from '../../textgen-models.js';
 import { getSecretLabelById } from '../../secrets.js';
 import { performFuzzySearch } from '/scripts/power-user.js';
 import { StreamingDisplay } from '/scripts/streaming-display.js';
@@ -23,6 +26,13 @@ import { formatReasoning } from '/scripts/reasoning.js';
 const MODULE_NAME = 'connection-manager';
 const NONE = '<None>';
 const EMPTY = '<Empty>';
+const OPENROUTER_PROVIDERS = 'openrouter-providers';
+
+function isOpenRouterConnection(mode) {
+    return mode === 'cc'
+        ? main_api === 'openai' && oai_settings.chat_completion_source === chat_completion_sources.OPENROUTER
+        : main_api === 'textgenerationwebui' && textgenerationwebui_settings.type === textgen_types.OPENROUTER;
+}
 
 const DEFAULT_SETTINGS = {
     profiles: [],
@@ -42,6 +52,7 @@ const CC_COMMANDS = [
     'api',
     'api-url',
     'model',
+    OPENROUTER_PROVIDERS,
     'proxy',
     'stop-strings',
     'start-reply-with',
@@ -56,6 +67,7 @@ const TC_COMMANDS = [
     'preset',
     'api-url',
     'model',
+    OPENROUTER_PROVIDERS,
     'sysprompt',
     'sysprompt-state',
     'instruct',
@@ -74,6 +86,7 @@ const FANCY_NAMES = {
     'api-url': 'Server URL',
     'preset': 'Settings Preset',
     'model': 'Model',
+    [OPENROUTER_PROVIDERS]: 'OpenRouter Model Providers',
     'proxy': 'Proxy Preset',
     'sysprompt-state': 'Use System Prompt',
     'sysprompt': 'System Prompt Name',
@@ -164,6 +177,7 @@ const profilesProvider = () => [
  * @property {string} [api] API
  * @property {string} [preset] Settings Preset
  * @property {string} [model] Model
+ * @property {string[]} [openrouter-providers] OpenRouter model providers
  * @property {string} [proxy] Proxy Preset
  * @property {string} [instruct] Instruct Template
  * @property {string} [context] Context Template
@@ -219,6 +233,16 @@ async function readProfileFromCommands(mode, profile, cleanUp = false) {
     for (const command of commands) {
         try {
             if (excludeList.includes(command)) {
+                continue;
+            }
+
+            if (command === OPENROUTER_PROVIDERS) {
+                if (isOpenRouterConnection(mode)) {
+                    const settings = mode === 'cc' ? oai_settings : textgenerationwebui_settings;
+                    profile[command] = [...settings.openrouter_providers];
+                } else {
+                    delete profile[command];
+                }
                 continue;
             }
 
@@ -379,7 +403,7 @@ function makeFancyProfile(profile) {
             }
         }
 
-        acc[value] = profile[key];
+        acc[value] = key === OPENROUTER_PROVIDERS ? profile[key].join(', ') || EMPTY : profile[key];
         return acc;
     }, {});
 }
@@ -408,6 +432,17 @@ async function applyConnectionProfile(profile) {
         }
 
         const argument = profile[command];
+        if (command === OPENROUTER_PROVIDERS) {
+            if (isOpenRouterConnection(mode) && !profile.exclude?.includes(command) && (profile.api || Array.isArray(argument))) {
+                const settings = mode === 'cc' ? oai_settings : textgenerationwebui_settings;
+                const selector = mode === 'cc' ? '#openrouter_providers_chat' : '#openrouter_providers_text';
+                settings.openrouter_providers = Array.isArray(argument) ? [...argument] : [];
+                $(selector).val(settings.openrouter_providers).trigger('change.select2');
+                updateOpenRouterProvidersWarning(selector);
+                saveSettingsDebounced();
+            }
+            continue;
+        }
         const allowEmpty = ALLOW_EMPTY.includes(command);
         if (!argument && !(allowEmpty && argument === '')) {
             continue;

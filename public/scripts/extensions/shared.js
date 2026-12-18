@@ -164,6 +164,9 @@ export class ConnectionManagerRequestService {
                         reverse_proxy: proxyPreset?.url,
                         proxy_password: proxyPreset?.password,
                         custom_prompt_post_processing: profile['prompt-post-processing'],
+                        ...(profile.api === 'openrouter' && !profile.exclude?.includes('openrouter-providers')
+                            ? { provider: profile['openrouter-providers'] ?? [] }
+                            : {}),
                         ...overridePayload,
                     }, {
                         presetName: includePreset ? profile.preset : undefined,
@@ -182,6 +185,9 @@ export class ConnectionManagerRequestService {
                         api_type: selectedApiMap.type,
                         api_server: profile['api-url'],
                         secret_id: profile['secret-id'],
+                        ...(profile.api === 'openrouter-text' && !profile.exclude?.includes('openrouter-providers')
+                            ? { provider: profile['openrouter-providers'] ?? [] }
+                            : {}),
                         ...overridePayload,
                     }, {
                         instructName: includeInstruct ? profile.instruct : undefined,
