@@ -2023,7 +2023,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                 </div>
                 <div style="text-align: center; width: 100%; margin-bottom: 2px; flex-shrink: 0;">
                     <div class="rt-empty-icon rt-onboarding-crest">
-                        <img class="rt-onboarding-crest-logo" src="/img/multihog-192.png" alt="Multihog" width="56" height="56">
+                        <img class="rt-onboarding-crest-logo" src="/img/multihog-192.png" alt="Multihog" width="112" height="112">
                     </div>
                     <div style="font-size: 16px; font-weight: bold; color: var(--rt-text);">Multihog D&D Framework</div>
                     <div style="margin: 8px auto 0; max-width: 520px; color: var(--rt-text-muted); font-size: 0.9em; line-height: 1.4;">Welcome to Multihog D&D Framework! For the latest additions, read the dev blogs in <a href="https://github.com/MultihogAurelius/MultihogDnDFramework-Standalone/discussions" target="_blank" rel="noopener noreferrer" style="color: var(--rt-accent);">GitHub Discussions</a>.</div>

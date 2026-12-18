@@ -2316,8 +2316,8 @@
 .rt-whatsnew-indicator[hidden] { display: none; }
 .rt-whatsnew-start:hover, .rt-whatsnew-indicator:hover { background: #403568; }
 .popup.rt-whatsnew-popup {
-    width: min(1200px, 94vw);
-    max-width: 94vw;
+    width: min(840px, 65.8vw);
+    max-width: 65.8vw;
 }
 .rt-whatsnew-content { max-width: 1100px; margin: auto; overflow-wrap: anywhere; }
 .rt-whatsnew-content img { display: block; width: auto; max-width: 100%; height: auto; margin: 12px auto; }
@@ -2367,8 +2367,8 @@
 }
 
 .rt-onboarding-crest-logo {
-    width: 56px;
-    height: 56px;
+    width: 112px;
+    height: 112px;
     object-fit: contain;
     filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.45));
 }
