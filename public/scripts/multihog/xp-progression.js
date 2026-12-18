@@ -26,11 +26,11 @@ export function normalizeXpForLevel(level, rawXp) {
     };
 }
 
-export function formatXpTablePromptBlock() {
+export function formatXpTablePromptBlock(title = 'Cumulative XP by level (XP_TABLE)') {
     const entries = XP_LEVEL_THRESHOLDS.map((xp, index) => `Level ${index + 1}: ${xp.toLocaleString('en-US')}`);
     const rows = [];
     for (let index = 0; index < entries.length; index += 5) {
         rows.push(entries.slice(index, index + 5).join(' | '));
     }
-    return `Cumulative XP by level (XP_TABLE)\n${rows.join('\n')}`;
+    return `${title}\n${rows.join('\n')}`;
 }

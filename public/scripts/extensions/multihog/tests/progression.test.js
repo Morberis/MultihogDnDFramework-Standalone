@@ -1,6 +1,7 @@
 import showdown from 'showdown';
 import { guidance, guidanceText } from '../../../multihog/progression-guidance.js';
 import { applyLevelUpMemoSections } from '../../../multihog/level-up-contract.js';
+import { buildModulesInstructionText } from '../../../multihog/module-prompt.js';
 import { allocateAwards, formatAwards, stripAwards } from '../../../multihog/xp-awards.js';
 import { memoActors, reconcileMemoActorBindings } from '../../../../../src/multihog/memo-actors.js';
 import { it, expect } from 'vitest';
@@ -51,6 +52,25 @@ it('renders XP amount, recipient and reason through chat Markdown', () => {
     expect(markdown.makeHtml(formatAwards('[XP:PARTY:150|Found <b>the vault</b>]')))
         .toContain('<strong>+150 XP for the party</strong> — Found &#60;b&#62;the vault&#60;&#47;b&#62;');
     expect(formatAwards('[XP:PARTY:0|No award]')).toBe('[XP:PARTY:0|No award]');
+});
+
+it('matches a unique companion name and requires a qualifier when active names collide', () => {
+    const ranger = { id: 'a', label: 'Elara (Ranger)' };
+    const cleric = { id: 'b', label: 'Elara (Cleric)' };
+    const award = '[XP:Elara:50|Found the vault]';
+    expect(allocateAwards(award, [ranger, { ...cleric, benched: true }])[0].grants).toEqual({ a: 50 });
+    expect(allocateAwards(award, [ranger, cleric])).toEqual([]);
+    expect(allocateAwards(award, [ranger, { id: 'player', label: 'Elara', player: true }])).toEqual([]);
+    expect(allocateAwards('[XP:Elara (Cleric):50|Found the vault]', [ranger, cleric])[0].grants).toEqual({ b: 50 });
+});
+
+it('adds companion progression instructions to a saved party module prompt', () => {
+    const stockPrompts = { party: 'Keep my party fields.' };
+    const enabled = buildModulesInstructionText({ stockPrompts, modules: { party: true } });
+    expect(enabled).toContain('Keep my party fields.');
+    expect(enabled).toContain('Level: N | XP: current/next');
+    expect(enabled).toContain('Companion cumulative XP by level (PARTY_XP_TABLE)');
+    expect(buildModulesInstructionText({ stockPrompts, modules: { party: false } })).not.toContain('PARTY_XP_TABLE');
 });
 
 it('orders personal guidance first, opts out and returns to zero documents', () => {

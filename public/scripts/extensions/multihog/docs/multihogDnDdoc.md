@@ -427,7 +427,7 @@ Clock + last long rest. Format variants exist (12h/24h, Day N vs DD MMM YYYY). U
 
 #### `[XP]`
 
-The memo displays level and XP. The framework accounts for awards when the Narrator's completed response commits. The Narrator can award `[XP:PARTY:150|Found the vault]` or `[XP:Name:50|Picked the lock]` using the character's name as the Narrator sees it. Chat displays the award amount, recipient, and reason. Plain narration alone grants no XP. Unknown or ambiguous individual names cannot receive an award.
+The player’s `[XP]` block and each companion’s `Level: N | XP: current/next` line track cumulative XP. The companion’s progression bar appears on their expanded roster sheet. The framework accounts for awards when the Narrator's completed response commits. The Narrator can award `[XP:PARTY:150|Found the vault]` or `[XP:Elara:50|Picked the lock]`. Use a unique active name for individual awards. If two active companions share a name, use the full roster label, such as `Elara (Ranger)`, to identify one. Chat displays the award amount, recipient, and reason. Plain narration alone grants no XP.
 
 #### `[QUESTS]`
 

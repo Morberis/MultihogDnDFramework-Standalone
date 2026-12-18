@@ -2,6 +2,7 @@ import { computeXpBarPercentage } from '../../../constants.js';
 
 const XP_GAIN_HOLD_MS = 840;
 const XP_GAIN_TRICKLE_MS = 2640;
+const PLAYER_XP_ROW = '.rt-xp-row[data-xp-current][data-xp-max]:not([data-companion-xp])';
 
 /**
  * @typedef {{
@@ -50,7 +51,7 @@ export function formatAnimatedXpValue(current, max, showAsPercentage, level = ''
 
 /** @param {Element|null} container */
 function readXpSnapshot(container) {
-    const row = container?.querySelector?.('.rt-xp-row[data-xp-current][data-xp-max]');
+    const row = container?.querySelector?.(PLAYER_XP_ROW);
     if (!(row instanceof HTMLElement)) return null;
 
     // During an active animation the memo-backed value is already final, while
@@ -100,7 +101,7 @@ export function playXpGainAnimation(container, captured, contextKey) {
         : null;
     if (!transition || !next || !captured.previous) return;
 
-    const row = container.querySelector('.rt-xp-row[data-xp-current][data-xp-max]');
+    const row = container.querySelector(PLAYER_XP_ROW);
     const bar = row?.querySelector('.rt-xp-bar');
     const currentLabel = row?.querySelector('.rt-xp-current');
     if (!(row instanceof HTMLElement) || !(bar instanceof HTMLElement) || !(currentLabel instanceof HTMLElement)) return;

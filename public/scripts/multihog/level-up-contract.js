@@ -48,7 +48,11 @@ export function extractMemoSection(memo, tag) {
  */
 export function parseXpBlock(memo) {
     const body = extractMemoSection(memo, 'XP');
-    if (!body) return null;
+    return body ? parseXpProgression(body) : null;
+}
+
+/** Parse progression fields from a memo block or an individual sheet. */
+export function parseXpProgression(body) {
     const lines = body.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
     for (const line of lines) {
         const totalMatch = line.match(/Total:\s*([\d,]+)\s*\/\s*([\d,]+)\s*XP\s*\(\s*Level\s*(\d+)\s*\)/i);

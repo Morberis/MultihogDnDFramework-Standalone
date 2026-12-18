@@ -184,6 +184,19 @@ describe('server-owned Level-Up Agent pipeline', () => {
         expect(chats.getChat(chat.chatId).messages.at(-1).mes).toBe(narration);
     });
 
+    test('credits a named companion by bare name and queues only that companion', async () => {
+        await finalizeTrackerTurn(
+            '[CHARACTER]Alden: 20/20 HP[/CHARACTER]\n[XP]Level: 3 | XP: 900/2700[/XP]\n'
+                + '[PARTY]Elara (Ranger): 26/45 HP\nLevel: 3 | XP: 2650/2700\nKael (Fighter): 40/40 HP\nLevel: 3 | XP: 900/2700[/PARTY]',
+            '[PARTY]Elara (Ranger): 25/45 HP\nLevel: 3 | XP: 2800/2700\nKael (Fighter): 40/40 HP\nLevel: 3 | XP: 900/2700[/PARTY]',
+            '[XP:Elara:50|Found the vault]',
+        );
+        const { value } = multihog.getComponent('campaign', chat.chatId, 'tracker');
+        expect(value.currentMemo).toContain('Elara (Ranger): 25/45 HP\nLevel: 3 | XP: 2700/2700');
+        expect(value.currentMemo).toContain('Kael (Fighter): 40/40 HP\nLevel: 3 | XP: 900/2700');
+        expect(value.progressionQueue).toMatchObject([{ label: 'Elara (Ranger)', newLevel: 4, currentXp: 2700 }]);
+    });
+
     test('swiping away and returning restores XP and original dice after reopening', async () => {
         const chatId = chat.chatId;
         multihog.commitComponent({ scope: 'campaign', scopeId: chatId, component: 'campaign-config',

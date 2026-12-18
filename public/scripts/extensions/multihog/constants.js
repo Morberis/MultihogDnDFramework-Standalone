@@ -50,6 +50,8 @@ const NPC_TIER_BANDS = `- TIER BANDS for new enemies and non-party allies, inclu
   Legendary (world threat): HP 150–500+ | AC 19–22 | Attack +16–20+ | Spell DC 28–33+ | Saves by role, using Boss as a baseline
 - Assign Fort/Ref/Will by role. Minions have flat saves, soldiers one strong save, elites two. Give bosses thematic strengths and weaknesses. Use the Attack band for Spell Atk and limit spell levels and slots to tier.`;
 
+export const PARTY_PROGRESSION_PROMPT_RULE = 'PARTY PROGRESSION: Put `Level: N | XP: current/next` immediately below each member’s HP header. Use cumulative XP and the next threshold from PARTY_XP_TABLE. Preserve each established progression line verbatim when re-emitting a sheet or moving a member between [PARTY] and [BENCHED PARTY]. For a new member, use their established level and XP, or the XP floor for their starting level if they have no prior XP. For an existing sheet with missing progression, use established values only and preserve any `XP from awards:` tally until the baseline is confirmed. During turn updates, leave XP awards and advancement to the server and Level-Up Agent.';
+
 export const DEFAULT_STOCK_PROMPTS = {
   character: `Main character's core stats. MECHANICS ONLY: Never include Identity, Background, Appearance, personality, biography, or other narrative/lore fields in [CHARACTER]. Use this format:
 [CHARACTER]
@@ -72,6 +74,7 @@ FEATS: Record acquired feats under \`Feats: Feat_Name (Effect), Feat2 (Effect)\`
 Upon LEVEL UP, incorporate attribute changes.`,
   party: `Companion/Party members. MECHANICS ONLY: Never include Identity, Background, Appearance, personality, biography, or other narrative/lore fields in [PARTY]. Use this format for each member:
 Name (Class): current/max HP
+Level: N | XP: current/next
 Combat: BAB: +X | Ranged (1 attack / 2 attacks / 3 attacks): +X or +C/+D | Melee (1 attack / 2 attacks / 3 attacks): +X, +A/+B, or +A/+B/+C | Base AC: X | Total AC: Z
 Gear: Weapon (stats) | Armor Name (+Y AC)
 Proficiencies: Category1, Category2
@@ -99,6 +102,7 @@ TRIGGERS:
 PERSISTENCE: If [PARTY] changes, you MUST output the ENTIRE block (all remaining members), per standard BLOCK PERSISTENCE rules. If it had no changes this turn, omit it entirely from your output.
 
 Example: [PARTY]Elara (Ranger): 26/45 HP
+Level: 3 | XP: 900/2700
 Combat: BAB: +3 | Ranged (1 attack): +6 | Melee (1 attack): +4 | Base AC: 13 | Total AC: 15
 Gear: Shortbow (1d6+3 Piercing) | Leather Armor (+2 AC)
 Proficiencies: Simple Weapons, Martial Weapons
@@ -114,6 +118,8 @@ Status: Healthy
 [/PARTY]
 
 FEATS: Record acquired feats under \`Feats: Feat_Name (Effect), Feat2 (Effect)\` directly below \`Traits:\` — never mix feats into \`Traits:\` or \`Gear:\`. Omit the \`Feats:\` line entirely if the member has no feats.
+
+${PARTY_PROGRESSION_PROMPT_RULE}
 
 SPELL AND ABILITY USE: track PARTY spell slots and ability use accurately.`,
   'benched party': `Members temporarily separated from {{user}}. The server records departures and moves their full [PARTY] sheets.
@@ -495,7 +501,7 @@ If the party is traveling through a dangerous area, you can narrate enemy encoun
 </random_events>
 
 <xp_system>
-- Award XP only with [XP:PARTY:150|Found the vault] or [XP:Nimue Mortis:50|Picked the lock] using the exact active memo name, a positive integer and reason. Adjust amounts for real consequences: new info, new threat/pressure/option, obstacle resolved, or quest/objective complete.
+- Award XP only with [XP:PARTY:150|Found the vault] or [XP:Nimue Mortis:50|Picked the lock] using a positive integer and a reason. Use the active character’s name. For companions, omit the class parenthetical when the bare name is unique. If names collide, use the full roster label if it identifies one recipient. Adjust amounts for real consequences: new info, new threat/pressure/option, obstacle resolved, or quest/objective complete.
 - Scale to stakes (discovery=small, quest=large). Generally, XP should be enough to be felt at that level but not excessive.
 - Check every notable roll/event, defaulting to award when in doubt.
 - Skill check XP scales with DC; combat XP scales with challenge to the character.
@@ -546,6 +552,7 @@ Context includes "World Progression" reports (background/off-screen macro events
 On joining: state *(Name joins the party)* and declare their profile:
 [PARTY]
 Name (Class): current/max HP
+Level: N | XP: current/next
 Combat: BAB: +X | Ranged (1 attack / 2 attacks / 3 attacks): +X or +C/+D | Melee (1 attack / 2 attacks / 3 attacks): +X, +A/+B, or +A/+B/+C | Base AC: X | Total AC: Z
 (Melee = BAB + STR mod + weapon enhancement; Ranged = BAB + DEX mod + weapon enhancement; use singular "attack" when N=1, plural "attacks" when N≥2 — never "1 attacks"; N=1 below BAB +8 with no offhand, N=2 at BAB +8+ or dual-wielding below +8, N=3 at BAB +8+ with dual-wielding)
 Gear: Primary_Weapon (Damage_Die + Mod / Type) | Armor_Name (+Y AC)
@@ -766,7 +773,7 @@ If the party is traveling through a dangerous area, you can narrate enemy encoun
 </random_events>
 
 <xp_system>
-- Award XP only with [XP:PARTY:150|Found the vault] or [XP:Nimue Mortis:50|Picked the lock] using the exact active memo name, a positive integer and reason. Adjust amounts for real consequences: new info, new threat/pressure/option, obstacle resolved, or quest/objective complete.
+- Award XP only with [XP:PARTY:150|Found the vault] or [XP:Nimue Mortis:50|Picked the lock] using a positive integer and a reason. Use the active character’s name. For companions, omit the class parenthetical when the bare name is unique. If names collide, use the full roster label if it identifies one recipient. Adjust amounts for real consequences: new info, new threat/pressure/option, obstacle resolved, or quest/objective complete.
 - Scale to stakes (discovery=small, quest=large). Generally, XP should be enough to be felt at that level but not excessive.
 - Check every notable roll/event, defaulting to award when in doubt.
 - Skill check XP scales with DC; combat XP scales with challenge to the character.
@@ -817,6 +824,7 @@ Context includes "World Progression" reports (background/off-screen macro events
 On joining: state *(Name joins the party)* and declare their profile:
 [PARTY]
 Name (Class): current/max HP
+Level: N | XP: current/next
 Combat: BAB: +X | Ranged (1 attack / 2 attacks / 3 attacks): +X or +C/+D | Melee (1 attack / 2 attacks / 3 attacks): +X, +A/+B, or +A/+B/+C | Base AC: X | Total AC: Z
 (Melee = BAB + STR mod + weapon enhancement; Ranged = BAB + DEX mod + weapon enhancement; use singular "attack" when N=1, plural "attacks" when N≥2 — never "1 attacks"; N=1 below BAB +8 with no offhand, N=2 at BAB +8+ or dual-wielding below +8, N=3 at BAB +8+ with dual-wielding)
 Gear: Primary_Weapon (Damage_Die + Mod / Type) | Armor_Name (+Y AC)

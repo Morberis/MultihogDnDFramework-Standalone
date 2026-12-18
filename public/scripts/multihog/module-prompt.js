@@ -1,15 +1,16 @@
 import { normalizeCalendarDates } from './calendar-date.js';
-import { DEFAULT_STOCK_PROMPTS, resolveCombatPrompt, resolveTimePromptKey } from '../extensions/multihog/constants.js';
+import { DEFAULT_STOCK_PROMPTS, PARTY_PROGRESSION_PROMPT_RULE, resolveCombatPrompt, resolveTimePromptKey } from '../extensions/multihog/constants.js';
+import { formatXpTablePromptBlock } from './xp-progression.js';
 
 const DEFEATED_COMBATANTS_PROMPT_RULE = '- DEFEATED COMBATANTS: Mark defeated enemies as Status: Defeated. Do not omit them from the memo.';
 const COMBAT_SIDES_PROMPT_RULE = '- COMBAT SIDES: Group combatants under ENEMIES: and NON-PARTY ALLIES: headers, with enemies first. NON-PARTY ALLIES are allied combatants who are NOT listed in [PARTY]. Never put any [PARTY] member in [COMBAT]. Include both headers when non-party allies are present; otherwise include ENEMIES: only.';
 const ONE_COMBATANT_PER_ENTRY_PROMPT_RULE = '- ONE ENTRY PER COMBATANT (NEVER BUNDLE): Output a separate, individual stat block for every single enemy and non-party ally — NEVER bundle or group multiple creatures into one block (e.g., never "Goblin Raiders (4)", "Bandits 1–4", or "Info: each"). Give each individual creature its own named/numbered block with its own HP and status; identical numbered grunts may share a grouped entry on the Initiative/Turn Order: line (e.g. "Goblin Raiders (22)") while every stat block stays discrete.';
 
 export function buildModulesInstructionText(settings) {
-    let modulesText = "";
+    let modulesText = '';
     const promptsMap = settings.stockPrompts || DEFAULT_STOCK_PROMPTS;
 
-    modulesText += "### CORE MODULES\n";
+    modulesText += '### CORE MODULES\n';
     for (const [key, prompt] of Object.entries(promptsMap)) {
         // Never emit helper prompts as their own modules
         if (key === 'time_24h' || key === 'time_ddmmyy' || key === 'time_ddmmyy_24h') continue;
@@ -21,8 +22,11 @@ export function buildModulesInstructionText(settings) {
                 if (/Infer benching\/reunion from the narrative/i.test(p)) p = DEFAULT_STOCK_PROMPTS[key];
                 p = p.replace(/^(?:Bench ETAs:|The ETA must always be|ETA \[BENCH\] example:).*$/gim, '').trim();
             }
-            if (key === 'party') p = p.replace(/^\[PARTY\] is the active roster.*output \[BENCH\] only.*$/gim,
-                '[PARTY] is the active roster. The server records temporary departures before the State Tracker runs.');
+            if (key === 'party') {
+                p = p.replace(/^\[PARTY\] is the active roster.*output \[BENCH\] only.*$/gim,
+                    '[PARTY] is the active roster. The server records temporary departures before the State Tracker runs.');
+                if (!p.includes(PARTY_PROGRESSION_PROMPT_RULE)) p = `${p}\n${PARTY_PROGRESSION_PROMPT_RULE}`;
+            }
 
             // ── Dynamic prompt customization for Quests ──────────────────────
             if (key === 'quests') {
@@ -69,6 +73,10 @@ export function buildModulesInstructionText(settings) {
         }
     }
 
+    if (settings.modules.party && Object.hasOwn(promptsMap, 'party')) {
+        modulesText += `\n${formatXpTablePromptBlock('Companion cumulative XP by level (PARTY_XP_TABLE)')}\n`;
+    }
+
     // Only inject timing anchor on first turn of new campaign (before [TIME] block exists in memo).
     // Once the State Tracker has written the initial [TIME] block, it manages time itself.
     if (settings.initialDate && !settings.currentMemo?.match(/\[TIME\]/i)) {
@@ -77,7 +85,7 @@ export function buildModulesInstructionText(settings) {
 
     const enabledCustomFields = (settings.customFields || []).filter(f => f.enabled && f.tag);
     if (enabledCustomFields.length > 0) {
-        modulesText += "\n### CUSTOM MODULES\n";
+        modulesText += '\n### CUSTOM MODULES\n';
         enabledCustomFields.forEach(f => {
             const instruction = buildModuleFormatInstruction(f);
             if (instruction) {
@@ -91,5 +99,4 @@ export function buildModulesInstructionText(settings) {
 export function buildModuleFormatInstruction(field) {
     return field.prompt || '';
 }
-
 

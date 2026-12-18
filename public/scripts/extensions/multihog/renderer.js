@@ -1,6 +1,7 @@
 import { DEFAULT_CALENDAR_DATE, normalizeCalendarDate, normalizeCalendarDates } from '../../multihog/calendar-date.js';
 import { readRendererConfiguration, readOnboardingConfiguration, readRendererVisual, readRendererBenchEtas, getBarBackground, getBarShowAsPercentage, getBarAnimateChanges } from '../../multihog/renderer-state.js';
 import { formatInWorldTime } from '../../multihog/time-format.js';
+import { parseXpProgression } from '../../multihog/level-up-contract.js';
 import { lookupCustomPortraitSrc } from './portrait-storage.js';
 import { findMemoActorId } from '../../multihog/memo-actor-identity.js';
 import { escapeHtml, decodeHtml, highlightParens, highlightNumbers, parseInWorldTime, isRestTimeUnset, formatTimeDiff, isArchivedQuestStatus, questHasEffectiveDeadline, isEmergentQuest, getQuestMood } from './memo-processor.js';
@@ -210,9 +211,9 @@ export { getTimeOfDayInfo, renderDayNightBadge } from './src/features/day-night.
                     const dispCur = showAsPct ? Math.round(pct) : xm[1];
                     const dispMax = showAsPct ? 100 : xm[2];
 
-                    return `<div class="rt-entity-sub-line rt-xp-row" data-xp-current="${cur}" data-xp-max="${max}" data-xp-level="${level}" data-xp-show-percentage="${showAsPct}" style="gap:6px;">
+                    return `<div class="rt-entity-sub-line rt-xp-row"${options.companion ? ' data-companion-xp' : ''} data-xp-current="${cur}" data-xp-max="${max}" data-xp-level="${level}" data-xp-show-percentage="${showAsPct}" style="gap:6px;">
                         ${labelHtml}
-                        <div class="rt-xp-bar-wrap"${recolorData} style="flex:1; height:12px;">
+                        <div class="rt-xp-bar-wrap"${recolorData} role="progressbar" aria-label="XP progress" aria-valuenow="${Math.round(pct)}" style="flex:1; height:12px;">
                             <div class="rt-xp-bar" style="width:${pct.toFixed(1)}%; background:${barBg};"></div>
                         </div>
                         <span style="font-size:0.82em; opacity:0.85; white-space:nowrap;">${levelStr}<span class="rt-xp-current">${dispCur}</span>/<span class="rt-xp-max">${dispMax}</span></span>
@@ -846,6 +847,15 @@ export { getTimeOfDayInfo, renderDayNightBadge } from './src/features/day-night.
 
         const ll = line.toLowerCase();
         const colonIdx = line.indexOf(':');
+
+        if ((tag === 'PARTY' || tag === 'BENCHED PARTY') && /^(?:Level\b|Total:|XP:)/i.test(line)) {
+            const progression = parseXpProgression(line);
+            if (progression) {
+                const { level, currentXp, xpThreshold } = progression;
+                const value = `XP: ${currentXp.toLocaleString('en-US')}/${xpThreshold.toLocaleString('en-US')} (Level ${level})`;
+                return renderSubFieldByRule({ renderType: 'xp_bar' }, value, `PARTY:${entityName}:XP`, { companion: true });
+            }
+        }
 
         // 2. Try known stock keywords
         for (const [key, ruleType] of Object.entries(STOCK_FIELD_RULES)) {

@@ -8,7 +8,7 @@ vi.mock('../portrait-storage.js', () => ({
     lookupCustomPortraitSrc: () => '',
 }));
 
-import { loadPartyCompact, renderMemoAsCards, saveBenchedExpanded, savePartyCompact } from '../renderer.js';
+import { blockToItems, loadPartyCompact, renderMemoAsCards, saveBenchedExpanded, savePartyCompact } from '../renderer.js';
 
 const PARTY_MEMO = `[PARTY]
 Elara (Ranger): 26/45 HP | AC: 15
@@ -32,6 +32,20 @@ beforeEach(() => {
 });
 
 describe('PARTY compact mode', () => {
+    it('renders cumulative XP independently for active and benched sheets', () => {
+        const content = 'Elara (Ranger): 26/45 HP\nLevel: 3 | XP: 1,800/2,700\n'
+            + 'Kael: 40/40 HP\nTotal: 125 / 300 XP (Level 1)\n\nPerrin: 10/13 HP\nXP from awards: 50';
+        for (const tag of ['PARTY', 'BENCHED PARTY']) {
+            const [elara, kael, perrin] = blockToItems(tag, content);
+            expect(elara).toContain('data-companion-xp data-xp-current="1800" data-xp-max="2700" data-xp-level="3"');
+            expect(elara).toContain('width:50.0%');
+            expect(kael).toContain('data-companion-xp data-xp-current="125" data-xp-max="300" data-xp-level="1"');
+            expect(kael).toContain('width:41.7%');
+            expect(perrin).toContain('XP from awards:');
+            expect(perrin).not.toContain('data-companion-xp');
+        }
+    });
+
     it('renders SPELLS when the first level follows an inline Spells: label', () => {
         const memo = `[SPELLS]
 Cantrips: Chill Touch, Eldritch Blast

@@ -36,8 +36,12 @@ export function allocateAwards(text, roster, mode = 'shared', previous = []) {
             continue;
         }
         const party = name === 'party';
-        const recipients = roster.filter(actor => !actor.benched && (party
-            ? mode !== 'player-only' || actor.player : actorName(actor.label) === name));
+        const recipients = roster.filter(actor => {
+            if (actor.benched) return false;
+            if (party) return mode !== 'player-only' || actor.player;
+            const label = actorName(actor.label);
+            return label === name || (!actor.player && label.replace(/\s+\([^()]+\)$/, '') === name);
+        });
         if (!recipients.length || (!party && recipients.length !== 1)) continue;
         const grants = {};
         for (const actor of recipients) {

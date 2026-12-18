@@ -119,7 +119,7 @@ If the party is traveling through a dangerous area, you can narrate enemy encoun
 </random_events>
 
 <xp_system>
-- Award XP only with [XP:PARTY:150|Found the vault] or [XP:Nimue Mortis:50|Picked the lock] using the exact active memo name, a positive integer and reason. Adjust amounts for real consequences: new info, new threat/pressure/option, obstacle resolved, or quest/objective complete.
+- Award XP only with [XP:PARTY:150|Found the vault] or [XP:Nimue Mortis:50|Picked the lock] using a positive integer and a reason. Use the active character’s name. For companions, omit the class parenthetical when the bare name is unique. If names collide, use the full roster label if it identifies one recipient. Adjust amounts for real consequences: new info, new threat/pressure/option, obstacle resolved, or quest/objective complete.
 - Scale to stakes (discovery=small, quest=large). Generally, XP should be enough to be felt at that level but not excessive.
 - Check every notable roll/event, defaulting to award when in doubt.
 - Skill check XP scales with DC; combat XP scales with challenge to the character.
@@ -170,6 +170,7 @@ Context includes "World Progression" reports (background/off-screen macro events
 On joining: state *(Name joins the party)* and declare their profile:
 [PARTY]
 Name (Class): current/max HP
+Level: N | XP: current/next
 Combat: BAB: +X | Ranged (1 attack / 2 attacks / 3 attacks): +X or +C/+D | Melee (1 attack / 2 attacks / 3 attacks): +X, +A/+B, or +A/+B/+C | Base AC: X | Total AC: Z
 (Melee = BAB + STR mod + weapon enhancement; Ranged = BAB + DEX mod + weapon enhancement; use singular "attack" when N=1, plural "attacks" when N≥2 — never "1 attacks"; N=1 below BAB +8 with no offhand, N=2 at BAB +8+ or dual-wielding below +8, N=3 at BAB +8+ with dual-wielding)
 Gear: Primary_Weapon (Damage_Die + Mod / Type) | Armor_Name (+Y AC)
