@@ -61,6 +61,7 @@ export function resolveToolDisplayName(name, promptSnapshot = null) {
     }
     if (name === 'RollTheDiceD100') return 'Dice Roll d100 (with DC)';
     if (name === 'CreateAreaMap') return 'Map Architect';
+    if (name === 'start_combat') return 'Start Combat';
     return String(name || '');
 }
 

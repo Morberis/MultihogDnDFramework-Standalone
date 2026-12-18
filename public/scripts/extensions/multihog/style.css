@@ -12506,4 +12506,7 @@ dialog.popup.rt-help-popup {
 .rt-pending-levelup-spinner { flex: 0 0 auto; display: inline-flex; align-items: center; color: #f6c453; }
 .rt-pending-levelup-spinner[hidden] { display: none !important; }
 .rt-pending-levelup-text { flex: 1 1 220px; min-width: 0; font-weight: 600; }
+.rt-combat-init-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; margin-bottom: 6px; border-radius: 6px; border: 1px solid rgba(239, 68, 68, 0.6); background: rgba(239, 68, 68, 0.14); font-size: 0.85em; transition: border-color 150ms ease, background-color 150ms ease; }
+.rt-combat-init-spinner { flex: 0 0 auto; display: inline-flex; align-items: center; color: #f87171; }
+.rt-combat-init-text { flex: 1 1 220px; min-width: 0; font-weight: 600; }
 .mes_text .rt-levelup-choices.is-resolved button { opacity: 0.58; cursor: default; }

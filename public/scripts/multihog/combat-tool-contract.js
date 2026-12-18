@@ -1,0 +1,406 @@
+import { isCombatMemoActive } from './combat-state.js';
+import { secureRollDie } from './dice-engine.js';
+import { isResolvedCombatantStatusLine, parseCombatants } from '../extensions/multihog/src/state/combat-persistence.js';
+
+export const START_COMBAT_TOOL_NAME = 'start_combat';
+
+export const START_COMBAT_ANTI_STUTTER_DIRECTIVE = 'Combat initialized (Round 1). Do not repeat prior narration. Resolve actions for any combatants ahead of the player in initiative order using these authoritative stats, then present updated CYOA options for the player\'s turn.';
+
+export const START_COMBAT_TOOL = Object.freeze({
+    type: 'function',
+    function: {
+        name: START_COMBAT_TOOL_NAME,
+        description: 'Initialize combat when hostilities break out. Pass only the rough enemy/ally cast and concise tactical context; the Combat Initializer generates authoritative stat blocks and rolls deterministic initiative.',
+        parameters: {
+            type: 'object',
+            properties: {
+                enemies: {
+                    type: 'array',
+                    items: { type: 'string' },
+                    description: 'Rough list of enemy groups/individuals with counts (e.g. ["6 Goblin Raiders", "1 Goblin Archer"]).',
+                },
+                allies: {
+                    type: 'array',
+                    items: { type: 'string' },
+                    description: 'Optional rough list of non-party allied combatants (e.g. ["Sergeant Vey", "Animated Skeleton"]). Omit [PARTY] members.',
+                },
+                context: {
+                    type: 'string',
+                    description: 'Concise 1-2 sentence tactical setup, expected enemy tier, and environment.',
+                },
+            },
+            required: ['enemies', 'context'],
+            additionalProperties: false,
+        },
+    },
+});
+
+const WORD_NUMBER_SUFFIX = '(?:One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Eleven|Twelve)';
+const ROMAN_SUFFIX = '(?:I|II|III|IV|V|VI|VII|VIII|IX|X)';
+const TRAILING_UNIT_INDEX_RX = new RegExp(`^(.+?)\\s+(?:#?\\d+|${WORD_NUMBER_SUFFIX}|${ROMAN_SUFFIX}|[A-Z])$`);
+const BUNDLED_COUNT_RX = /\(\s*(?:x|×)?\s*[2-9]\d*\s*\)|\b(?:x|×)\s*[2-9]\d*\b/i;
+const BUNDLED_RANGE_RX = /\b\d+\s*[-–—]\s*\d+\b|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:[-–—]|\bto\b)\s*(?:two|three|four|five|six|seven|eight|nine|ten)\b/i;
+const LEADING_COUNT_RX = /^[2-9]\d*\s+\S+/;
+const EACH_LINE_RX = /^(?:Info\s*:\s*)?each\b|\bper\s+(?:creature|enemy|raider|goblin|combatant|ally)\b/i;
+const HP_LINE_RX = /^[-*]?\s*(.+?):\s*([+-]?[\d,]+|\?+)(?:\/([\d,]+|\?+))?\s*HP\b/i;
+const REF_SAVE_RX = /\bRef(?:lex)?\s*[:=]?\s*([+-]?\d+)\b/i;
+const DEX_MOD_RX = /\bDEX\s*\d+\s*\(([+-]?\d+)\)/i;
+const STRUCTURED_SPELLS_LINE_RX = /^Spells\s*:\s*(.+)$/i;
+const STRUCTURED_SPELLS_BODY_RX = /^(?:Cantrips\s*:|Level\s+\d+\s*\(\s*\d+\s*\/\s*\d+\s*\)\s*:)/i;
+
+/** Expose `start_combat` only when combat is enabled and not currently active. */
+export function buildStartCombatToolDefinition(settings = {}) {
+    if (settings.enabled === false || settings.paused) return null;
+    if (settings.modules?.combat === false) return null;
+    if (isCombatMemoActive(settings.currentMemo)) return null;
+    return START_COMBAT_TOOL;
+}
+
+function validateStringList(raw, fieldName, { required = false } = {}) {
+    if (raw === undefined) {
+        if (required) return { ok: false, error: `${fieldName} must be a non-empty array of strings.` };
+        return { ok: true, value: [] };
+    }
+    if (!Array.isArray(raw)) return { ok: false, error: `${fieldName} must be an array of strings.` };
+    if (required && raw.length === 0) return { ok: false, error: `${fieldName} must include at least one entry.` };
+    if (raw.length > 32) return { ok: false, error: `${fieldName} cannot exceed 32 entries.` };
+    const cleaned = [];
+    for (const item of raw) {
+        if (typeof item !== 'string') return { ok: false, error: `Every item in ${fieldName} must be a string.` };
+        const trimmed = item.trim();
+        if (!trimmed) return { ok: false, error: `${fieldName} entries cannot be blank.` };
+        if (trimmed.length > 256) return { ok: false, error: `${fieldName} entries must be at most 256 characters.` };
+        cleaned.push(trimmed);
+    }
+    return { ok: true, value: cleaned };
+}
+
+/** Validate and normalize arguments passed to `start_combat` by the Narrator. */
+export function validateStartCombatArgs(rawArgs) {
+    if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
+        return { ok: false, error: 'start_combat requires an object with enemies and context.' };
+    }
+    const enemies = validateStringList(rawArgs.enemies, 'enemies', { required: true });
+    if (!enemies.ok) return enemies;
+    const allies = validateStringList(rawArgs.allies, 'allies', { required: false });
+    if (!allies.ok) return allies;
+    if (typeof rawArgs.context !== 'string' || !rawArgs.context.trim()) {
+        return { ok: false, error: 'context must be a non-empty string.' };
+    }
+    const context = rawArgs.context.trim();
+    if (context.length > 2000) {
+        return { ok: false, error: 'context must be at most 2000 characters.' };
+    }
+    return {
+        ok: true,
+        value: {
+            enemies: enemies.value,
+            allies: allies.value,
+            context,
+        },
+    };
+}
+
+function cleanActorHeaderName(rawName) {
+    return String(rawName || '')
+        .replace(/^[-*]\s*/, '')
+        .replace(/\s*\([^)]*\)\s*$/, '')
+        .trim();
+}
+
+function parseRefOrDexMod(lines) {
+    for (const line of lines) {
+        if (/^Saves\s*:/i.test(line)) {
+            const ref = line.match(REF_SAVE_RX);
+            if (ref) return Number.parseInt(ref[1], 10);
+        }
+    }
+    for (const line of lines) {
+        if (/^Attr\s*:/i.test(line)) {
+            const dex = line.match(DEX_MOD_RX);
+            if (dex) return Number.parseInt(dex[1], 10);
+        }
+    }
+    return 0;
+}
+
+function parseParticipantBlocks(blockText) {
+    const blocks = [];
+    let current = null;
+    for (const rawLine of String(blockText || '').split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        const hpMatch = line.match(HP_LINE_RX);
+        if (hpMatch) {
+            current = { name: cleanActorHeaderName(hpMatch[1]), lines: [line] };
+            blocks.push(current);
+        } else if (current) {
+            current.lines.push(line);
+        }
+    }
+    return blocks;
+}
+
+/** Extract PC and active `[PARTY]` initiative participants from the committed tracker memo. */
+export function parseParticipantInitiativesFromMemo(memo, fallbackPlayerName = '') {
+    const source = String(memo || '');
+    const charMatch = source.match(/\[CHARACTER\]([\s\S]*?)\[\/CHARACTER\]/i);
+    const charBlocks = charMatch ? parseParticipantBlocks(charMatch[1]) : [];
+    const charBlock = charBlocks[0] || null;
+    const playerName = charBlock?.name || String(fallbackPlayerName || '').trim() || 'Player';
+    const player = {
+        name: playerName,
+        mod: charBlock ? parseRefOrDexMod(charBlock.lines) : 0,
+        role: 'player',
+    };
+
+    const partyMatch = source.match(/\[PARTY\]([\s\S]*?)\[\/PARTY\]/i);
+    const partyBlocks = partyMatch ? parseParticipantBlocks(partyMatch[1]) : [];
+    const party = [];
+    for (const block of partyBlocks) {
+        if (!block.name) continue;
+        if (block.name.toLowerCase() === player.name.toLowerCase()) continue;
+        if (block.lines.some(isResolvedCombatantStatusLine)) continue;
+        party.push({
+            name: block.name,
+            mod: parseRefOrDexMod(block.lines),
+            role: 'party',
+        });
+    }
+
+    return {
+        player,
+        party,
+        all: [player, ...party],
+    };
+}
+
+/** Extract the inner body of `[COMBAT]...[/COMBAT]`. */
+export function extractCombatBlock(rawText) {
+    const match = String(rawText || '').match(/\[COMBAT\]([\s\S]*?)\[\/COMBAT\]/i);
+    return match ? match[1].trim() : null;
+}
+
+function parseHpNumbers(line) {
+    const match = String(line || '').trim().match(HP_LINE_RX);
+    if (!match) return null;
+    const currentStr = String(match[2] || '').replace(/,/g, '');
+    const maxStr = match[3] ? String(match[3]).replace(/,/g, '') : currentStr;
+    if (!/^[+-]?\d+$/.test(currentStr) || !/^\d+$/.test(maxStr)) return null;
+    const current = Number.parseInt(currentStr, 10);
+    const max = Number.parseInt(maxStr, 10);
+    if (!Number.isFinite(current) || !Number.isFinite(max) || max <= 0 || current < 0) return null;
+    return { current, max };
+}
+
+/** Parse and validate the Combat Initializer's `[COMBAT]...[/COMBAT]` output. */
+export function validateInitializedCombatBlock(rawText, { partyNames = [] } = {}) {
+    const body = extractCombatBlock(rawText);
+    if (!body || /^END_COMBAT$/i.test(body)) {
+        return { ok: false, error: 'Output must contain a non-empty [COMBAT]...[/COMBAT] block.' };
+    }
+
+    const entities = parseCombatants(body);
+    if (!entities.length) {
+        return { ok: false, error: 'No valid combatant stat blocks were found inside [COMBAT].' };
+    }
+    if (!entities.some(entity => entity.side === 'enemies')) {
+        return { ok: false, error: '[COMBAT] must include at least one enemy under ENEMIES:.' };
+    }
+
+    const partySet = new Set((partyNames || []).map(name => cleanActorHeaderName(name).toLowerCase()).filter(Boolean));
+    const seenNames = new Set();
+    const enriched = [];
+
+    for (const entity of entities) {
+        const name = String(entity.name || '').trim();
+        const lower = name.toLowerCase();
+        if (!name) {
+            return { ok: false, error: 'Every combatant must have a non-empty name.' };
+        }
+        if (seenNames.has(lower)) {
+            return { ok: false, error: `Duplicate combatant "${name}". Each individual combatant must have a unique numbered or named entry.` };
+        }
+        seenNames.add(lower);
+
+        if (entity.side === 'allies' && (partySet.has(lower) || partySet.has(cleanActorHeaderName(name).toLowerCase()))) {
+            return { ok: false, error: `[PARTY] member "${name}" must not appear under NON-PARTY ALLIES:.` };
+        }
+
+        if (BUNDLED_COUNT_RX.test(name) || BUNDLED_RANGE_RX.test(name) || LEADING_COUNT_RX.test(name)) {
+            return { ok: false, error: `Bundled combatant entry "${name}" is forbidden. Emit one separate stat block per individual creature.` };
+        }
+
+        if (entity.lines.some(line => EACH_LINE_RX.test(line.trim()))) {
+            return { ok: false, error: `Combatant "${name}" uses a bundled "each" multiplier line. Emit separate individual stat blocks instead.` };
+        }
+
+        if (!parseHpNumbers(entity.lines[0])) {
+            return { ok: false, error: `Combatant "${name}" must specify numeric current/max HP (e.g. "${name}: 18/18 HP").` };
+        }
+
+        if (!entity.lines.some(line => /^Att\/def\s*:/i.test(line))) {
+            return { ok: false, error: `Combatant "${name}" is missing an Att/def: line.` };
+        }
+
+        const savesLine = entity.lines.find(line => /^Saves\s*:/i.test(line));
+        const refMatch = savesLine?.match(REF_SAVE_RX);
+        if (!savesLine || !refMatch) {
+            return { ok: false, error: `Combatant "${name}" must include a Saves: line with a numeric Ref modifier (e.g. "Saves: Fort +2, Ref +4, Will +1").` };
+        }
+
+        if (!entity.lines.some(line => /^Status\s*:/i.test(line))) {
+            return { ok: false, error: `Combatant "${name}" is missing a Status: line.` };
+        }
+
+        for (const line of entity.lines) {
+            const spellsMatch = line.match(STRUCTURED_SPELLS_LINE_RX);
+            if (spellsMatch && !STRUCTURED_SPELLS_BODY_RX.test(spellsMatch[1].trim())) {
+                return { ok: false, error: `Combatant "${name}" has an unstructured Spells: line. Use "Cantrips: ..." and "Level N (avail/max): ...".` };
+            }
+        }
+
+        enriched.push({
+            ...entity,
+            refMod: Number.parseInt(refMatch[1], 10),
+        });
+    }
+
+    return { ok: true, entities: enriched };
+}
+
+export function stripTrailingUnitIndex(name) {
+    const match = String(name || '').trim().match(TRAILING_UNIT_INDEX_RX);
+    return match ? match[1].trim() : null;
+}
+
+function pluralizeGroupName(base) {
+    const trimmed = String(base || '').trim();
+    if (!trimmed) return trimmed;
+    if (/s$/i.test(trimmed)) return trimmed;
+    if (/[^aeiou]y$/i.test(trimmed)) return `${trimmed.slice(0, -1)}ies`;
+    if (/(?:ch|sh|x|z)$/i.test(trimmed)) return `${trimmed}es`;
+    return `${trimmed}s`;
+}
+
+const ROLE_PRIORITY = Object.freeze({
+    player: 0,
+    party: 1,
+    allies: 2,
+    enemies: 3,
+});
+
+/**
+ * Roll deterministic `1d20 + Ref` initiative for all combat participants.
+ * Identical numbered grunt types on the same side with identical Ref modifiers
+ * share a single group slot in the Initiative/Turn Order bar while keeping
+ * every combatant stat block discrete.
+ */
+export function rollCombatInitiative(entities, partyParticipants = [], { rollDie = secureRollDie } = {}) {
+    const slots = [];
+    for (const member of partyParticipants || []) {
+        const mod = Number.isFinite(Number(member?.mod)) ? Math.trunc(Number(member.mod)) : 0;
+        slots.push({
+            label: String(member?.name || 'Player').trim(),
+            mod,
+            role: member?.role === 'party' ? 'party' : 'player',
+            members: [String(member?.name || 'Player').trim()],
+        });
+    }
+
+    const gruntGroups = new Map();
+    const ungrouped = [];
+    for (const entity of entities || []) {
+        const base = stripTrailingUnitIndex(entity.name);
+        const mod = Number.isFinite(Number(entity.refMod)) ? Math.trunc(Number(entity.refMod)) : 0;
+        if (base) {
+            const key = `${entity.side}:${base.toLowerCase()}:${mod}`;
+            if (!gruntGroups.has(key)) gruntGroups.set(key, { base, side: entity.side, mod, entities: [] });
+            gruntGroups.get(key).entities.push(entity);
+        } else {
+            ungrouped.push(entity);
+        }
+    }
+
+    for (const group of gruntGroups.values()) {
+        if (group.entities.length >= 2) {
+            slots.push({
+                label: pluralizeGroupName(group.base),
+                mod: group.mod,
+                role: group.side === 'allies' ? 'allies' : 'enemies',
+                members: group.entities.map(entity => entity.name),
+            });
+        } else {
+            ungrouped.push(...group.entities);
+        }
+    }
+
+    for (const entity of ungrouped) {
+        const mod = Number.isFinite(Number(entity.refMod)) ? Math.trunc(Number(entity.refMod)) : 0;
+        slots.push({
+            label: entity.name,
+            mod,
+            role: entity.side === 'allies' ? 'allies' : 'enemies',
+            members: [entity.name],
+        });
+    }
+
+    const entries = slots.map(slot => {
+        const d20 = rollDie(20);
+        if (!Number.isInteger(d20) || d20 < 1 || d20 > 20) {
+            throw new RangeError('Invalid d20 initiative roll.');
+        }
+        return {
+            ...slot,
+            d20,
+            total: d20 + slot.mod,
+        };
+    });
+
+    entries.sort((a, b) => {
+        if (b.total !== a.total) return b.total - a.total;
+        if (b.mod !== a.mod) return b.mod - a.mod;
+        const roleDiff = (ROLE_PRIORITY[a.role] ?? 9) - (ROLE_PRIORITY[b.role] ?? 9);
+        if (roleDiff !== 0) return roleDiff;
+        return a.label.localeCompare(b.label);
+    });
+
+    const orderLine = `Initiative/Turn Order: ${entries.map(entry => `${entry.label} (${entry.total})`).join(' -> ')}`;
+    return { orderLine, entries };
+}
+
+/** Assemble the canonical `[COMBAT]...[/COMBAT]` block from validated entities and initiative order. */
+export function assembleCanonicalCombatBlock({ entities, orderLine, round = 1 }) {
+    const enemies = (entities || []).filter(entity => entity.side === 'enemies');
+    const allies = (entities || []).filter(entity => entity.side === 'allies');
+    const lines = [
+        '[COMBAT]',
+        `COMBAT ROUND ${round}`,
+        orderLine,
+        'ENEMIES:',
+        ...enemies.flatMap(entity => entity.lines),
+    ];
+    if (allies.length) {
+        lines.push('NON-PARTY ALLIES:', ...allies.flatMap(entity => entity.lines));
+    }
+    lines.push('[/COMBAT]');
+    return lines.join('\n');
+}
+
+function formatSignedMod(mod) {
+    return mod >= 0 ? `+${mod}` : `${mod}`;
+}
+
+/** Format the finalized `start_combat` tool response returned to the Narrator. */
+export function formatStartCombatToolResult({ combatBlock, entries }) {
+    const rollLines = (entries || [])
+        .map(entry => `- ${entry.label}: d20(${entry.d20}) + Ref(${formatSignedMod(entry.mod)}) = ${entry.total}`);
+    return [
+        combatBlock,
+        '',
+        'Initiative Rolls:',
+        ...rollLines,
+        '',
+        START_COMBAT_ANTI_STUTTER_DIRECTIVE,
+    ].join('\n');
+}

@@ -31,6 +31,7 @@ import { isSelectedVariantForChat, recordComponentEffect, recordLoreEffect } fro
 import { sanitizeScopeState, writeScopeStateWithinTransaction } from '../lorebooks/scope-state.js';
 import { composePromptContributions, mergeSnapshotSettings } from '../../public/scripts/multihog/prompt-snapshot.js';
 import { buildDiceToolDefinitions } from '../../public/scripts/multihog/dice-tool-contract.js';
+import { buildStartCombatToolDefinition } from '../../public/scripts/multihog/combat-tool-contract.js';
 import { loadPromptSources, resolveNarratorName } from './prompt-sources.js';
 import { capturePromptAttachments, capturePromptMedia } from './prompt-attachments.js';
 import { measurePromptSnapshot } from './prompt-accounting.js';
@@ -2761,7 +2762,10 @@ export class MultihogRepository {
                 const composed = composePromptContributions(snapshotDraft, { now });
                 snapshotDraft.contributions = composed.contributions;
                 snapshotDraft.rng = composed.rng;
-                snapshotDraft.diceTools = buildDiceToolDefinitions(resolvePromptSettings(composed.settings));
+                const resolvedSettings = resolvePromptSettings(composed.settings);
+                snapshotDraft.diceTools = buildDiceToolDefinitions(resolvedSettings);
+                const startCombatTool = buildStartCombatToolDefinition(resolvedSettings);
+                if (startCombatTool) snapshotDraft.startCombatTool = startCombatTool;
                 snapshotDraft.accounting = measurePromptSnapshot(snapshotDraft);
                 const promptSnapshot = { ...snapshotDraft, checksum: checksum(snapshotDraft) };
                 this.database.prepare(`UPDATE multihog_generation_runs SET prompt_snapshot_json = ?, updated_at = ?

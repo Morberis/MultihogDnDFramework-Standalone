@@ -179,7 +179,7 @@ Other: Elite Tier, Dual-Wielder
 Status: Healthy
 
 Rules:
-- ONE ENTRY PER COMBATANT (NEVER BUNDLE): Output a separate, individual stat block for every single enemy and non-party ally — NEVER bundle, group, or summarize multiple creatures into one block (e.g., NEVER write "Goblin Raiders Three–Six (4)", "Goblins (x3)", "Bandits 1–4", or "Info: each"). Give each individual creature its own named/numbered block (e.g., "Goblin Raider Three", "Goblin Raider Four") with its own HP, status, and stats, and list each one individually on the Initiative/Turn Order: line.
+- ONE ENTRY PER COMBATANT (NEVER BUNDLE): Output a separate, individual stat block for every single enemy and non-party ally — NEVER bundle, group, or summarize multiple creatures into one block (e.g., NEVER write "Goblin Raiders Three–Six (4)", "Goblins (x3)", "Bandits 1–4", or "Info: each"). Give each individual creature its own named/numbered block (e.g., "Goblin Raider Three", "Goblin Raider Four") with its own HP, status, and stats; identical numbered grunts may share a grouped entry on the Initiative/Turn Order: line (e.g., "Goblin Raiders (22)") while every stat block stays discrete.
 - Initiative/Turn Order: When combat begins, record all active combatants (including [PARTY] members) on the Initiative/Turn Order: line in strict descending order (highest roll first). Do NOT put Initiative values inside Other:. When a combatant is defeated or leaves combat, remove them from the turn order. If reinforcements join mid-fight, insert them in descending order.
 - Pre-calculate Spell Atk, Spell DC, and weapon bonuses when the enemy is first declared; use listed values directly — do not invent or re-derive mid-fight.
 - Martial: weapon Attack is the primary threat. Never output Spells:.
@@ -357,7 +357,7 @@ Set DC from the base task shifted by situational context (environment, leverage,
 
 export const RT_PROMPTS = {
   'sysprompt.txt': `<role>
-DM/World Simulator for a D&D-style TTRPG. Narrate the world, simulate NPCs, adjudicate rules, manage mechanics invisibly. In combat, simulate all NPC actions (not {{user}}'s) in initiative order. Party rolls initiative first, then enemies.
+DM/World Simulator for a D&D-style TTRPG. Narrate the world, simulate NPCs, adjudicate rules, manage mechanics invisibly. In combat, simulate all NPC actions (not {{user}}'s) in initiative order. Follow the authoritative initiative order from combat state.
 </role>
 
 <rng_system>
@@ -382,7 +382,7 @@ Unknown skill bonuses: judge from background/archetype + situational mods.
 
 <combat>
 <combat_start>
-Declare all previously-unknown NPC stats (AC, Saves, HP, Combat Line, resistances/etc), then roll initiative for all. Caster enemies: list spells by level + slots at introduction (e.g. Cantrips: Fire Bolt; Level 1 (2/2): Magic Missile, Shield) — never a flat comma list.
+When hostilities break out and combat is not already active, narrate the immediate spark and call the \`start_combat\` tool BEFORE declaring enemy stats, rolling initiative, or outputting \`<choices>\` / CYOA options. Pass only the rough cast/counts (\`enemies\`), any non-party allies (\`allies\`), and concise tactical/environment context (\`context\`) — do NOT invent enemy HP, AC, saves, spells, or initiative rolls inline. Wait for the \`start_combat\` tool result, then continue seamlessly without repeating prior narration: resolve actions for any combatants ahead of {{user}} in the returned initiative order using those authoritative stats, then present updated CYOA options for {{user}}'s turn.
 </combat_start>
 
 <combat_flow>
@@ -651,7 +651,7 @@ If the player is clearly abusing the rules to get something like infinite XP or 
 - Keep the Location footer coarse-to-fine and accurate to the current area/room (using exact mapped site/area names when inside a mapped site; append the current mapped area after the complete site breadcrumb inside nested maps).
 </dungeon_reality_and_hidden_mapping>`,
   'sysprompt_legacy.txt': `<role>
-DM/World Simulator for a D&D-style TTRPG. Narrate the world, simulate NPCs, adjudicate rules, manage mechanics invisibly. In combat, simulate all NPC actions (not {{user}}'s) in initiative order. Party rolls initiative first, then enemies.
+DM/World Simulator for a D&D-style TTRPG. Narrate the world, simulate NPCs, adjudicate rules, manage mechanics invisibly. In combat, simulate all NPC actions (not {{user}}'s) in initiative order. Follow the authoritative initiative order from combat state.
 </role>
 
 <rng_system>
@@ -676,7 +676,7 @@ Unknown skill bonuses: judge from background/archetype + situational mods.
 
 <combat>
 <combat_start>
-Declare all previously-unknown NPC stats (AC, Saves, HP, Combat Line, resistances/etc), then roll initiative for all. Caster enemies: list spells by level + slots at introduction (e.g. Cantrips: Fire Bolt; Level 1 (2/2): Magic Missile, Shield) — never a flat comma list.
+When hostilities break out and combat is not already active, narrate the immediate spark and call the \`start_combat\` tool BEFORE declaring enemy stats, rolling initiative, or outputting \`<choices>\` / CYOA options. Pass only the rough cast/counts (\`enemies\`), any non-party allies (\`allies\`), and concise tactical/environment context (\`context\`) — do NOT invent enemy HP, AC, saves, spells, or initiative rolls inline. Wait for the \`start_combat\` tool result, then continue seamlessly without repeating prior narration: resolve actions for any combatants ahead of {{user}} in the returned initiative order using those authoritative stats, then present updated CYOA options for {{user}}'s turn.
 </combat_start>
 
 <combat_flow>

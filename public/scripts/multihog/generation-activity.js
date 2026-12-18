@@ -32,6 +32,13 @@ const toolStages = {
     'tool-finished': ['finish', 'Finished.'],
     'tool-failed': ['error', 'Failed.'],
 };
+const combatInitStages = {
+    'tool-start': ['progress', 'Generating combat stats and rolling initiative…'],
+    'combat-init': ['progress', 'Generating combat stats and rolling initiative…'],
+    'combat-init-retry': ['progress', 'Validating and retrying combat stat blocks…'],
+    'tool-finished': ['finish', 'Combat initialized.'],
+    'tool-failed': ['error', 'Combat initialization failed.'],
+};
 
 export function describeGenerationActivity(activity) {
     const [label, terminalSource, stages] = {
@@ -39,6 +46,7 @@ export function describeGenerationActivity(activity) {
         'map-updater': ['Map Updater', 'map_updater', updaterStages],
         'lorebook-agent': ['Lorebook Agent', 'lorebook_agent', lorebookStages],
         'lorebook-cleanup': ['Lorebook Cleanup', 'lorebook_agent', lorebookStages],
+        'combat-initializer': ['Combat Initializer', null, combatInitStages],
         dice: ['Dice Roll', null, toolStages],
         'narrator-tool': ['Narrator Tool', null, toolStages],
     }[activity.source] || [];

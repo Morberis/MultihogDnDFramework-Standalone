@@ -6,6 +6,10 @@ import { resolveNarratorName } from './prompt-sources.js';
 import { commitNarratorTool, readNarratorToolResults } from './narrator-tool-store.js';
 import { CREATE_AREA_MAP_TOOL_NAME } from './map-architect-executor.js';
 import { createNarratorDiceTools, DICE_TOOL_NAMES } from './dice-tools.js';
+import { createNarratorStartCombatTool } from './combat-initializer.js';
+import { isCombatMemoActive } from '../../public/scripts/multihog/combat-state.js';
+import { START_COMBAT_TOOL_NAME } from '../../public/scripts/multihog/combat-tool-contract.js';
+import { MULTIHOG_COMPONENTS } from '../../public/scripts/multihog/schema-registry.js';
 import { BENCH_TOOL_NAME } from '../../public/scripts/multihog/bench-contract.js';
 import { normalizeBenchRequest } from './bench-timers.js';
 import { buildToolInvocationMessage, resolveToolDisplayName } from '../../public/scripts/multihog/tool-invocation-format.js';
@@ -193,7 +197,7 @@ export async function executeNarratorJob({
             seenInvocationIds.add(stored.call.id);
         }
     }
-    if (['INVALID_DICE_ARGUMENTS', 'BENCH_TOOL_UNAVAILABLE', 'DICE_TOOL_UNAVAILABLE', 'NARRATOR_TOOL_LIMIT', 'NARRATOR_EMPTY_RESPONSE'].includes(job.error?.code)) {
+    if (['INVALID_DICE_ARGUMENTS', 'BENCH_TOOL_UNAVAILABLE', 'DICE_TOOL_UNAVAILABLE', 'START_COMBAT_TOOL_UNAVAILABLE', 'NARRATOR_TOOL_LIMIT', 'NARRATOR_EMPTY_RESPONSE'].includes(job.error?.code)) {
         messages.push(...modelCorrection(job.error));
     }
     if (missingStoredInvocations.length) {
@@ -232,11 +236,20 @@ export async function executeNarratorJob({
             dirtyInterrupts = true;
         }
     }
+    const isLiveCombatActive = () => isCombatMemoActive(
+        repository.getComponent('campaign', run.chatId, MULTIHOG_COMPONENTS.TRACKER)?.value?.currentMemo,
+    );
     const activeTools = { ...tools };
     delete activeTools[CREATE_AREA_MAP_TOOL_NAME];
     for (const name of DICE_TOOL_NAMES) delete activeTools[name];
     delete activeTools[BENCH_TOOL_NAME];
+    delete activeTools[START_COMBAT_TOOL_NAME];
     Object.assign(activeTools, createNarratorDiceTools(run.promptSnapshot));
+    if (run.promptSnapshot.startCombatTool && !isLiveCombatActive()) {
+        Object.assign(activeTools, createNarratorStartCombatTool(run.promptSnapshot, {
+            rollDie: testHooks.rollInitiativeDie,
+        }));
+    }
     if (run.promptSnapshot.benchTriggerMode === 'tool' && run.promptSnapshot.benchTool) {
         activeTools[BENCH_TOOL_NAME] = {
             definition: run.promptSnapshot.benchTool,
@@ -247,7 +260,7 @@ export async function executeNarratorJob({
             },
         };
     }
-    const registeredTools = Object.entries(activeTools).map(([name, spec]) => spec.definition || ({
+    const buildRegisteredTools = () => Object.entries(activeTools).map(([name, spec]) => spec.definition || ({
         type: 'function',
         function: { name, description: spec.description || name, parameters: spec.parameters || { type: 'object', properties: {} } },
     }));
@@ -334,7 +347,7 @@ export async function executeNarratorJob({
             profile: run.profile,
             secrets,
             messages,
-            tools: registeredTools,
+            tools: buildRegisteredTools(),
             signal,
         };
         const pendingTools = [];
@@ -418,6 +431,9 @@ export async function executeNarratorJob({
             if (!handler && DICE_TOOL_NAMES.includes(call.name)) {
                 throw new MultihogStateError('Use only dice tools declared in this prompt. If none are available, continue without calling one.', 'DICE_TOOL_UNAVAILABLE', 409);
             }
+            if (!handler && call.name === START_COMBAT_TOOL_NAME) {
+                throw new MultihogStateError('Combat is already active or start_combat is unavailable on this turn. Continue using the active combat state without calling start_combat.', 'START_COMBAT_TOOL_UNAVAILABLE', 409);
+            }
             if (!handler || typeof handler.execute !== 'function') {
                 if (roundInvocations.length) {
                     interruptMessages.push(...roundInterruptMessages({
@@ -450,7 +466,11 @@ export async function executeNarratorJob({
                     },
                 });
             }
-            const source = DICE_TOOL_NAMES.includes(call.name) ? 'dice' : 'narrator-tool';
+            const source = DICE_TOOL_NAMES.includes(call.name)
+                ? 'dice'
+                : call.name === START_COMBAT_TOOL_NAME
+                    ? 'combat-initializer'
+                    : 'narrator-tool';
             const reportProgress = stage => repository.recordGenerationActivity({ job, source, stage });
             reportProgress('tool-start');
             try {
@@ -461,12 +481,18 @@ export async function executeNarratorJob({
                 const result = commitNarratorTool(repository, { job, call, lore, renderResult: () => returned });
                 signal?.throwIfAborted();
                 logNarratorToolResult({ runId: run.id, jobId: job.id, call, result, secrets });
-                reportProgress('tool-finished');
+                let toolError = false;
+                if (call.name === START_COMBAT_TOOL_NAME) {
+                    const combatNowActive = isLiveCombatActive();
+                    if (combatNowActive) delete activeTools[START_COMBAT_TOOL_NAME];
+                    else toolError = true;
+                }
+                reportProgress(toolError ? 'tool-failed' : 'tool-finished');
                 messages = appendToolMessages(messages, call, result);
                 roundInvocations.push(toInvocation({
                     call,
                     result,
-                    error: false,
+                    error: toolError,
                     reasoning: roundReasoning,
                     promptSnapshot: run.promptSnapshot,
                 }));

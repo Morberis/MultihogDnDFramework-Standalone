@@ -2,9 +2,12 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { commitGenerationMutation } from './generation-transaction.js';
 import { MultihogStateError } from './errors.js';
-import { recordLoreEffect } from './variant-effects.js';
+import { recordComponentEffect, recordLoreEffect } from './variant-effects.js';
 import { recordLifecycleEvent } from './lifecycle-events.js';
-import { LORE_SCOPE_STATE_KEYS } from '../../public/scripts/multihog/schema-registry.js';
+import { recordTrackerHistory } from './tracker-history.js';
+import { reconcileMemoActorBindings } from './memo-actors.js';
+import { HISTORY_RETENTION_BYTES } from '../user-state/history-retention.js';
+import { LORE_SCOPE_STATE_KEYS, MULTIHOG_COMPONENTS } from '../../public/scripts/multihog/schema-registry.js';
 
 const hash = text => crypto.createHash('sha256').update(text).digest('hex');
 const MAX_PENDING_EFFECT_BYTES = 16 * 1024 * 1024;
@@ -19,8 +22,8 @@ export function readNarratorToolResults(database, runId) {
     });
 }
 
-/** One synchronous recovery transaction owns lore and the provider-visible tool answer. */
-export function commitNarratorTool(repository, { job, call, lore, loreWrite, renderResult }) {
+/** One synchronous recovery transaction owns lore, tracker, and the provider-visible tool answer. */
+export function commitNarratorTool(repository, { job, call, lore, loreWrite, trackerWrite, renderResult }) {
     if (typeof call?.id !== 'string' || !call.id || call.id.length > 512
         || typeof call.name !== 'string' || !call.name || typeof renderResult !== 'function') {
         throw new MultihogStateError('An identified first-party tool result is required.', 'INVALID_TOOL_RESULT', 400);
@@ -88,7 +91,68 @@ export function commitNarratorTool(repository, { job, call, lore, loreWrite, ren
                 }
                 return renderResult(committed);
             };
+            const now = Date.now();
             const answer = loreWrite ? lore.withTransaction(repository.database, prepareAnswer) : renderResult(null);
+            if (typeof trackerWrite === 'function') {
+                const storedTracker = repository.database.prepare(`SELECT revision, payload FROM multihog_components
+                    WHERE scope_type = 'campaign' AND scope_id = ? AND component_name = ?`).get(run.chatId, MULTIHOG_COMPONENTS.TRACKER);
+                const priorTracker = storedTracker ? JSON.parse(storedTracker.payload) : {};
+                const actualRevision = Number(storedTracker?.revision || 0);
+                const prepared = trackerWrite(structuredClone(priorTracker));
+                if (prepared?.next) {
+                    const nextTracker = { ...prepared.next };
+                    if (nextTracker.currentMemo !== priorTracker.currentMemo) {
+                        const bindings = reconcileMemoActorBindings(priorTracker, nextTracker.currentMemo);
+                        if (Object.keys(bindings).length) nextTracker.memoActorBindings = bindings;
+                        else delete nextTracker.memoActorBindings;
+                    }
+                    if (priorTracker.currentMemo !== undefined && nextTracker.currentMemo !== priorTracker.currentMemo) {
+                        recordTrackerHistory(repository.database, run.chatId, priorTracker.currentMemo, now, HISTORY_RETENTION_BYTES);
+                    }
+                    const trackerPayload = JSON.stringify(nextTracker);
+                    if (Buffer.byteLength(trackerPayload) > MAX_PENDING_EFFECT_BYTES) {
+                        throw new MultihogStateError('Multihog component exceeds the 16 MB limit.', 'COMPONENT_TOO_LARGE', 413);
+                    }
+                    const nextRevision = actualRevision + 1;
+                    repository.database.prepare(`INSERT INTO multihog_components(
+                        scope_type, scope_id, component_name, revision, payload, checksum, mutation_id, updated_at
+                    ) VALUES ('campaign', ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(scope_type, scope_id, component_name) DO UPDATE SET
+                        revision = excluded.revision, payload = excluded.payload, checksum = excluded.checksum,
+                        mutation_id = excluded.mutation_id, updated_at = excluded.updated_at`).run(
+                        run.chatId,
+                        MULTIHOG_COMPONENTS.TRACKER,
+                        nextRevision,
+                        trackerPayload,
+                        hash(trackerPayload),
+                        `narrator-tool-tracker:${run.id}:${call.id}`,
+                        now,
+                    );
+                    const chatRow = repository.database.prepare('SELECT revision FROM chats WHERE id = ?').get(run.chatId);
+                    recordLifecycleEvent(repository.database, {
+                        type: 'campaign:changed',
+                        chatId: run.chatId,
+                        chatRevision: chatRow ? Number(chatRow.revision) : null,
+                        messageId: run.assistantMessageId,
+                        generationId: run.id,
+                        componentRevisions: { [MULTIHOG_COMPONENTS.TRACKER]: nextRevision },
+                        mutationId: `narrator-tool-tracker:${run.id}:${call.id}`,
+                        payload: { component: MULTIHOG_COMPONENTS.TRACKER, operations: ['set'] },
+                        now,
+                    });
+                    effects = {
+                        ...(effects || {}),
+                        componentEffects: [{
+                            component: MULTIHOG_COMPONENTS.TRACKER,
+                            before: priorTracker,
+                            after: nextTracker,
+                            paths: Array.isArray(prepared.paths) && prepared.paths.length
+                                ? prepared.paths
+                                : ['currentMemo', 'lastDelta', 'combatDefeatedUi', 'memoActorBindings'],
+                        }],
+                    };
+                }
+            }
             const resultJson = JSON.stringify(answer);
             if (typeof resultJson !== 'string') {
                 throw new MultihogStateError('A serializable tool answer is required.', 'INVALID_TOOL_RESULT', 400);
@@ -101,7 +165,6 @@ export function commitNarratorTool(repository, { job, call, lore, loreWrite, ren
             if (pending + Buffer.byteLength(effectJson) > MAX_PENDING_EFFECT_BYTES) {
                 throw new MultihogStateError('Pending tool effects exceed their bounded storage.', 'TOOL_EFFECT_LIMIT', 413);
             }
-            const now = Date.now();
             repository.database.prepare(`INSERT INTO multihog_narrator_tools(run_id, call_id, ordinal, call_json,
                 call_checksum, result_json, result_checksum, effects, effects_checksum, effects_bytes, committed_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(run.id, call.id, Number(transcript.count), callJson,
@@ -125,7 +188,15 @@ export function promoteNarratorToolEffects(database, { runId, chatId, variantId,
         try { serialized = zlib.gunzipSync(row.effects, { maxOutputLength: MAX_PENDING_EFFECT_BYTES }).toString('utf8'); }
         catch { throw new MultihogStateError('Pending tool effects cannot be decoded.', 'TOOL_EFFECT_CORRUPT', 503); }
         if (hash(serialized) !== row.effects_checksum) throw new MultihogStateError('Pending tool effects failed their checksum.', 'TOOL_EFFECT_CORRUPT', 503);
-        recordLoreEffect(database, { ...JSON.parse(serialized), variantId, chatId, now });
+        const parsed = JSON.parse(serialized);
+        if (Array.isArray(parsed.componentEffects)) {
+            for (const item of parsed.componentEffects) {
+                recordComponentEffect(database, { ...item, variantId, chatId, now });
+            }
+        }
+        if (parsed.scopeId) {
+            recordLoreEffect(database, { ...parsed, variantId, chatId, now });
+        }
     }
     database.prepare('UPDATE multihog_narrator_tools SET effects = NULL, effects_checksum = NULL, effects_bytes = 0 WHERE run_id = ?').run(runId);
 }

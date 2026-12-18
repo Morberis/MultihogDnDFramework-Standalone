@@ -5,6 +5,7 @@ import { isLorebookTaskRunning, isUpdaterTaskRunning } from '../chat-submission-
 import { isMapEvolutionRunning } from '../extensions/multihog/map-evolution.js';
 import { setTrackerBusy } from './runtime-status.js';
 import { clearLevelUpWorkingState } from './level-up-working-state.js';
+import { clearCombatInitBanner, syncCombatInitBannerFromRun } from './combat-init-banner.js';
 
 // Presentation only; server jobs and committed components remain authoritative.
 let serverAgentBusy = false;
@@ -60,6 +61,7 @@ const applyProgress = createServerRunSync({
 
 export function syncServerGenerationProgress(run) {
     applyProgress(run);
+    syncCombatInitBannerFromRun(run);
     if (!run?.id) return;
     const trackerJob = (run.jobs || []).find(job =>
         job?.kind === 'state-tracker' && job?.status === 'succeeded' && job?.output?.levelUpTrigger);
@@ -87,5 +89,6 @@ export function syncServerGenerationProgress(run) {
 export function resetServerGenerationProgress() {
     applyProgress.reset();
     clearLevelUpWorkingState();
+    clearCombatInitBanner();
     globalThis.document?.dispatchEvent?.(new Event('rt_agent_terminal_reset'));
 }

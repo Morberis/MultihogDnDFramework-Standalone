@@ -60,7 +60,8 @@ test('dice definitions are frozen with the prompt and server execution needs no 
         else yield { type: 'delta', text: 'The lock opens.' };
     } };
     await executeNarratorJob({ repository, chats, lore, job, directories, provider, readSecret: () => 'fixture-key' });
-    expect(requests[0].tools).toEqual(snapshot.diceTools);
+    expect(requests[0].tools.slice(0, snapshot.diceTools.length)).toEqual(snapshot.diceTools);
+    expect(requests[0].tools.map(t => t.function.name)).toContain('start_combat');
     const { body } = buildProviderRequest({ ...requests[0], secrets: { apiKey: 'fixture-key' },
         profile: { provider: 'openai', config: { apiFormat: 'responses', model: 'fixture' } } });
     expect(body.tools.find(tool => tool.name === 'RollTheDice').strict).toBe(false);
