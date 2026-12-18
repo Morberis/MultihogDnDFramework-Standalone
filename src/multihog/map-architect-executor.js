@@ -214,7 +214,7 @@ function lockedTopologyForPrompt(document) {
     };
 }
 
-function assetsUserPrompt(args, topology, context, currentTime = '', hostContext = null, includeManifest = [], { lockedTurn1Canon = false } = {}) {
+function assetsUserPrompt(args, topology, context, currentTime = '', hostContext = null, includeManifest = []) {
     return `POPULATE ONE LOCKED PRIVATE MAP
 Exact site root: ${args.site}
 Kind: ${args.kind} (${kindBrief(args.kind)})
@@ -225,9 +225,6 @@ ${args.prompt}
 ${hostContext?.promptContext || ''}
 ${architectInclusionPrompt(includeManifest)}
 Current in-world time (authoritative): ${currentTime || 'Unknown'}
-${lockedTurn1Canon ? `
-LOCKED TURN 1 CANON
-${args.kind === 'SETTLEMENT' ? 'Place observed buildings and landmarks as KNOWN in their districts. Keep indoor occupants and fixtures out of district assets.' : 'Preserve every NPC/creature and object already narrated in Turn 1 as KNOWN in their Turn-1 location.'} Generate unseen threats, loot, and hazards in unexplored areas as UNREVEALED.` : ''}
 
 LOCKED TOPOLOGY — copy area IDs exactly; do not alter or reproduce this structure in the response:
 ${JSON.stringify(lockedTopologyForPrompt(topology), null, 2)}
@@ -598,10 +595,22 @@ async function runCreateAreaMap(rawArgs, context) {
     const placementSystem = text(settings.mapArchitectSystemPrompt) || DEFAULT_MAP_ARCHITECT_SYSTEM_PROMPT;
     const batchSize = 3;
     const total = Math.ceil(topology.areas.length / batchSize);
+    const placementRules = `
+${postTurnCreate ? `
+LOCKED TURN 1 CANON
+${args.kind === 'SETTLEMENT' ? 'Place observed buildings and landmarks as KNOWN in their districts. Keep indoor occupants and fixtures out of district assets. When the interior itself is a locked area, place its observed occupants and meaningful fixtures there as KNOWN.' : 'Preserve every NPC/creature and object already narrated in Turn 1 as KNOWN in their Turn-1 location.'} Generate unseen threats, loot, and hazards in unexplored areas as UNREVEALED.` : ''}
+${args.kind === 'SETTLEMENT' ? `
+SETTLEMENT PLACEMENT PRIORITY
+The locked topology and asset schema override conflicting requests in generation notes or references. Preserve the underlying story facts.
+- If a site already has its own locked area, use that area for its contents. Never duplicate it as a BUILDING in another district, even if requested as a leaf BUILDING. Defer it if outside this batch.
+- Otherwise place an ordinary structure once as an empty BUILDING in its district. Leave indoor contents for first-entry population. Only locked area IDs are valid locations.
+- Always omit notEntered, even if the brief requests false or the party is already inside. Runtime owns this field.
+- In an UNREVEALED area every asset is UNREVEALED, even when mentioned elsewhere. This takes precedence over familiarity and Turn 1 knowledge.
+- For each requested district choose the first fitting set of distinct public features, structures or people. Usually 2-4 entries suffice. Include required facts and peers even if more are needed. Threat applies across the site. Skip optional counts unless group size matters.` : ''}`;
     const scope = total === 1 ? '' : `
 
 BATCH PLACEMENT
-The whole topology is context. Populate only the requested area IDs. Population targets and required inclusions apply across the entire map, never per batch. Place each required peer once in its best district, deferring it if that district comes later. Preserve prior assets unchanged and never emit them again. Routes may cross any locked area. Return only new assets for this batch, including on correction.`;
+The whole topology is context. Populate only the requested area IDs. Size ranges are whole-map guidance only. Do not count earlier assets, budget for later batches or fill a quota. Use earlier contents only to avoid duplicates and preserve continuity. Place each required peer once in its best district, deferring it if that district comes later. Preserve prior assets unchanged and never emit them again. Routes may cross any locked area. Return only new assets for this batch, including on correction.`;
     let completedMap = topology;
     for (let batch = 0; batch < total; batch++) {
         const areaIds = topology.areas.slice(batch * batchSize, (batch + 1) * batchSize).map(area => area.id);
@@ -611,7 +620,7 @@ PLACEMENT BATCH ${batch + 1} OF ${total}
 Earlier contents (read only): ${JSON.stringify(completedMap.assets)}
 Populate only these locations: ${JSON.stringify(areaIds)}
 Return {"assets":[...]} for these locations only.`;
-        let placementPrompt = assetsUserPrompt(args, topology, story, currentTime, hostContext, includeManifest, { lockedTurn1Canon: postTurnCreate });
+        let placementPrompt = assetsUserPrompt(args, topology, story, currentTime, hostContext, includeManifest);
         let accepted = null;
         let placementIssues = [];
         for (let attempt = 0; attempt <= MAX_CORRECTION_ATTEMPTS; attempt++) {
@@ -622,7 +631,7 @@ Return {"assets":[...]} for these locations only.`;
                 output = await collectModelText(provider, {
                     purpose: 'map-architect:placement', runId: run.id, jobId: job.id,
                     profile, secrets, signal: context.signal, messages: [
-                        { role: 'system', content: placementSystem + scope },
+                        { role: 'system', content: placementSystem + placementRules + scope },
                         { role: 'user', content: withArchitectReferences(placementPrompt, context) + batchContext },
                     ],
                 }, { errorPrefix: 'MAP_ARCHITECT' });

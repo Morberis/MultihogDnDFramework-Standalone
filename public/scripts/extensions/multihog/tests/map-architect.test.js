@@ -252,6 +252,8 @@ describe('Map Architect component', () => {
         expect(DEFAULT_MAP_ARCHITECT_SYSTEM_PROMPT).toContain('important rooms usually receive 2-4');
         expect(DEFAULT_MAP_ARCHITECT_SYSTEM_PROMPT).toContain('MEDIUM 16-28');
         expect(DEFAULT_MAP_ARCHITECT_SYSTEM_PROMPT).toContain('Do not create a BARRIER merely to duplicate');
+        expect(DEFAULT_MAP_ARCHITECT_SYSTEM_PROMPT).toContain('without their own locked area');
+        expect(DEFAULT_MAP_ARCHITECT_SYSTEM_PROMPT).toContain('do not emit notEntered');
         expect(DEFAULT_MAP_ARCHITECT_SYSTEM_PROMPT).toContain('Every entry defaults to UNREVEALED');
         expect(DEFAULT_MAP_ARCHITECT_SYSTEM_PROMPT).toContain('Never split a real group into identical singleton entries');
         expect(DEFAULT_MAP_ARCHITECT_SYSTEM_PROMPT).toContain('single cook, clerk, guard, servant');

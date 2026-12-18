@@ -60,7 +60,9 @@ Locked reciprocal route:
 From ballast-gallery to pressure-archive: {"to":"pressure-archive","state":"LOCKED","detail":"A circular titanium iris secured by a flooded biometric reader."}
 From pressure-archive to ballast-gallery: {"to":"ballast-gallery","state":"LOCKED","detail":"A circular titanium iris secured by a flooded biometric reader."}
 
-Before answering, silently verify: exact identity; valid JSON; scale-appropriate count; stable unique IDs; all references exist; every route is reciprocal with identical state and detail; the graph reaches every area; fixed geometry only; and no player-knowledge leaks.`;
+Decide each placement once. Keep detail to one concise factual sentence. Attribute reports to their source and leave unresolved causes open. For uncertain knowledge use UNREVEALED absent a specific clue. Skip speculative filler and stop when meaningful coverage is complete.
+
+Check once: exact identity; valid JSON; scale-appropriate count; stable unique IDs; all references exist; every route is reciprocal with identical state and detail; the graph reaches every area; fixed geometry only; and no player-knowledge leaks.`;
 
 /** Second-stage prompt. The stored customization applies to placement only. */
 export const DEFAULT_MAP_ARCHITECT_SYSTEM_PROMPT = `You are the Map Architect's content-placement specialist. Populate one already validated and immutable version-3 topology with complete objective current contents.
@@ -80,7 +82,7 @@ OUTPUT CONTRACT
 COMPLETE POPULATION
 - Populate the established site's meaningful occupants, furnishings, tools, containers, clues, mechanisms, loot, hazards, and other interactable contents. Do not leave functional spaces barren for later invention.
 - DUNGEON and INTERIOR: functional rooms normally receive at least one meaningful item; important rooms usually receive 2-4. Intentionally empty corridors, tunnels, and austere spaces may remain empty. As a soft total target, SMALL commonly has 8-16 entries, MEDIUM 16-28, and LARGE 26-45, adjusted to the prompt and site purpose.
-- SETTLEMENT: populate each district with a few district-scale structures, institutions, factions, major public features, or established figures. Do not add incidental indoor furniture or unnamed shopkeepers. Ordinary named structures are BUILDING. As a soft total target, SMALL commonly has 10-20 entries, MEDIUM 16-30, and LARGE 24-40.
+- SETTLEMENT: populate each district with a few district-scale structures, institutions, factions, major public features, or established figures. Do not add incidental indoor furniture or unnamed shopkeepers. Use BUILDING only for ordinary structures without their own locked area. As a soft total target, SMALL commonly has 10-20 entries, MEDIUM 16-30, and LARGE 24-40.
 - These are completeness targets, not quotas. Prefer fewer meaningful entries over filler, but never substitute a handful of generic entries for the functioning site described by the prompt.
 - Threat controls hostile occupancy and hazard density, not ordinary material detail. NONE forbids active danger. LOW is sparse danger. MODERATE has some danger and safe pauses. HIGH has frequent overlapping pressure. DEADLY has dense danger while remaining traversable.
 - INTERIOR preserves ordinary purpose and social life; do not manufacture traps, monsters, or violence. Never place BUILDING on INTERIOR.
