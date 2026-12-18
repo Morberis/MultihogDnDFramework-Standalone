@@ -2254,7 +2254,6 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                 <div class="rt-onboarding-drawer-body" id="rt-onboarding-instant-body">
                 <div class="rt-onboarding-drawer-body-inner">
                 <div class="rt-quickstart">
-                    <button type="button" data-progression="player" class="menu_button">Progression</button>
                     <div class="rt-quickstart-sub">Choose a genre, optionally enter a name or Initial Setup, then begin. Leave the name blank to let the AI choose it. The extension uses your Narrator Configuration, starts at Level 1 with 0 XP unless Random Level is on, rolls a class and other unspecified details, and builds a Lorebook Agent Player Card for this chat. Uncheck Send Starter Message if you want to type your own first action instead of letting the AI open the campaign.</div>
                     <div class="rt-quickstart-genres" role="group" aria-label="Quick Start genre">
                         <button type="button" class="rt-quickstart-genre-btn" data-genre="fantasy" aria-pressed="false">⚔️ Fantasy</button>
@@ -2403,7 +2402,6 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                 </div>
 
                 <div class="rt-onboarding-buttons" style="width: 100%; display: flex; justify-content: center; margin: 4px 0; flex-shrink: 0;">
-                    <button type="button" data-progression="player" class="menu_button">Progression</button>
                     <button class="rt-random-char-btn" data-archetype="custom" data-name-required="true" disabled title="Roll or enter a character name first">Create Character</button>
                 </div>
                 </div>
@@ -2752,6 +2750,20 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                 </div>
                 </div>
                 </div>
+                </div>
+
+                <!-- Character Progression Documents -->
+                <div class="rt-onboarding-secondary rt-onboarding-drawer rt-onboarding-progression-drawer">
+                    <button type="button" class="rt-onboarding-drawer-toggle" id="rt-onboarding-progression-drawer-toggle" aria-expanded="false" aria-controls="rt-onboarding-progression-drawer-body">
+                        <span class="rt-onboarding-drawer-toggle-label"><span class="rt-onboarding-drawer-icon" aria-hidden="true">&#10022;</span><span>Character Progression Documents<small>Applies to every option above</small></span></span>
+                        <span class="rt-onboarding-drawer-chevron" aria-hidden="true">&#9656;</span>
+                    </button>
+                    <div class="rt-onboarding-drawer-body" id="rt-onboarding-progression-drawer-body">
+                    <div class="rt-onboarding-drawer-body-inner">
+                        <small style="display: block; margin-bottom: 8px; opacity: 0.65; font-style: italic; line-height: 1.3;">Choose the reference documents the AI follows for character creation and level-ups: Multihog Core, your own, or none.</small>
+                        <button type="button" class="menu_button interactable" data-progression="shared" style="width:100%;"><i class="fa-solid fa-book-open"></i> Manage Progression Documents</button>
+                    </div>
+                    </div>
                 </div>
                 <div class="rt-onboarding-connection-shortcut" style="width:100%;flex-shrink:0;">
                     <button type="button" class="menu_button interactable" id="rt-open-character-creation-connection-settings" style="width:100%;">

@@ -71,10 +71,12 @@ export function parseCombatants(content) {
     return parseCombatLayout(content).entities;
 }
 
+export function enemyDiesAtZero(card) {
+    return card.side === 'enemies' && !card.lines.some(line => /^Boss Death Saves:\s*Yes$/i.test(line.trim()));
+}
+
 /**
- * Move explicitly resolved combatants out of memo content and into a UI-only
- * archive. Zero HP alone is intentionally insufficient: dying combatants and
- * creatures with death saves remain active until their Status says Defeated or Dead.
+ * Move resolved enemies into the UI-only archive, including ordinary enemies at zero HP.
  *
  * @param {string} content
  * @param {{ name: string, content: string }[]} [previousArchive=[]]
@@ -89,7 +91,11 @@ export function partitionResolvedCombatants(content, previousArchive = []) {
         const entityContent = entity.lines.join('\n');
         // The UI-only archive is specifically for defeated enemies. Temporary
         // allies remain in the active memo even if their status says defeated.
-        if (entity.side === 'enemies' && entity.lines.some(isResolvedCombatantStatusLine)) {
+        const hp = entity.lines[0].match(COMBATANT_HP_RX)?.[2];
+        if (enemyDiesAtZero(entity) && Number(hp?.replaceAll(',', '')) <= 0 && !entity.lines.some(isResolvedCombatantStatusLine)) {
+            const lines = entity.lines.map(line => line.replace(/(?:^|\|)\s*Status\s*:[^|]*/gi, '').trim()).filter(Boolean);
+            resolved.push({ name: entity.name, content: [...lines, 'Status: Dead'].join('\n') });
+        } else if (entity.side === 'enemies' && entity.lines.some(isResolvedCombatantStatusLine)) {
             resolved.push({ name: entity.name, content: entityContent });
         } else {
             active.push(entity);

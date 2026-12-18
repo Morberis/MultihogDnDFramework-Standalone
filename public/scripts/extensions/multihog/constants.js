@@ -194,6 +194,7 @@ Rules:
   Boss: Attack +11–15 | Spell DC 23–28
   Legendary: Attack +16–20+ | Spell DC 28–33+
 - Firearms (new combatant damage — including enemies you invent when the GM didn't supply stats): ~2–3× typical D&D/PF firearm dice for lethality. Reasonable pistol baseline: 2d8+1 (not 1d8+2); rifle/shotgun higher. Attack bonuses stay normal — only damage scales. Never convert mid-fight.
+- At 0 HP mark enemies Status: Dead immediately, without death saves or stabilization. Preserve the separate line Boss Death Saves: Yes only for a rare dramatic boss allowed death saves.
 - DEFEATED COMBATANTS: Mark defeated enemies as Status: Defeated and remove them from the Initiative/Turn Order: line. Do not omit their stat block from the memo.
 
 You MUST output \`[COMBAT]END_COMBAT[/COMBAT]\` when the narrative ends combat. Never put [PARTY] member stat blocks in [COMBAT] (list them on the Initiative/Turn Order: line only).
@@ -424,7 +425,8 @@ Returning named NPC with an existing lorebook combat profile → reuse verbatim,
 - Nat 20 = crit: roll damage dice twice (not the flat modifier).
 - Nat 1 = auto-miss regardless of total.
 - Advantage/Disadvantage: roll 2d20, take higher/lower before modifiers.
-- 0 HP = unconscious, not dead. Death save each turn start (d20, no mods): 10+ success, <10 fail. 3 successes = stabilized (still unconscious). 3 fails = dead. Nat 20 = wake at 1 HP. Nat 1 = 2 fails. Damage taken at 0 HP = 1 auto-fail (2 if crit).
+- Enemies die immediately at 0 HP. No death saves or stabilization. Only a rare major boss explicitly marked Boss Death Saves: Yes may roll death saves for drama.
+- For the player, allies and that exceptional boss, 0 HP = unconscious, not dead. Death save each turn start (d20, no mods): 10+ success, <10 fail. 3 successes = stabilized (still unconscious). 3 fails = dead. Nat 20 = wake at 1 HP. Nat 1 = 2 fails. Damage taken at 0 HP = 1 auto-fail (2 if crit).
 - Single hit ≥ max HP while at 0 HP = instant death, no saves.
 </critical_hits_and_dying>
 
@@ -718,7 +720,8 @@ Returning named NPC with an existing lorebook combat profile → reuse verbatim,
 - Nat 20 = crit: roll damage dice twice (not the flat modifier).
 - Nat 1 = auto-miss regardless of total.
 - Advantage/Disadvantage: roll 2d20, take higher/lower before modifiers.
-- 0 HP = unconscious, not dead. Death save each turn start (d20, no mods): 10+ success, <10 fail. 3 successes = stabilized (still unconscious). 3 fails = dead. Nat 20 = wake at 1 HP. Nat 1 = 2 fails. Damage taken at 0 HP = 1 auto-fail (2 if crit).
+- Enemies die immediately at 0 HP. No death saves or stabilization. Only a rare major boss explicitly marked Boss Death Saves: Yes may roll death saves for drama.
+- For the player, allies and that exceptional boss, 0 HP = unconscious, not dead. Death save each turn start (d20, no mods): 10+ success, <10 fail. 3 successes = stabilized (still unconscious). 3 fails = dead. Nat 20 = wake at 1 HP. Nat 1 = 2 fails. Damage taken at 0 HP = 1 auto-fail (2 if crit).
 - Single hit ≥ max HP while at 0 HP = instant death, no saves.
 </critical_hits_and_dying>
 

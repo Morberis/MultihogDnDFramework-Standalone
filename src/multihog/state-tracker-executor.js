@@ -177,7 +177,7 @@ export async function executeStateTrackerJob({
     job,
     provider,
     directories,
-    readSecret, sliceText, signal,
+    readSecret, sliceText, endCombat, signal,
 }) {
     const run = getJobGenerationRun(repository, job);
     if (run.status === 'aborted') return { status: 'aborted' };
@@ -236,7 +236,8 @@ export async function executeStateTrackerJob({
     const setup = run.mode === 'manual' && run.promptSnapshot.manualPlan?.options?.mode === 'character-setup';
     const memo = setup ? parsed.memo : parsed.memo.replace(/\[XP\][\s\S]*?\[\/XP\]/gi, '');
     const commands = composed.relationshipCommands === false ? [] : parsed.commands;
-    const merge = mergeTrackerMemo(composed.currentMemo, memo, { ...composed.memoPolicy, allowBench: false,
+    const trackerMemo = endCombat ? memo.replace(/\[COMBAT\][\s\S]*?\[\/COMBAT\]/gi, '') + '\n[COMBAT]END_COMBAT[/COMBAT]' : memo;
+    const merge = mergeTrackerMemo(composed.currentMemo, trackerMemo, { ...composed.memoPolicy, allowBench: false,
         combatDefeatedUi: composed.trackerDocument.value.combatDefeatedUi || [] });
     const reconciled = reconcileTrackerMemo(merge.memo,
         composed.quests, { ...composed.memoPolicy, checkDeadlines: true });

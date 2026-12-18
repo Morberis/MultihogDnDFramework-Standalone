@@ -47,7 +47,8 @@ it('orders personal guidance first, opts out and returns to zero documents', () 
     actors.nimue.optOut = false;
     expect(guidance(library, { actors, shared: ['a', 'core'] }, 'nimue').map(doc => doc.id)).toEqual(['b', 'a', 'core']);
     expect(guidanceText(guidance(library, { shared: [] }))).toBe('');
-    expect(guidanceText(guidance(library, {}))).toBe('');
+    expect(guidance(library).map(doc => doc.id)).toEqual(['core']);
+    expect(guidance(library, { shared: ['a'] }).map(doc => doc.id)).toEqual(['a']);
 });
 
 it('applies companion sections without normalizing player exceptions', () => {

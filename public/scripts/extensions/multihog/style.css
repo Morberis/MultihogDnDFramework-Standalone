@@ -12529,17 +12529,33 @@ dialog.popup.rt-help-popup {
     backdrop-filter: blur(20px);
 }
 #rt-progression-dialog::backdrop { background: #0008; }
-#rt-progression-dialog :is(header, section, label, .rt-levelup-doc-row, .rt-levelup-docs-toolbar, .rt-levelup-doc-row-actions) {
+.rt-levelup-docs-container :is(header, section, label, .rt-levelup-doc-row, .rt-levelup-docs-toolbar, .rt-levelup-doc-row-actions) {
     display: flex;
     align-items: center;
     gap: .5rem;
     flex-wrap: wrap;
 }
-#rt-progression-dialog :is(header, section, label) { justify-content: space-between; }
-#rt-progression-dialog :is(select, input, textarea, span) { max-width: 100%; overflow-wrap: anywhere; }
-#rt-progression-dialog button, [data-progression], .rt-pending-levelup-banner button {
+.rt-levelup-docs-container :is(header, section, label) { justify-content: space-between; }
+.rt-levelup-docs-container :is(select, input, textarea, span) { max-width: 100%; overflow-wrap: anywhere; }
+.rt-levelup-docs-container button, [data-progression], .rt-pending-levelup-banner button {
     white-space: nowrap;
     width: max-content;
     flex: 0 0 auto;
 }
-#rt-progression-dialog textarea { min-height: 10rem; }
+.rt-levelup-docs-container textarea { min-height: 10rem; }
+.rt-progression-rules {
+    flex-basis: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.rt-progression-rules ul {
+    padding-inline-start: 1.5em;
+}
+.rt-progression-legacy-notice {
+    margin: 0.5rem 0;
+    padding: 0.65rem 0.85rem;
+    border-inline-start: 4px solid #d09122;
+    border-radius: 4px;
+    background: rgba(208, 145, 34, 0.15);
+    font-weight: 600;
+}

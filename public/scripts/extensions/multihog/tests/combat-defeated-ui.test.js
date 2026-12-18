@@ -57,9 +57,16 @@ Goblin: 6/12 HP`);
         expect(items[3]).toContain('rt-entity-name');
     });
 
-    it('requires an explicit resolved status rather than zero HP alone', () => {
+    it('archives ordinary enemies at zero HP even if the tracker tried to stabilize them', () => {
+        const result = partitionResolvedCombatants('Goblin: 0/8 HP | Status: Unconscious and Stabilized\nWolf: -1/5 HP');
+        expect(result.activeContent).toBe('');
+        expect(result.defeatedCombatants.map(entry => entry.content)).toEqual(['Goblin: 0/8 HP\nStatus: Dead', 'Wolf: -1/5 HP\nStatus: Dead']);
+    });
+
+    it('keeps a dying boss active until resolved', () => {
         const result = partitionResolvedCombatants(`COMBAT ROUND 2
 Ghoul: 0/24 HP
+Boss Death Saves: Yes
 Att/def: Claws
 Status: Dying (Death Saves 1/3)
 Bandit: 0/18 HP
@@ -167,6 +174,7 @@ Status: Healthy`).join('');
         const result = mergeTrackerMemo(ACTIVE_COMBAT, `[COMBAT]
 COMBAT ROUND 2
 Ghoul: 0/24 HP
+Boss Death Saves: Yes
 Att/def: Claws
 Status: Dying (Death Saves 1/3)
 Bandit: 0/18 HP
@@ -188,6 +196,7 @@ Status: Dead
         const legacyMemo = `[COMBAT]
 COMBAT ROUND 7
 Ghoul: 0/24 HP
+Boss Death Saves: Yes
 Status: Dying (Death Saves 1/3)
 Bandit: 0/18 HP
 Status: Dead
@@ -255,6 +264,7 @@ Status: Prone
     it('marks only explicitly resolved UI entries as defeated', () => {
         const html = blockToItems('COMBAT', `COMBAT ROUND 2
 Ghoul: 0/24 HP
+Boss Death Saves: Yes
 Status: Dying (Death Saves 1/3)
 Bandit: 0/18 HP
 Status: Defeated`).join('');

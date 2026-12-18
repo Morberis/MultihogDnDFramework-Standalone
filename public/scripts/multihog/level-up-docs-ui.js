@@ -1,4 +1,4 @@
-import { coreRules } from './progression-guidance.js';
+import { coreRules, sharedProgressionDocIds } from './progression-guidance.js';
 import { generateUuid } from './uuid.js';
 import { getChatIdentity } from '../chat-state-client.js';
 import {
@@ -35,7 +35,9 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
 
     const document = root.ownerDocument || root;
     const dialog = root.querySelector('#rt-progression-dialog');
+    const drawerContent = container.parentNode;
     const state = { busy: false, editing: null, target: 'shared' };
+    let drawerTarget = state.target;
 
     function readAllDocs() {
         const global = read('global-config', { fields: ['progressionLibrary'] });
@@ -43,7 +45,7 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
         const loaded = status === 'loaded' && chatId && supported();
         const campaign = loaded && read('campaign-config', { chatId, fields: ['progressionSettings'] });
         const tracker = loaded && read('tracker', { chatId, fields: ['memoActorBindings', 'progressionQueue'] });
-        return { chatId, loaded, actors: tracker?.value?.memoActorBindings || {}, head: tracker?.value?.progressionQueue?.[0],
+        return { chatId, status, loaded, actors: tracker?.value?.memoActorBindings || {}, head: tracker?.value?.progressionQueue?.[0],
             revision: campaign?.revision, config: structuredClone(campaign?.value?.progressionSettings || {}),
             globalRevision: global.revision, docs: global.value.progressionLibrary || [] };
     }
@@ -55,15 +57,30 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
     }
 
     function open(target) {
+        if (dialog && !dialog.open) {
+            if (container.parentNode !== dialog) {
+                drawerTarget = state.target;
+                document.body.appendChild(dialog);
+                dialog.appendChild(container);
+            }
+            dialog.showModal();
+        }
+        selectTarget(target);
+    }
+
+    function selectTarget(target) {
         const snapshot = readAllDocs();
         state.target = target === 'current' ? (snapshot.head?.player ? 'player' : snapshot.head?.actorId || 'player') : target;
         state.editing = null;
         refresh();
-        if (dialog && !dialog.open) {
-            document.body.appendChild(dialog);
-            dialog.showModal();
-        }
     }
+
+    function restoreDrawer() {
+        if (dialog.open) return;
+        drawerContent.appendChild(container);
+        selectTarget(drawerTarget);
+    }
+    dialog?.addEventListener('close', restoreDrawer);
 
     function handleOpen(event) {
         const button = event.target.closest?.('[data-progression]');
@@ -157,9 +174,11 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
         const snapshot = readAllDocs();
         container.replaceChildren();
 
-        const heading = document.createElement('h3');
-        heading.textContent = 'Progression Manager';
-        container.appendChild(heading);
+        if (dialog?.open) {
+            const heading = document.createElement('h3');
+            heading.textContent = 'Progression Manager';
+            container.appendChild(heading);
+        }
         const toolbar = document.createElement('div');
         toolbar.className = 'rt-levelup-docs-toolbar';
 
@@ -210,7 +229,8 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
         const key = state.target;
         const shared = key === 'shared';
         const preference = config.actors?.[key] || {};
-        const selected = (shared ? config.shared : preference.docs) || [];
+        const legacyCampaign = !loaded && snapshot.status === 'loaded';
+        const selected = legacyCampaign ? [] : (shared ? sharedProgressionDocIds(config) : preference.docs || []);
         function save(update) {
             void withLock(async () => {
                 if (!loaded || identity().chatId !== snapshot.chatId) throw new Error('Reopen the campaign.');
@@ -239,36 +259,41 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
                 select.appendChild(option);
             }
             select.value = value;
-            select.disabled = state.busy;
+            select.disabled = state.busy || !loaded;
             select.addEventListener('change', () => change(select.value));
             row.appendChild(select);
             list.appendChild(row);
         }
-        if (loaded) {
-            field('Applies to', key, { shared: 'Party', player: 'Player', ...Object.fromEntries(
-                Object.entries(actors).map(([id, actor]) => [id, actor.label])) }, target => open(target));
-            if (shared) {
-                field('Party XP', config.distribution || 'shared', { shared: 'Shared', split: 'Split', 'player-only': 'Player only' },
-                    mode => save(() => { config.distribution = mode; }));
-                field('HP gains', config.hpMode || 'fixed', { fixed: 'Fixed', roll: 'Roll once', minimum: 'Half minimum', higher: 'Higher of two', maximum: 'Maximum' },
-                    mode => save(() => { config.hpMode = mode; }));
-            } else {
-                field('Level-up', preference.mode || (key === 'player' ? 'assisted' : 'automatic'),
-                    { assisted: 'Assisted', automatic: 'Automatic', manual: 'Manual' }, mode => save(() => changeActor({ mode })));
-                field('Shared guidance', preference.optOut ? 'off' : 'on', { on: 'After personal', off: 'Ignore' },
-                    value => save(() => changeActor({ optOut: value === 'off' })));
-            }
+        field('Party XP', config.distribution || 'shared', { shared: 'Shared', split: 'Split', 'player-only': 'Player only' },
+            mode => save(() => { config.distribution = mode; }));
+        field('HP gains', config.hpMode || 'fixed', { fixed: 'Fixed', roll: 'Roll once', minimum: 'Half minimum', higher: 'Higher of two', maximum: 'Maximum' },
+            mode => save(() => { config.hpMode = mode; }));
+        field('Applies to', key, { shared: 'Party', player: 'Player', ...Object.fromEntries(
+            Object.entries(actors).map(([id, actor]) => [id, actor.label])) }, selectTarget);
+        if (!shared) {
+            field('Level-up', preference.mode || (key === 'player' ? 'assisted' : 'automatic'),
+                { assisted: 'Assisted', automatic: 'Automatic', manual: 'Manual' }, mode => save(() => changeActor({ mode })));
+            field('Shared guidance', preference.optOut ? 'off' : 'on', { on: 'After personal', off: 'Ignore' },
+                value => save(() => changeActor({ optOut: value === 'off' })));
         }
         const note = document.createElement('p');
-        note.textContent = loaded ? 'Select optional guidance in priority order. Pending choices keep their proposal until regenerated.'
-            : 'Start a new campaign to use progression. Earlier campaigns are unsupported.';
+        const statusNotes = {
+            loaded: 'This campaign predates character progression. Start a new campaign to use Party XP, HP gains, and progression document selections.',
+            loading: 'Campaign settings will be available after the campaign loads.',
+            failed: 'The campaign failed to load. Reopen it before changing progression settings.',
+            unloaded: 'Open or start a campaign to configure Party XP, HP gains, and progression documents.',
+        };
+        note.textContent = loaded
+            ? 'Select optional guidance in priority order. Pending choices keep their proposal until regenerated.'
+            : statusNotes[snapshot.status];
+        if (legacyCampaign) note.className = 'rt-progression-legacy-notice';
         list.appendChild(note);
-        if (!snapshot.chatId && identity().state === 'unloaded') {
+        if (!snapshot.chatId && snapshot.status === 'unloaded') {
             list.appendChild(createButton('Start new campaign', '', async () => {
                 try {
                     const { ensureCharacterSetupSession } = await import('./character-setup-client.js');
                     await ensureCharacterSetupSession();
-                    open(key);
+                    selectTarget(key);
                 } catch (error) {
                     report(error);
                 }
@@ -303,16 +328,32 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
                     void withLock(() => saveLibrary(snapshot.docs.filter(item => item.id !== doc.id), snapshot));
                 }));
             } else {
-                row.appendChild(createButton('Read rules', '', () => {
-                    const content = document.createElement('p');
-                    content.textContent = doc.content;
-                    row.appendChild(content);
-                }));
+                const content = document.createElement('div');
+                content.className = 'rt-progression-rules';
+                content.hidden = true;
+                const readRules = createButton('Read rules', '', () => {
+                    if (content.hidden && !content.hasChildNodes()) {
+                        const { showdown, DOMPurify } = globalThis;
+                        if (showdown?.Converter && DOMPurify?.sanitize) {
+                            const converter = new showdown.Converter({ headerLevelStart: 4, noHeaderId: true });
+                            const markdown = doc.content.replace(/(\*\*)\r?\n(?=- )/g, '$1\n\n');
+                            content.innerHTML = DOMPurify.sanitize(converter.makeHtml(markdown));
+                        } else {
+                            content.textContent = doc.content;
+                            content.style.whiteSpace = 'pre-wrap';
+                        }
+                    }
+                    content.hidden = !content.hidden;
+                    readRules.setAttribute('aria-expanded', String(!content.hidden));
+                    readRules.textContent = content.hidden ? 'Read rules' : 'Hide rules';
+                });
+                readRules.setAttribute('aria-expanded', 'false');
+                row.append(readRules, content);
             }
             list.appendChild(row);
         }
         container.appendChild(list);
-        if (dialog) container.appendChild(createButton('Close', '', () => dialog.close()));
+        if (dialog?.open) container.appendChild(createButton('Close', '', () => dialog.close()));
     }
 
     const binding = {
@@ -320,6 +361,9 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
         open,
         dispose() {
             root.removeEventListener?.('click', handleOpen);
+            dialog?.removeEventListener('close', restoreDrawer);
+            if (dialog?.open) dialog.close();
+            if (dialog && container.parentNode === dialog) drawerContent.appendChild(container);
             container.replaceChildren();
             bindings.delete(root);
         },

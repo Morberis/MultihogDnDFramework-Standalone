@@ -12,6 +12,12 @@ function fixture(size, opening = true) {
 }
 
 describe('combat scheduling', () => {
+    it('skips dead enemies but schedules a dramatic boss death save', () => {
+        const tracker = fixture(3);
+        tracker.currentMemo = tracker.currentMemo.replaceAll('3/3 HP', '0/3 HP').replace('Raider 2: 0/3 HP', 'Raider 2: 0/3 HP\nBoss Death Saves: Yes');
+        expect(planCombat(tracker, run).queue).toMatchObject([{ name: 'Raider 2', type: 'death save only' }]);
+    });
+
     it.each([1, 3, 10, 24])('uses a frozen batch size of %i for gating, slicing and prompt totals', size => {
         const configured = { ...run, promptSnapshot: { components: { 'global-config': { value: { combatBatchSize: size } } } } };
         expect(planCombat(fixture(size), configured).final).toBe(true);

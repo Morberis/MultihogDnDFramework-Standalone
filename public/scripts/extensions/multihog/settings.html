@@ -5,18 +5,6 @@
             <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
         </div>
         <div class="inline-drawer-content">
-            <div class="inline-drawer">
-                <div class="inline-drawer-toggle inline-drawer-header">
-                    <b>Progression</b>
-                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
-                </div>
-                <div class="inline-drawer-content">
-                    <button type="button" class="menu_button" data-progression="shared">Progression Manager</button>
-                    <dialog id="rt-progression-dialog">
-                        <div id="rpg_level_up_docs_container" class="rt-levelup-docs-container"></div>
-                    </dialog>
-                </div>
-            </div>
             <!-- SUB-DRAWER 1: GENERAL SETTINGS -->
             <div class="inline-drawer">
                 <div class="inline-drawer-toggle inline-drawer-header">
@@ -628,6 +616,19 @@
                 </div>
                 <div class="inline-drawer-content">
                     <div class="flex-container flexFlowColumn gap-1">
+
+                        <div class="inline-drawer">
+                            <div class="inline-drawer-toggle inline-drawer-header">
+                                <i class="fa-solid fa-book-open" style="margin-right: 6px; opacity: 0.65;" aria-hidden="true"></i>
+                                <b>Character Progression Documents</b>
+                                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
+                            </div>
+                            <div class="inline-drawer-content">
+                                <p>Multihog passes selected progression documents to the AI during character creation and level-up. These documents guide decisions about stats, abilities, and other character progression rules. Use Multihog Core, a custom adaptation of D&amp;D, or supply your own documents. You can also leave all documents unselected and let the AI improvise, as in earlier versions of Multihog.</p>
+                                <div id="rpg_level_up_docs_container" class="rt-levelup-docs-container"></div>
+                                <dialog id="rt-progression-dialog" aria-label="Progression Manager"></dialog>
+                            </div>
+                        </div>
 
                         <label class="flex-container alignItemsCenter" for="rpg_combat_batch_size">
                             <b>Combat batch size</b>

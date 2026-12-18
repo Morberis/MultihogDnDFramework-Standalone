@@ -11,7 +11,10 @@ function paused(message, code = 'COMBAT_PAUSED') {
     throw new MultihogStateError(message, code, 409);
 }
 
+export const combatEndLine = /^\s*<end_combat\s*\/>\s*$/im;
+
 export function visibleBeat(text, final) {
+    if (combatEndLine.test(text)) return text.replace(combatEndLine, '\n').trimStart();
     return final ? text : text.split(/<choices\b|\*\(Status:/i)[0].replace(/<[^>]*$/, '');
 }
 
@@ -59,7 +62,8 @@ export async function commitBatch(context, batch, draft, payload, sliceText) {
     const { repository, job, signal, run } = context;
     const { plan, count, progress } = batch;
     repository.recordGenerationActivity({ job, source: 'combat-initializer', stage: 'combat-batch', detail: 'Updating combat state…' });
-    const { operations, revision } = await executeStateTrackerJob({ ...context, sliceText });
+    const endCombat = payload.combatProgress.endCombat;
+    const { operations, revision } = await executeStateTrackerJob({ ...context, sliceText, endCombat });
     signal?.throwIfAborted();
     if (revision !== batch.revision) paused('Tracker revision conflict.', 'COMBAT_CONFLICT');
     const last = plan.slice.at(-1);
@@ -68,14 +72,15 @@ export async function commitBatch(context, batch, draft, payload, sliceText) {
     const segment = job.payload?.combatGranted === count ? 1 : (progress?.segment || 0) + 1;
     const nextProgress = { count: count + 1, batchSize: plan.batchSize, segment, cursor: last.id, round: last.round, acted,
         revision: revision + 1, length: payload.mes.length };
-    const nextPayload = { ...payload, combatProgress: nextProgress };
+    const nextPayload = { ...payload, combatProgress: endCombat ? { count: count + 1, done: true, revision: revision + 1 } : nextProgress };
     commitNarratorTool(repository, {
-        job, call: { id: 'batch-' + count, name: 'internal_combat_slice', arguments: JSON.stringify(plan.slice) },
+        job, call: { id: 'batch-' + count, name: 'internal_combat_slice', arguments: JSON.stringify(endCombat ? { endCombat } : plan.slice) },
         combatCheckpoint: { revision, draftRevision: draft.revision, payload: nextPayload },
         renderResult: () => 'committed',
         trackerWrite(prior) {
             const next = { ...prior, ...Object.fromEntries(operations.map(op => [op.path, op.value])) };
             if (isCombatMemoActive(next.currentMemo)) {
+                if (endCombat) paused('Unable to end combat.');
                 next.combatSchedule = plan.schedule;
                 const remaining = planCombat(next, run, nextProgress);
                 if (!remaining) paused('Unable to reconcile initiative.');

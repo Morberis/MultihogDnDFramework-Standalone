@@ -1,5 +1,5 @@
 import { extractCombatBlock, parseParticipantBlocks, stripTrailingUnitIndex, pluralizeGroupName } from './combat-tool-contract.js';
-import { parseCombatants, isResolvedCombatantStatusLine } from '../extensions/multihog/src/state/combat-persistence.js';
+import { parseCombatants, isResolvedCombatantStatusLine, enemyDiesAtZero } from '../extensions/multihog/src/state/combat-persistence.js';
 
 import { combatBatchSize } from './combat-settings.js';
 export { COMBAT_BATCH_SIZE } from './combat-settings.js';
@@ -40,7 +40,7 @@ function action(card) {
     if (!card || card.lines.some(isResolvedCombatantStatusLine)) return null;
     const body = card.lines.join('\n');
     const hp = body.match(/:\s*(-?[\d,]+)(?:\/[\d,?]+)?\s*HP\b/i);
-    if ((hp && Number(hp[1].replaceAll(',', '')) <= 0) || /Status:\s*dying\b/i.test(body)) return 'death save only';
+    if ((hp && Number(hp[1].replaceAll(',', '')) <= 0) || /Status:\s*dying\b/i.test(body)) return enemyDiesAtZero(card) ? null : 'death save only';
     if (/Status:[^|\n]*(?:incapacitated|unconscious|paralyzed|stunned)/i.test(body)) return 'recovery check only';
     return 'act';
 }
@@ -99,7 +99,10 @@ export function combatDirective(plan, count) {
     return [
         'COMBAT BATCH ' + (count + 1) + '/' + (count + plan.totalRemaining) + ' overrides normal combat instructions.',
         count || plan.opening ? 'Do not replay the player action.' : 'Resolve the submitted player action once before these turns.',
-        'Continue seamlessly. Resolve ONLY these actors in order, observing round boundaries exactly once. Allow reactions. Skip newly defeated actors. Stop for incapacitation or required player input.',
+        'Enemies die immediately at 0 HP without death saves unless explicitly marked "Boss Death Saves: Yes".',
+        'Before the first NPC and after each action, check whether combat is over. Honor an explicit exit from combat mode, successful escape, surrender, or no remaining active opposition. A failed escape alone does not end combat.',
+        'If combat ends, immediately skip ALL remaining turns, even the entire list. Narrate the outcome, then put <end_combat/> on its own line and give normal noncombat choices and footer. This overrides all batch limits below. Never fill turns with standby actions or HP recaps.',
+        'Only while combat continues, resolve ONLY these actors in order, observing round boundaries exactly once. Allow reactions. Skip newly defeated actors. Stop for incapacitation or required player input.',
         'Never mention batches, count who has acted or is waiting, or recap initiative progress. Continue directly with the action.',
         ...plan.slice.map(item => 'Round ' + item.round + ' | ' + item.name + ' | ' + item.type),
         plan.final ? 'Return control in round ' + plan.playerRound + '. Present updated CYOA options if appropriate.'

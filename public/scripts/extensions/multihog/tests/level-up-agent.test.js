@@ -635,6 +635,13 @@ describe('Reference Docs UI & Pending Level-Up Banner DOM', () => {
         const { root, container } = createDomHarness();
         bindLevelUpDocsControls(root, { supported: () => true });
 
+        const coreToggle = container.querySelector('.rt-levelup-doc-toggle');
+        expect(coreToggle.checked).toBe(true);
+        coreToggle.checked = false;
+        coreToggle.dispatchEvent({ type: 'change' });
+        await vi.waitFor(() => expect(mocks.campaignValue.progressionSettings.shared).toEqual([]));
+        await vi.waitFor(() => expect(container.querySelector('.rt-levelup-doc-toggle').checked).toBe(false));
+
         container.querySelector('.rt-levelup-doc-add').click();
         container.querySelector('.rt-levelup-doc-title-input').value = 'My Homebrew Table';
         container.querySelector('.rt-levelup-doc-content-input').value = 'Level 3: +1d10 HP';

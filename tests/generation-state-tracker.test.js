@@ -89,7 +89,8 @@ describe('server-owned State Tracker execution', () => {
         });
     }
 
-    test.each([7, 10, 13, 19, 8, 37])('combat resolves %i actors in durable slices', async size => {
+    test.each([7, 10, 13, 19, 8, 37, 9])('combat handles %i actors in durable slices', async size => {
+        const earlyExit = size === 9;
         const batchSize = size === 10 ? 3 : 6;
         const setSize = value => multihog.commitComponent({ scope: 'global', scopeId: 'current', component: 'global-config',
             expectedRevision: multihog.getComponent('global', 'current', 'global-config').revision, mutationId: randomUUID(),
@@ -111,6 +112,10 @@ describe('server-owned State Tracker execution', () => {
             if (request.purpose === 'state-tracker') {
                 if (fail) { fail = false; yield { type: 'delta', text: 'invalid' }; }
                 else yield { type: 'delta', text: 'NO_CHANGES_DETECTED' };
+            } else if (earlyExit) {
+                assert.ok(request.messages.at(-1).content.includes('<end_combat/>'));
+                yield { type: 'delta', text: 'You escape.\n<end_com' };
+                yield { type: 'delta', text: 'bat/>\n<choices>Explore</choices>' };
             } else if (size === 7) {
                 const state = multihog.getComponent('campaign', chat.chatId, 'tracker').value;
                 assert.ok(state.currentMemo.includes('XP: 0/300'));
@@ -166,12 +171,19 @@ describe('server-owned State Tracker execution', () => {
             job = multihog.claimNextJob({ kinds: ['narrator'] });
         }
         await execute();
-        const count = Math.ceil(size / batchSize);
+        const count = earlyExit ? 1 : Math.ceil(size / batchSize);
         expect(calls.filter(kind => kind === 'narrator')).toHaveLength(count);
         expect(calls.filter(kind => kind === 'state-tracker')).toHaveLength(count + 1);
         const messages = chats.getChat(chat.chatId).messages;
         expect(messages).toHaveLength(2);
-        expect(messages.at(-1).mes.match(/A strike/g)).toHaveLength(count);
+        if (earlyExit) {
+            assert.ok(messages.at(-1).mes.includes('You escape.'));
+            assert.ok(!messages.at(-1).mes.includes('end_combat'));
+            const state = multihog.getComponent('campaign', chat.chatId, 'tracker').value;
+            assert.ok(!state.currentMemo.includes('COMBAT ROUND'));
+            assert.equal(state.combatSchedule, null);
+            assert.equal(state.combatAftermath.encounterId, queued.runId);
+        } else assert.equal(messages.at(-1).mes.match(/A strike/g).length, count);
         expect(messages.at(-1).mes.match(/<choices>/g)).toHaveLength(1);
         expect(multihog.getGenerationRun(queued.runId).jobs.find(item => item.kind === 'narrator').output.combatTracked).toBe(true);
         if (size === 7) {

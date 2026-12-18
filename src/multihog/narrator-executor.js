@@ -1,4 +1,4 @@
-import { prepareBatch, commitBatch, visibleBeat } from './combat-chain.js';
+import { prepareBatch, commitBatch, visibleBeat, combatEndLine } from './combat-chain.js';
 import { completeCombatFooter } from '../../public/scripts/multihog/prompt-snapshot.js';
 import { modelCorrection } from './model-correction.js';
 import crypto from 'node:crypto';
@@ -447,7 +447,7 @@ export async function executeNarratorJob({
                 await persist({ ...payload, combatProgress: { ...batch.progress, done: true } });
                 break;
             }
-            if (!pending) await persist({ ...payload, combatProgress: { ...payload.combatProgress, pending: true } });
+            if (!pending) await persist({ ...payload, combatProgress: { ...payload.combatProgress, pending: true, endCombat: combatEndLine.test(assistantContent) } });
             payload = await commitBatch({ repository, chats, lore, job, provider, directories, readSecret, signal, run },
                 batch, draft, payload, beat);
             draft = { ...draft, revision: Number(draft.revision) + 1, payload };

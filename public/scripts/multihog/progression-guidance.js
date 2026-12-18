@@ -46,9 +46,13 @@ Use these defaults only where they fit the memo.
 ---`,
 };
 
+export function sharedProgressionDocIds(settings) {
+    return settings.shared ?? [coreRules.id];
+}
+
 export function guidance(library = [], settings = {}, key = 'player') {
     const personal = settings.actors?.[key] || {};
-    const shared = personal.optOut ? [] : settings.shared || [];
+    const shared = personal.optOut ? [] : sharedProgressionDocIds(settings);
     const ids = [...new Set([...(personal.docs || []), ...shared])];
     return ids.flatMap(id => {
         const doc = [coreRules, ...library].find(item => item.id === id);

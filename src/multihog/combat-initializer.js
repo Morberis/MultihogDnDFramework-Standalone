@@ -97,6 +97,7 @@ export function composeCombatInitializerMessages({ chats, run, args, settings, c
    - \`Abilities: ...\`
    - \`Spells:\` (CASTER only — structured as \`Spells: Cantrips: ...\` and \`Spells: Level N (avail/max): ...\`, never a flat comma list; omit for MARTIAL)
    - \`Other: ...\`
+   - Only for a rare major boss whose last stand adds drama, optionally include a separate line "Boss Death Saves: Yes". All other enemies die immediately at 0 HP.
    - \`Status: Healthy\` (or active starting condition)
 6. NEVER include [PARTY] members or the Player Character inside \`ENEMIES:\` or \`NON-PARTY ALLIES:\`.
 7. If an active lore entry provides a \`Combat Profile:\` for a returning named NPC, reuse its exact stats verbatim.
