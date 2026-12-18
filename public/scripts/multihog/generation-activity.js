@@ -33,6 +33,8 @@ const toolStages = {
     'tool-failed': ['error', 'Failed.'],
 };
 const combatInitStages = {
+    'combat-batch': ['progress', detail => detail?.trim() || 'Resolving combat…'],
+    'batch-fallback': ['error', 'Ambiguous initiative. Using normal resolution.'],
     'tool-start': ['progress', 'Generating combat stats and rolling initiative…'],
     'combat-init': ['progress', 'Generating combat stats and rolling initiative…'],
     'combat-init-retry': ['progress', 'Validating and retrying combat stat blocks…'],

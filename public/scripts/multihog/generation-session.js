@@ -42,6 +42,9 @@ export function describeGenerationSession({ run = null, error = null, preparing 
     const blockedPrefix = blockedTask ? `${blockedTask} couldn’t start. ` : '';
     const failed = REQUIRED_FAILURES(run);
     if (run.status === 'barrier_failed') {
+        if (failed.some(job => ['COMBAT_LIMIT', 'COMBAT_PAUSED'].includes(job.error?.code))) {
+            return { kind: 'blocked', text: 'Combat paused', actions: ['retry'], retryLabel: 'Continue Combat', disabled: acting };
+        }
         const replySaved = isNarratorCommitted(run);
         const requiredWorkFailed = run.mode === 'rebuild' ? 'Campaign rebuild failed; the next generation is blocked.'
             : 'Reply saved. Required turn processing failed; the next generation is blocked.';
@@ -57,6 +60,9 @@ export function describeGenerationSession({ run = null, error = null, preparing 
             ...(run.mode === 'rebuild' ? { stopLabel: 'Stop rebuild' } : {}),
             disabled: acting,
         };
+    }
+    if (run.status === 'awaiting_client_tool' && run.jobs?.some(job => job.payload?.combatWaiting)) {
+        return { kind: 'idle', actions: [] };
     }
     if (run.status === 'awaiting_client_tool') return { kind: 'client-tool',
         text: blockedPrefix + 'Narrator is waiting for a third-party browser tool. Its client must return, or this turn can be stopped.',
@@ -141,6 +147,11 @@ export function createGenerationSession({
     function detach() {
         const session = active;
         if (!session) return;
+        if (session.signal.aborted && session.run?.draft?.payload?.combatProgress && !isTerminalGenerationStatus(session.run.status)) {
+            const { id, chatRevision } = session.run;
+            void abort(id, { ...transportOptions(), expectedRevision: chatRevision, mutationId: generateUuid() })
+                .catch(error => console.warn('Could not pause combat on navigation.', error));
+        }
         // Release this view before a replacement can acquire its controls.
         if (session.busy) view.onBusy?.(false, session.run);
         active = null;
@@ -401,7 +412,7 @@ export function createGenerationSession({
             } else return false;
             const updated = await read(run.id, options);
             if (owns(session)) attach(session, updated);
-            return action !== 'stop' || updated.status === 'aborted';
+            return action !== 'stop' || updated.status === 'aborted' || updated.jobs?.some(item => item.error?.code === 'COMBAT_PAUSED') === true;
         } catch (error) {
             // Rejected actions leave the existing view and Stop control intact.
             if (owns(session)) {

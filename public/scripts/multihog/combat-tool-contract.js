@@ -4,7 +4,7 @@ import { isResolvedCombatantStatusLine, parseCombatants } from '../extensions/mu
 
 export const START_COMBAT_TOOL_NAME = 'start_combat';
 
-export const START_COMBAT_ANTI_STUTTER_DIRECTIVE = 'Combat initialized (Round 1). Do not repeat prior narration. Resolve actions for any combatants ahead of the player in initiative order using these authoritative stats, then present updated CYOA options for the player\'s turn.';
+export const START_COMBAT_ANTI_STUTTER_DIRECTIVE = 'Combat initialized (Round 1). Do not repeat prior narration. An explicit combat batch overrides the following instructions. Otherwise resolve actions for any combatants ahead of the player in initiative order using these authoritative stats, then present updated CYOA options for the player\'s turn.';
 
 export const START_COMBAT_TOOL = Object.freeze({
     type: 'function',
@@ -124,7 +124,7 @@ function parseRefOrDexMod(lines) {
     return 0;
 }
 
-function parseParticipantBlocks(blockText) {
+export function parseParticipantBlocks(blockText) {
     const blocks = [];
     let current = null;
     for (const rawLine of String(blockText || '').split(/\r?\n/)) {
@@ -274,7 +274,7 @@ export function stripTrailingUnitIndex(name) {
     return match ? match[1].trim() : null;
 }
 
-function pluralizeGroupName(base) {
+export function pluralizeGroupName(base) {
     const trimmed = String(base || '').trim();
     if (!trimmed) return trimmed;
     if (/s$/i.test(trimmed)) return trimmed;
@@ -290,12 +290,7 @@ const ROLE_PRIORITY = Object.freeze({
     enemies: 3,
 });
 
-/**
- * Roll deterministic `1d20 + Ref` initiative for all combat participants.
- * Identical numbered grunt types on the same side with identical Ref modifiers
- * share a single group slot in the Initiative/Turn Order bar while keeping
- * every combatant stat block discrete.
- */
+/** Roll one independent d20 + Ref per participant, including numbered creatures. */
 export function rollCombatInitiative(entities, partyParticipants = [], { rollDie = secureRollDie } = {}) {
     const slots = [];
     for (const member of partyParticipants || []) {
@@ -308,34 +303,7 @@ export function rollCombatInitiative(entities, partyParticipants = [], { rollDie
         });
     }
 
-    const gruntGroups = new Map();
-    const ungrouped = [];
     for (const entity of entities || []) {
-        const base = stripTrailingUnitIndex(entity.name);
-        const mod = Number.isFinite(Number(entity.refMod)) ? Math.trunc(Number(entity.refMod)) : 0;
-        if (base) {
-            const key = `${entity.side}:${base.toLowerCase()}:${mod}`;
-            if (!gruntGroups.has(key)) gruntGroups.set(key, { base, side: entity.side, mod, entities: [] });
-            gruntGroups.get(key).entities.push(entity);
-        } else {
-            ungrouped.push(entity);
-        }
-    }
-
-    for (const group of gruntGroups.values()) {
-        if (group.entities.length >= 2) {
-            slots.push({
-                label: pluralizeGroupName(group.base),
-                mod: group.mod,
-                role: group.side === 'allies' ? 'allies' : 'enemies',
-                members: group.entities.map(entity => entity.name),
-            });
-        } else {
-            ungrouped.push(...group.entities);
-        }
-    }
-
-    for (const entity of ungrouped) {
         const mod = Number.isFinite(Number(entity.refMod)) ? Math.trunc(Number(entity.refMod)) : 0;
         slots.push({
             label: entity.name,

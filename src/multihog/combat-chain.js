@@ -1,0 +1,94 @@
+import { randomInt } from 'node:crypto';
+import { buildRngBlock, combatFooterReminder, makeRngQueue, mergeSnapshotSettings, RNG_QUEUE_LEN } from '../../public/scripts/multihog/prompt-snapshot.js';
+import { planCombat, combatDirective, MAX_COMBAT_SLICES } from '../../public/scripts/multihog/combat-batches.js';
+import { isCombatMemoActive } from '../../public/scripts/multihog/combat-state.js';
+import { executeStateTrackerJob } from './state-tracker-executor.js';
+import { commitNarratorTool } from './narrator-tool-store.js';
+import { MultihogStateError } from './errors.js';
+
+function paused(message, code = 'COMBAT_PAUSED') {
+    throw new MultihogStateError(message, code, 409);
+}
+
+export function visibleBeat(text, final) {
+    return final ? text : text.split(/<choices\b|\*\(Status:/i)[0].replace(/<[^>]*$/, '');
+}
+
+// Checkpoint this assignment before dispatch. Tool continuations and retries share it
+// until commitBatch replaces the draft progress for the next slice.
+export function batchRolls(snapshot, turnId, random = () => randomInt(2 ** 32) / 2 ** 32, actors = 0) {
+    const settings = mergeSnapshotSettings(snapshot);
+    if (settings.enabled === false || !settings.rngEnabled) return '';
+    const blocks = [];
+    if (settings.rngQueueD20 !== false) blocks.push(buildRngBlock(makeRngQueue(Math.max(RNG_QUEUE_LEN, actors), false, random), false, turnId));
+    if (settings.rngQueueD100) blocks.push(buildRngBlock(makeRngQueue(null, true, random), true, turnId));
+    return blocks.join('\n');
+}
+
+export function prepareBatch(repository, run, job, draft, used) {
+    const progress = draft.payload?.combatProgress;
+    const tracker = repository.getComponent('campaign', run.chatId, 'tracker');
+    const active = isCombatMemoActive(tracker.value.currentMemo);
+    if (!progress && (!active || run.mode === 'continue')) return null;
+    if (progress && progress.revision !== tracker.revision) paused('Tracker changed. Review combat state.', 'COMBAT_CONFLICT');
+    const plan = active ? planCombat(tracker.value, run, progress) : null;
+    if (!progress && !plan) {
+        repository.recordGenerationActivity({ job, source: 'combat-initializer', stage: 'batch-fallback', detail: 'Ambiguous initiative. Using normal resolution.' });
+        return null;
+    }
+    if (!progress && plan.final) return null;
+    if (active && !plan) paused('Invalid combat position.');
+    const count = progress?.count || 0;
+    const closing = !plan?.slice?.length;
+    if (!closing && Math.max(used, progress?.segment || 0) >= MAX_COMBAT_SLICES) paused('Combat paused at the batch limit.', 'COMBAT_LIMIT');
+    const prefix = String(draft.payload.mes || '').slice(0, progress?.length || 0);
+    const directive = combatDirective(plan, count);
+    const rolls = closing ? '' : progress?.rolls ?? batchRolls(run.promptSnapshot, run.id + '-' + (count + 1), undefined, plan.slice.length);
+    const detail = closing ? 'Concluding combat…' : 'Round ' + plan.slice[0].round + ' — Resolving combat batch ' + (count + 1) + '/' + (count + plan.totalRemaining) + '…';
+    repository.recordGenerationActivity({ job, source: 'combat-initializer', stage: 'combat-batch', detail });
+    return { plan, closing, prefix, count, revision: tracker.revision, progress, rolls, instruction: {
+        role: 'system', content: [directive, 'Latest authoritative state:', tracker.value.currentMemo,
+            prefix && 'Already narrated (continue without replay):\n' + prefix.slice(-8000),
+            rolls && 'Only the queues below apply to these actions. Start each at line 1. Earlier narration consumes no lines here. Never infer offsets from previous attacks or damage. Use these queues instead of dice tools.',
+            rolls, (closing || plan.final) && combatFooterReminder(run.promptSnapshot)].filter(Boolean).join('\n'),
+    } };
+}
+
+export async function commitBatch(context, batch, draft, payload, sliceText) {
+    const { repository, job, signal, run } = context;
+    const { plan, count, progress } = batch;
+    repository.recordGenerationActivity({ job, source: 'combat-initializer', stage: 'combat-batch', detail: 'Updating combat state…' });
+    const { operations, revision } = await executeStateTrackerJob({ ...context, sliceText });
+    signal?.throwIfAborted();
+    if (revision !== batch.revision) paused('Tracker revision conflict.', 'COMBAT_CONFLICT');
+    const last = plan.slice.at(-1);
+    const acted = [...(progress?.round === last.round ? progress.acted || [] : []),
+        ...plan.slice.filter(item => item.round === last.round).map(item => item.id)];
+    const segment = job.payload?.combatGranted === count ? 1 : (progress?.segment || 0) + 1;
+    const nextProgress = { count: count + 1, batchSize: plan.batchSize, segment, cursor: last.id, round: last.round, acted,
+        revision: revision + 1, length: payload.mes.length };
+    const nextPayload = { ...payload, combatProgress: nextProgress };
+    commitNarratorTool(repository, {
+        job, call: { id: 'batch-' + count, name: 'internal_combat_slice', arguments: JSON.stringify(plan.slice) },
+        combatCheckpoint: { revision, draftRevision: draft.revision, payload: nextPayload },
+        renderResult: () => 'committed',
+        trackerWrite(prior) {
+            const next = { ...prior, ...Object.fromEntries(operations.map(op => [op.path, op.value])) };
+            if (isCombatMemoActive(next.currentMemo)) {
+                next.combatSchedule = plan.schedule;
+                const remaining = planCombat(next, run, nextProgress);
+                if (!remaining) paused('Unable to reconcile initiative.');
+                const round = remaining.queue.length || remaining.stopped ? last.round : remaining.playerRound;
+                next.currentMemo = next.currentMemo.replace(/COMBAT ROUND\s+\d+/i, 'COMBAT ROUND ' + round);
+                nextProgress.done = plan.final && !remaining.queue.length;
+                if (remaining.queue[0]?.id === last.id && remaining.queue[0].round === last.round) paused('Initiative failed to advance.');
+                if (remaining.queue.length) {
+                    nextPayload.mes = visibleBeat(payload.mes, false).trimEnd();
+                    nextProgress.length = nextPayload.mes.length;
+                }
+            } else nextProgress.done = plan.final;
+            return { next, paths: [...new Set([...operations.map(op => op.path), 'combatSchedule', 'currentMemo', 'memoActorBindings'])] };
+        },
+    });
+    return nextPayload;
+}

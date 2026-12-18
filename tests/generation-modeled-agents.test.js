@@ -205,6 +205,28 @@ describe('complete server-owned modeled-agent pipeline', () => {
         return { id, job, queued, args };
     }
 
+    test('combat suppresses automatic lore even when due', async () => {
+        commit('tracker', [{ type: 'set', path: 'currentMemo', value: '[COMBAT]Round 2[/COMBAT]' }], 'active');
+        const { job, args, queued } = scheduledCleanupFixture();
+        await executeLorebookAgentJob({ ...args, job, provider: { dispatch() { throw new Error('unexpected dispatch'); } } });
+        expect(multihog.getGenerationRun(queued.runId).jobs.find(row => row.id === job.id).output.skipped).toBe('combat');
+    });
+
+    test('pending aftermath bypasses cadence and clears atomically on success', async () => {
+        const { job, args } = scheduledCleanupFixture({ runEvery: 99 });
+        commit('tracker', [{ type: 'set', path: 'currentMemo', value: '[COMBAT]Round 2[/COMBAT]' }], 'ambush');
+        commit('tracker', [{ type: 'set', path: 'currentMemo', value: '' }], 'aftermath');
+        const marker = multihog.getComponent('campaign', chat.chatId, 'tracker').value.combatAftermath;
+        expect(marker).toBeTruthy();
+        const provider = { async *dispatch() { yield { type: 'tool_call', name: 'commit', arguments: '{}' }; } };
+        multihog.testHooks.beforeCommit = () => { throw new Error('interrupt sweep'); };
+        await expect(executeLorebookAgentJob({ ...args, job, provider })).rejects.toThrow('interrupt sweep');
+        delete multihog.testHooks.beforeCommit;
+        expect(multihog.getComponent('campaign', chat.chatId, 'tracker').value.combatAftermath).toEqual(marker);
+        await executeLorebookAgentJob({ ...args, job, provider });
+        expect(multihog.getComponent('campaign', chat.chatId, 'tracker').value.combatAftermath).toBeNull();
+    });
+
     test.each([{ enabled: false }, { frameworkEnabled: false }, { paused: true }, { runEvery: 2 }])(
         'skipped automatic passes never count or schedule cleanup: %j', async options => {
             const { args, job } = scheduledCleanupFixture(options);

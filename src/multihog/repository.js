@@ -1,4 +1,5 @@
 import { keywordHits } from './lore-keywords.js';
+import { isCombatMemoActive } from '../../public/scripts/multihog/combat-state.js';
 import crypto from 'node:crypto';
 import { cancelExpiredProviderAccounting, recordProviderAccounting, readProviderAccounting } from './provider-accounting-store.js';
 import { readNativeGenerationProfile } from './native-profile-capture.js';
@@ -116,7 +117,7 @@ const MAX_UTILITY_REQUEST_BYTES = 2 * 1024 * 1024;
 const MAX_UTILITY_RUNS = 1_000;
 const UTILITY_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
 const RETRY_DELAYS_MS = Object.freeze([1_000, 5_000, 30_000]);
-const NON_RETRYABLE_GENERATION_ERRORS = new Set(['PROVIDER_SECRET_MISSING', 'NARRATOR_OUTPUT_LIMIT', 'WORLD_SKELETON_SOURCE_REQUIRED', 'PLAYER_BUBBLE_FROZEN']);
+const NON_RETRYABLE_GENERATION_ERRORS = new Set(['COMBAT_PAUSED', 'COMBAT_LIMIT', 'COMBAT_CONFLICT', 'PROVIDER_SECRET_MISSING', 'NARRATOR_OUTPUT_LIMIT', 'WORLD_SKELETON_SOURCE_REQUIRED', 'PLAYER_BUBBLE_FROZEN']);
 const RECOVERY_TABLES = Object.freeze([
     'multihog_image_media',
     'multihog_evolution_history',
@@ -1454,6 +1455,20 @@ export class MultihogRepository {
             externalizeLibraryImports(this.database, value);
         }
         const priorValue = stored?.value || {};
+        if (writesMemo && isCombatMemoActive(priorValue.currentMemo) && !isCombatMemoActive(value.currentMemo)) {
+            value.combatAftermath ||= { encounterId: priorValue.combatSchedule?.encounterId || mutationId,
+                startMessageId: priorValue.combatSchedule?.startMessageId || null };
+            value.combatSchedule = null;
+        }
+        if (writesMemo && value.combatSchedule && actorBindingsOverride) {
+            for (const [id, binding] of Object.entries(actorBindingsOverride)) {
+                const previous = priorValue.memoActorBindings?.[id]?.label;
+                if (!previous || binding.label === previous) continue;
+                for (const actor of value.combatSchedule.actors) {
+                    if (actor.name === previous) actor.name = binding.label;
+                }
+            }
+        }
         if (writesMemo) updateBenchTimers(this.database, scopeId, priorValue, value, now, benchRequests, variantId);
         const payload = serialize(value);
         const bytes = Buffer.byteLength(payload);
@@ -1491,7 +1506,7 @@ export class MultihogRepository {
             recordComponentEffect(this.database, {
                 variantId, chatId: scopeId, component, before: priorValue, after: value,
                 paths: [...operations.map(operation => operation.path),
-                    ...(writesMemo ? ['memoActorBindings', 'benchTimerIds'] : [])], now,
+                    ...(writesMemo ? ['memoActorBindings', 'benchTimerIds', 'combatSchedule', 'combatAftermath'] : [])], now,
             });
         }
         const response = { scope, scopeId, component, revision, checksum: payloadChecksum, value, committedAt: now, idempotent: false,
@@ -1718,7 +1733,7 @@ export class MultihogRepository {
             throw new MultihogStateError('Skeleton source choices require inspected immutable-book intents.', 'SKELETON_SOURCE_INTENT_REQUIRED', 410);
         }
         if (component === MULTIHOG_COMPONENTS.TRACKER && Array.isArray(operations)
-            && operations.some(operation => ['memoActorBindings', 'benchTimerIds', 'benchEtaByActorId', 'debugBenchEtaByActorId'].includes(pathParts(operation.path)[0]))) {
+            && operations.some(operation => ['combatSchedule', 'combatAftermath', 'memoActorBindings', 'benchTimerIds', 'benchEtaByActorId', 'debugBenchEtaByActorId'].includes(pathParts(operation.path)[0]))) {
             throw new MultihogStateError('Memo actor bindings belong to the owning memo writer.', 'MEMO_ACTOR_INTENT_REQUIRED', 410);
         }
         if (component === MULTIHOG_COMPONENTS.VISUAL && Array.isArray(operations)
@@ -3168,7 +3183,37 @@ export class MultihogRepository {
         }
     }
 
-    pauseForClientTool({ jobId, leaseToken, toolCall }) {
+    setCombatBatchMode(runId, { mutationId, expectedRevision, count, action }) {
+        if (!['auto', 'manual', 'next'].includes(action) || !Number.isSafeInteger(count) || count < 0) {
+            throw new MultihogStateError('Invalid combat control.', 'INVALID_COMBAT_CONTROL', 400);
+        }
+        return commitGenerationMutation(this, {
+            mutationId, request: { action: 'combat.control', runId, expectedRevision, count, control: action },
+            apply: () => {
+                const run = this.getGenerationRun(runId);
+                this.#assertGenerationActionRevision(run, expectedRevision);
+                const progress = run.draft?.payload?.combatProgress;
+                const job = run.jobs.find(item => item.kind === 'narrator');
+                const waiting = job?.status === 'awaiting_client_tool' && job.payload.combatWaiting === true;
+                if (!progress || progress.done || progress.count !== count || !job
+                    || (waiting ? action === 'manual' : job.status !== 'running' || action === 'next')) {
+                    throw new MultihogStateError('Combat has advanced. Check the current batch.', 'COMBAT_CONTROL_CONFLICT', 409);
+                }
+                const now = Date.now();
+                const payload = { ...job.payload, combatManual: action !== 'auto', combatWaiting: false };
+                if (waiting) payload.combatGranted = count;
+                this.database.prepare(`UPDATE multihog_generation_jobs SET payload_json = ?, updated_at = ?,
+                    status = CASE WHEN ? THEN 'queued' ELSE status END,
+                    attempt_count = CASE WHEN ? THEN 0 ELSE attempt_count END WHERE id = ?`)
+                    .run(serialize(payload), now, Number(waiting), Number(waiting), job.id);
+                if (waiting) this.database.prepare(`UPDATE multihog_generation_runs SET status = 'queued',
+                    updated_at = ? WHERE id = ?`).run(now, runId);
+                return { manual: payload.combatManual, resumed: waiting };
+            },
+        });
+    }
+
+    pauseForClientTool({ jobId, leaseToken, toolCall, combatBoundary = false }) {
         if (!toolCall || !toolCall.name) {
             throw new MultihogStateError('A client tool call is required.', 'INVALID_CLIENT_TOOL', 400);
         }
@@ -3181,7 +3226,9 @@ export class MultihogRepository {
                 if (job.status !== 'running' || job.lease_token !== leaseToken || Number(job.lease_expires_at) <= now) {
                     throw new MultihogStateError('Generation job lease is no longer valid.', 'GENERATION_JOB_LEASE_CONFLICT', 409);
                 }
-                const payload = { ...parse(job.payload_json, {}), clientToolCall: toolCall };
+                const payload = parse(job.payload_json, {});
+                if (combatBoundary) payload.combatWaiting = true;
+                else payload.clientToolCall = toolCall;
                 this.database.prepare(`UPDATE multihog_generation_jobs SET status = 'awaiting_client_tool',
                     payload_json = ?, lease_token = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ?`)
                     .run(serialize(payload), now, job.id);
@@ -3207,7 +3254,7 @@ export class MultihogRepository {
                     throw new MultihogStateError('The client tool does not belong to this run.', 'CLIENT_TOOL_RUN_CONFLICT', 409);
                 }
                 this.#assertGenerationActionRevision(this.getGenerationRun(job.run_id), expectedRevision);
-                if (job.status !== 'awaiting_client_tool') {
+                if (job.status !== 'awaiting_client_tool' || parse(job.payload_json, {}).combatWaiting) {
                     throw new MultihogStateError('Only a paused Narrator job can resume a client tool.',
                         'CLIENT_TOOL_NOT_PAUSED', 409);
                 }
@@ -3285,6 +3332,11 @@ export class MultihogRepository {
                 }
                 if (run.jobs.some(job => job.kind === 'narrator' && job.status === 'failed')) {
                     this.#restoreNarratorDraft(runId, now);
+                    if (run.draft?.payload?.combatProgress) {
+                        this.database.prepare(`UPDATE chat_stream_drafts SET draft_revision = draft_revision + 1,
+                            payload_json = json_set(payload_json, '$.combatProgress.segment', 0), updated_at = ?
+                            WHERE draft_id = ? AND chat_id = ?`).run(now, run.draftId, run.chatId);
+                    }
                 }
                 const result = this.database.prepare(`UPDATE multihog_generation_jobs SET status = 'queued', attempt_count = 0,
                 next_attempt_at = NULL, lease_token = NULL, lease_expires_at = NULL, error_json = NULL,
@@ -3420,6 +3472,12 @@ export class MultihogRepository {
         cancelPostTurn = false, preserveReply = false, pendingDraft = null,
     } = {}) {
         const runId = run.id;
+        if (run.draftId && run.draft?.payload?.combatProgress) {
+            const job = this.database.prepare(`SELECT * FROM multihog_generation_jobs WHERE run_id = ? AND kind = 'narrator'`).get(runId);
+            this.#failJobWithinTransaction(job, { code: 'COMBAT_PAUSED', message: 'Combat paused.' }, now);
+            this.#recordRunLifecycle(runId, 'generation:failed', mutationId, { status: 'barrier_failed' }, now);
+            return { aborted: true, paused: true };
+        }
         if (run.mode !== 'manual' && run.mode !== 'rebuild' && !cancelPostTurn && run.selectedVariantId
             && run.jobs.some(job => job.required && !['succeeded', 'waived', 'cancelled'].includes(job.status))) {
             throw new MultihogStateError('The reply is committed. Required post-turn work must finish or be explicitly waived.',

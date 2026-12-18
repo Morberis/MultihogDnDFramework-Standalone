@@ -1,3 +1,5 @@
+import { prepareBatch, commitBatch, visibleBeat } from './combat-chain.js';
+import { completeCombatFooter } from '../../public/scripts/multihog/prompt-snapshot.js';
 import { modelCorrection } from './model-correction.js';
 import crypto from 'node:crypto';
 import { MultihogStateError } from './errors.js';
@@ -180,13 +182,17 @@ export async function executeNarratorJob({
         Array.isArray(msg?.extra?.tool_invocations) ? msg.extra.tool_invocations.map(item => item.id) : []));
     let dirtyInterrupts = false;
 
-    let messages = composeNarratorMessages(run.promptSnapshot, {
+    const composeOptions = {
         resolveMedia: references => resolvePromptMedia(directories.root, references),
         includeReasoningContinuity: true,
-    });
+    };
+    let messages = composeNarratorMessages(run.promptSnapshot, composeOptions);
+    const initialMessageCount = messages.length;
+    let batchStarted = false;
     // Replay any stored tool calls from a resumed run.
     const missingStoredInvocations = [];
     for (const stored of readNarratorToolResults(repository.database, run.id)) {
+        if (stored.call.name === 'internal_combat_slice') continue;
         messages = appendToolMessages(messages, stored.call, stored.result);
         if (!seenInvocationIds.has(stored.call.id)) {
             missingStoredInvocations.push(toInvocation({
@@ -336,9 +342,39 @@ export async function executeNarratorJob({
         await persist(payload);
     }
 
+    let used = 0;
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
         const latest = repository.getGenerationRun(run.id);
         if (latest.status === 'aborted') return { status: 'aborted' };
+        if (draft.payload?.combatProgress?.done) {
+            payload = draft.payload;
+            streamed = true;
+            break;
+        }
+        const batch = prepareBatch(repository, run, job, draft, used);
+        const control = latest.jobs.find(item => item.id === job.id)?.payload;
+        if (batch?.count && !batch.closing && batch.progress.rolls === undefined
+            && control?.combatManual && control.combatGranted !== batch.count) {
+            return repository.pauseForClientTool({ jobId: job.id, leaseToken: job.leaseToken,
+                combatBoundary: true, toolCall: { name: 'combat-batch' } });
+        }
+        const pending = batch?.progress?.pending;
+        if (batch && !batchStarted) {
+            batchStarted = true;
+            delete activeTools[START_COMBAT_TOOL_NAME];
+            if (batch.rolls) for (const name of DICE_TOOL_NAMES) delete activeTools[name];
+            const base = composeNarratorMessages(run.promptSnapshot, { ...composeOptions, omitRng: true });
+            messages = [...base, ...messages.slice(initialMessageCount)];
+        }
+        const prefix = batch?.prefix ? batch.prefix + '\n\n' : '';
+        if (batch) {
+            payload = pending ? draft.payload : { ...baseRoundPayload(), mes: prefix,
+                combatProgress: batch.progress || { count: 0, batchSize: batch.plan.batchSize, revision: batch.revision, length: 0 } };
+            if (!batch.closing && batch.progress?.rolls === undefined) {
+                await persist({ ...payload, combatProgress: { ...payload.combatProgress, rolls: batch.rolls } });
+            }
+            streamed = Boolean(pending);
+        }
         invoke('beforeDispatch');
         const request = {
             purpose: 'narrator',
@@ -346,25 +382,25 @@ export async function executeNarratorJob({
             jobId: job.id,
             profile: run.profile,
             secrets,
-            messages,
-            tools: buildRegisteredTools(),
+            messages: batch ? [...messages, batch.instruction] : messages,
+            tools: batch?.closing ? [] : buildRegisteredTools(),
             signal,
         };
         const pendingTools = [];
-        let assistantContent = '';
+        let assistantContent = pending ? payload.mes.slice(prefix.length) : '';
         let roundReasoning = '';
         let roundReasoningStart = null;
         let roundReasoningEnd = null;
         let finishReason;
         let roundProviderContinuity = null;
         try {
-            for await (const event of provider.dispatch(request)) {
+            for await (const event of pending ? [] : provider.dispatch(request)) {
                 if (repository.getGenerationRun(run.id).status === 'aborted') return { status: 'aborted' };
                 if (event.type === 'delta' && event.text) {
                     hasPreview = true;
                     assistantContent += event.text;
                     streamed ||= /\S/.test(event.text);
-                    payload = { ...payload, mes: `${payload.mes || ''}${event.text}` };
+                    payload = { ...payload, mes: batch ? prefix + visibleBeat(assistantContent, batch.plan?.final || batch.closing) : `${payload.mes || ''}${event.text}` };
                     pendingBytes += Buffer.byteLength(String(event.text));
                     await flushPending();
                 } else if (event.type === 'reasoning' && event.text) {
@@ -404,6 +440,21 @@ export async function executeNarratorJob({
         }
         await flushPending(true);
 
+        if (batch && !pendingTools.length) {
+            const beat = payload.mes.slice(prefix.length).trim();
+            if (!beat || finishReason === 'length') throw new MultihogStateError('Incomplete combat narration.', 'NARRATOR_EMPTY_RESPONSE', 502);
+            if (batch.closing) {
+                await persist({ ...payload, combatProgress: { ...batch.progress, done: true } });
+                break;
+            }
+            if (!pending) await persist({ ...payload, combatProgress: { ...payload.combatProgress, pending: true } });
+            payload = await commitBatch({ repository, chats, lore, job, provider, directories, readSecret, signal, run },
+                batch, draft, payload, beat);
+            draft = { ...draft, revision: Number(draft.revision) + 1, payload };
+            used++;
+            round = -1;
+            continue;
+        }
         if (!pendingTools.length) {
             if (!streamed && finishReason === 'length') {
                 throw new MultihogStateError('The Narrator reached its output token limit before writing a reply. Increase the response limit or lower reasoning effort, then start a new turn.',
@@ -420,7 +471,7 @@ export async function executeNarratorJob({
         for (const [toolIndex, pending] of pendingTools.entries()) {
             const call = {
                 ...pending,
-                id: pending.id || `${run.id}:${round}:${toolIndex}`,
+                id: pending.id || `${run.id}:${used}:${round}:${toolIndex}`,
                 assistantContent,
                 ...(toolIndex === 0 && roundProviderContinuity ? { providerContinuity: roundProviderContinuity } : {}),
             };
@@ -447,7 +498,7 @@ export async function executeNarratorJob({
                         api,
                         model,
                     }));
-                    payload = baseRoundPayload(Date.now());
+                    payload = batch ? { ...baseRoundPayload(), mes: batch.prefix, combatProgress: payload.combatProgress } : baseRoundPayload(Date.now());
                     await persist(payload);
                 }
                 return repository.pauseForClientTool({
@@ -515,7 +566,7 @@ export async function executeNarratorJob({
                 api,
                 model,
             }));
-            payload = baseRoundPayload(Date.now());
+            payload = batch ? { ...baseRoundPayload(), mes: batch.prefix, combatProgress: payload.combatProgress } : baseRoundPayload(Date.now());
             streamed = false;
             await persist(payload);
         }
@@ -525,6 +576,11 @@ export async function executeNarratorJob({
         throw new MultihogStateError('Write the narrative reply after any tool results. The reply must contain visible text.', 'NARRATOR_EMPTY_RESPONSE', 502);
     }
     const { interruptMessages: finalInterrupts = [], ...finalDraftPayload } = payload;
+    if (payload.combatProgress?.done) {
+        const tracker = repository.getComponent('campaign', run.chatId, MULTIHOG_COMPONENTS.TRACKER);
+        finalDraftPayload.mes = completeCombatFooter(run.promptSnapshot, tracker.value.currentMemo || '', payload.mes);
+    }
+    delete finalDraftPayload.combatProgress;
     if (Number(draft.revision) === 1 && !Object.keys(asObject(draft.payload)).length) {
         await persist(payload);
     }

@@ -2039,7 +2039,7 @@ export class ChatStateRepository {
                     .run(nextRevision, now, chat.id);
                 this.database.prepare(`UPDATE multihog_generation_jobs SET status = 'succeeded', output_json = ?,
                     lease_token = NULL, lease_expires_at = NULL, error_json = NULL, updated_at = ?, completed_at = ?
-                    WHERE id = ?`).run(json({ messageId: run.assistant_message_id, variantId }), now, now, job.id);
+                    WHERE id = ?`).run(json({ messageId: run.assistant_message_id, variantId, ...(parse(draft.payload_json, {}).combatProgress?.count ? { combatTracked: true } : {}) }), now, now, job.id);
                 const jobIds = queuePostTurnPipeline(this.database, { runId, chatId: chat.id,
                     inputRevisions: run.input_revisions_json, predecessorJobId: job.id, now });
                 this.database.prepare(`UPDATE multihog_generation_runs SET status = 'streaming',

@@ -31,7 +31,7 @@ export const NORMALIZED_HISTORY_STATE_KEYS = Object.freeze(['memoHistory', 'dung
 
 const COMPONENT_KEYS = Object.freeze({
     [MULTIHOG_COMPONENTS.TRACKER]: Object.freeze([
-        'currentMemo', 'combatDefeatedUi', 'lastDelta', 'quests',
+        'currentMemo', 'combatDefeatedUi', 'combatSchedule', 'combatAftermath', 'lastDelta', 'quests',
         'lastProcessedLevel', 'pendingLevelUp',
         'playerCharacter', 'npcRelationshipMax', 'npcRelationshipValues', 'npcRelationshipLog',
         'memoActorBindings', 'benchEtaByActorId', 'debugBenchEtaByActorId',
@@ -93,7 +93,7 @@ export const GLOBAL_CONFIG_KEYS = Object.freeze([
     'barColors', 'categoryRenderOptions', 'characterCreationCompletionPresetId', 'characterCreationConnectionProfileId',
     'characterCreationConnectionSource', 'characterCreatorDraft', 'characterCreatorPanelOpen', 'characterCreatorPresets',
     'chatLinkEnabled',
-    'combatCompletionPresetId', 'combatConnectionProfileId', 'combatProfileAutoSwitch', 'completionPresetId',
+    'combatBatchSize', 'combatCompletionPresetId', 'combatConnectionProfileId', 'combatProfileAutoSwitch', 'completionPresetId',
     'connectionProfileId', 'connectionSource', 'ctxWorldInfo', 'customFields',
     'customSysprompt', 'customSyspromptLibrary', 'customTheme', 'cyoaVisualConfig',
     'dayNightCycleEnabled', 'debugMode', 'debugBenchEta', 'directPromptContext', 'displayGroups',

@@ -25,7 +25,7 @@ Unknown skill bonuses: judge from background/archetype + situational mods.
 
 <combat>
 <combat_start>
-When hostilities break out and combat is not already active, narrate the immediate spark and call the `start_combat` tool BEFORE declaring enemy stats, rolling initiative, or outputting `<choices>` / CYOA options. Pass only the rough cast/counts (`enemies`), any non-party allies (`allies`), and concise tactical/environment context (`context`) — do NOT invent enemy HP, AC, saves, spells, or initiative rolls inline. Wait for the `start_combat` tool result, then continue seamlessly without repeating prior narration: resolve actions for any combatants ahead of {{user}} in the returned initiative order using those authoritative stats, then present updated CYOA options for {{user}}'s turn.
+When hostilities break out and combat is not already active, narrate the immediate spark and call the `start_combat` tool BEFORE declaring enemy stats, rolling initiative, or outputting `<choices>` / CYOA options. Pass only the rough cast/counts (`enemies`), any non-party allies (`allies`), and concise tactical/environment context (`context`) — do NOT invent enemy HP, AC, saves, spells, or initiative rolls inline. Wait for the `start_combat` tool result, then continue seamlessly without repeating prior narration: follow any explicit batch assignment instead of the normal turn instructions. Otherwise resolve actions for any combatants ahead of {{user}} in the returned initiative order using those authoritative stats, then present updated CYOA options for {{user}}'s turn.
 </combat_start>
 
 <combat_flow>

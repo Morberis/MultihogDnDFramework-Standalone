@@ -1,3 +1,4 @@
+import { executeNarratorJob } from '../src/multihog/narrator-executor.js';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
@@ -86,6 +87,79 @@ describe('server-owned State Tracker execution', () => {
             profileId: profile.id,
         });
     }
+
+    test.each([7, 10, 13, 19, 37])('combat resolves %i actors in durable slices', async size => {
+        const batchSize = size === 10 ? 3 : 6;
+        const setSize = value => multihog.commitComponent({ scope: 'global', scopeId: 'current', component: 'global-config',
+            expectedRevision: multihog.getComponent('global', 'current', 'global-config').revision, mutationId: randomUUID(),
+            operations: [{ type: 'set', path: 'combatBatchSize', value }] });
+        if (size === 10) setSize(batchSize);
+        const names = Array.from({ length: size }, (_, i) => 'Bandit ' + (i + 1));
+        const memo = ['[CHARACTER]', 'Hero: 10/10 HP', '[/CHARACTER]', '[COMBAT]', 'COMBAT ROUND 1',
+            'Initiative/Turn Order: Hero (20) -> ' + names.map(name => name + ' (10)').join(' -> '),
+            'ENEMIES:', ...names.map(name => name + ': 10/10 HP'), '[/COMBAT]'].join('\n');
+        multihog.commitComponent({ scope: 'campaign', scopeId: chat.chatId, component: 'tracker',
+            expectedRevision: 1, mutationId: 'combat', operations: [{ type: 'set', path: 'currentMemo', value: memo }] });
+        const queued = queue();
+        new GenerationCoordinator(multihog).runOnce();
+        let job = multihog.claimNextJob({ kinds: ['narrator'] });
+        const calls = [];
+        let fail = true;
+        const provider = { async *dispatch(request) {
+            calls.push(request.purpose);
+            if (request.purpose === 'state-tracker') {
+                if (fail) { fail = false; yield { type: 'delta', text: 'invalid' }; }
+                else yield { type: 'delta', text: 'NO_CHANGES_DETECTED' };
+            } else yield { type: 'delta', text: 'A strike. <choices>Move</choices>' };
+        } };
+        const execute = () => executeNarratorJob({ repository: multihog, chats, lore, job, directories, provider, readSecret });
+        await expect(execute()).rejects.toMatchObject({ code: 'TRACKER_INVALID_OUTPUT' });
+        if (size === 10) setSize(12);
+        expect(multihog.getComponent('campaign', chat.chatId, 'tracker').revision).toBe(2);
+        if (size === 13) {
+            multihog.abortGeneration(queued.runId);
+            close();
+            open();
+            multihog.retryGeneration(queued.runId);
+            job = multihog.claimNextJob({ kinds: ['narrator'] });
+        }
+        if (size === 19) {
+            const control = (action, count) => multihog.setCombatBatchMode(queued.runId, {
+                action, count, mutationId: randomUUID(), expectedRevision: chats.getLoadIdentity(chat.chatId).revision,
+            });
+            control('manual', 0);
+            await execute();
+            const first = multihog.getGenerationRun(queued.runId);
+            if (first.status !== 'awaiting_client_tool' || first.draft.payload.combatProgress.count !== 1) throw new Error('Expected first pause');
+            close();
+            open();
+            control('next', 1);
+            job = multihog.claimNextJob({ kinds: ['narrator'] });
+            await execute();
+            const second = multihog.getGenerationRun(queued.runId);
+            if (second.status !== 'awaiting_client_tool' || second.draft.payload.combatProgress.count !== 2) throw new Error('Expected second pause');
+            const stale = await Promise.resolve().then(() => control('next', 1)).catch(error => error.code);
+            if (stale !== 'COMBAT_CONTROL_CONFLICT') throw new Error('Stale click advanced a later batch');
+            control('auto', 2);
+            job = multihog.claimNextJob({ kinds: ['narrator'] });
+        }
+        if (size === 37) {
+            const limit = await execute().catch(error => error.code);
+            if (limit !== 'COMBAT_LIMIT') throw new Error('Expected suspension at 36 actions');
+            multihog.completeJob({ jobId: job.id, leaseToken: job.leaseToken, error: { code: 'COMBAT_LIMIT' } });
+            multihog.retryGeneration(queued.runId);
+            job = multihog.claimNextJob({ kinds: ['narrator'] });
+        }
+        await execute();
+        const count = Math.ceil(size / batchSize);
+        expect(calls.filter(kind => kind === 'narrator')).toHaveLength(count);
+        expect(calls.filter(kind => kind === 'state-tracker')).toHaveLength(count + 1);
+        const messages = chats.getChat(chat.chatId).messages;
+        expect(messages).toHaveLength(2);
+        expect(messages.at(-1).mes.match(/A strike/g)).toHaveLength(count);
+        expect(messages.at(-1).mes.match(/<choices>/g)).toHaveLength(1);
+        expect(multihog.getGenerationRun(queued.runId).jobs.find(item => item.kind === 'narrator').output.combatTracked).toBe(true);
+    });
 
     function finalizeTurn(mes = 'Cormac follows the gravel lip downstream.') {
         const queued = queue();

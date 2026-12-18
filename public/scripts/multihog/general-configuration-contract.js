@@ -1,6 +1,8 @@
 import { NARRATIVE_PACING_MODES } from './narrator-defaults.js';
+import { COMBAT_BATCH_SIZE, MAX_COMBAT_BATCH_SIZE } from './combat-settings.js';
 
 export const PANEL_CONFIGURATION_CONTROLS = Object.freeze([
+    ['rpg_combat_batch_size', 'combatBatchSize', 'number', 1, MAX_COMBAT_BATCH_SIZE, COMBAT_BATCH_SIZE],
     ['rt-cleanup-threshold-inp', 'routerCleanupTokenThreshold', 'number', 50, 5000, 300],
     ['rt-cleanup-every-inp', 'routerCleanupEvery', 'number', 0, 100, 0],
     ['rt-cleanup-use-threshold-chk', 'routerCleanupUseThreshold', 'checkbox'],
@@ -32,6 +34,10 @@ export const GENERAL_CONFIGURATION_CONTROLS = [
 
 /** Presentation reads committed values; pending inputs are owned by the editor. */
 export function renderGeneralConfiguration(root, values) {
+    const batchSize = root?.querySelector?.('.rt-batch-size');
+    if (batchSize && !batchSize.disabled && root.activeElement !== batchSize) {
+        batchSize.value = String(values.combatBatchSize ?? COMBAT_BATCH_SIZE);
+    }
     for (const [id, key] of [['rpg_tracker_font_size_val', 'fontSize'], ['rpg_agent_font_size_val', 'agentFontSize']]) {
         const node = root?.querySelector?.(`#${id}`); if (node) node.textContent = `${values[key] ?? 13}px`;
     }

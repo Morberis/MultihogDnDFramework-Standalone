@@ -53,8 +53,10 @@ export function publicGenerationRun(run, chatIdentity = null) {
         error: snapshot.error || null,
         jobs: sanitizePublicJobs(snapshot.jobs),
         ...(snapshot.activity?.length ? {
-            activity: snapshot.activity.map(({ sequence, timestamp, jobId, attempt, source, stage }) => ({
+            activity: snapshot.activity.map(({ sequence, timestamp, jobId, attempt, source, stage, detail }) => ({
                 sequence, timestamp, jobId, attempt, source, stage,
+                ...(source === 'combat-initializer' && stage === 'combat-batch' && typeof detail === 'string'
+                    ? { detail } : {}),
             })),
         } : {}),
         inputRevisions: snapshot.inputRevisions || {},

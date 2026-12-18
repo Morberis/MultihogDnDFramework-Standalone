@@ -21,6 +21,7 @@ import { generationProfileFor } from './generation-profile-selection.js';
 import { generationSettings } from './generation-settings.js';
 import { visualMemoBlocks } from './memo-actors.js';
 import { modelCorrection } from './model-correction.js';
+import { createSchedule } from '../../public/scripts/multihog/combat-batches.js';
 import { commitNarratorTool, readNarratorToolResults } from './narrator-tool-store.js';
 import { redactSecrets, resolveGenerationSecrets, resolveProviderEndpoint } from './provider-dispatch.js';
 import { MultihogStateError } from './errors.js';
@@ -274,6 +275,7 @@ export async function executeStartCombatTool(rawArgs, context = {}) {
                 const nextMemo = normalizeTrackerMemoXp(reconciled.memo);
                 const next = {
                     ...prior,
+                    combatSchedule: createSchedule(initiative.entries, run.id, run.assistantMessageId),
                     currentMemo: nextMemo,
                     lastDelta: computeDelta(priorMemo.trim(), nextMemo),
                     combatDefeatedUi: [],
@@ -283,7 +285,7 @@ export async function executeStartCombatTool(rawArgs, context = {}) {
                 }
                 return {
                     next,
-                    paths: ['currentMemo', 'lastDelta', 'combatDefeatedUi', 'memoActorBindings',
+                    paths: ['combatSchedule', 'currentMemo', 'lastDelta', 'combatDefeatedUi', 'memoActorBindings',
                         ...(Object.hasOwn(next, 'quests') && next.quests !== prior.quests ? ['quests'] : [])],
                 };
             },

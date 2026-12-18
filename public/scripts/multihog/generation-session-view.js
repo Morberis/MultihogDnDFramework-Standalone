@@ -36,7 +36,7 @@ export function renderGenerationStatus(container, status, onAction) {
     for (const action of status.actions || []) {
         const button = document.createElement('button');
         button.type = 'button'; button.className = 'menu_button';
-        button.textContent = (action === 'stop' && status.stopLabel) || labels[action]; button.disabled = Boolean(status.disabled);
+        button.textContent = (action === 'stop' && status.stopLabel) || (action === 'retry' && status.retryLabel) || labels[action]; button.disabled = Boolean(status.disabled);
         button.addEventListener('click', () => { void onAction(action); });
         actions.append(button);
     }

@@ -253,7 +253,7 @@ function formatQuests(memo) {
     return body ? `[QUESTS]\n${body}\n[/QUESTS]` : '';
 }
 
-function footerReminder(settings, snapshot, memo) {
+function footerReminder(settings, snapshot, memo, combatEnd = false) {
     const library = Array.isArray(settings.customSyspromptLibrary) ? settings.customSyspromptLibrary : [];
     const override = library.find(item => item.origin === 'unlocked_base'
         && item.baseTag === 'end_of_output_footer'
@@ -272,6 +272,7 @@ function footerReminder(settings, snapshot, memo) {
     }
     const afterWith = inner.match(/\bwith\b\s*:?\s*([\s\S]*)/i);
     const format = text(afterWith?.[1]);
+    if (combatEnd) return expandPromptMacros('Finish with the required player footer AFTER </choices> if present. Use the latest player state. Do not stop at the choices.\n' + (format || inner), snapshot);
     if (!format) return '';
     const userCount = chatPayloads(snapshot).filter(message => message.is_user).length;
     if (userCount > 1) return '';
@@ -282,6 +283,29 @@ function footerReminder(settings, snapshot, memo) {
 Do NOT stop after the narrative or <choices>. Your response is INCOMPLETE unless the absolute final two lines of your output match this exact format (placed AFTER </choices> if <choices> is present):
 ${format}${xpReminder}
 </end_of_output_footer>`, snapshot);
+}
+
+export function combatFooterReminder(snapshot) {
+    const settings = mergeSnapshotSettings(snapshot);
+    return settings.enabled === false ? '' : footerReminder(settings, snapshot, '', true);
+}
+
+export function completeCombatFooter(snapshot, memo, narration) {
+    const reminder = combatFooterReminder(snapshot);
+    if (!reminder.includes('(Status:') || !reminder.includes('(Location:') || !reminder.includes('*Level ')) return narration;
+    const tail = narration.split(/<\/choices>/i).at(-1);
+    if (/\(Status:|\(Location:|^\s*\*+Level\s+\d+/im.test(tail)) return narration;
+    const player = memo.match(/\[CHARACTER\]([\s\S]*?)\[\/CHARACTER\]/i)?.[1];
+    const hp = player?.match(/:\s*(-?[\d,]+\s*\/\s*[\d,]+)\s*HP\b/i)?.[1];
+    const xp = parseXpBlock(memo);
+    const time = memo.match(/\[TIME\]([\s\S]*?)\[\/TIME\]/i)?.[1]?.match(/Current Time:\s*([^\r\n]+)/i)?.[1]?.trim();
+    const location = findLatestDungeonLocation(chatPayloads(snapshot));
+    if (!hp || !xp || !time || !location) return narration;
+    return [
+        narration.trimEnd(), '',
+        '*(Status: ' + hp + ' HP) | (XP: ' + xp.currentXp + '/' + xp.xpThreshold + ') | (Location: ' + location + ')*',
+        '*Level ' + xp.level + ' | ' + time + '*',
+    ].join('\n');
 }
 
 function managedMain(snapshot, settings) {
@@ -485,6 +509,7 @@ export function composeNarratorMessages(promptSnapshot, options = {}) {
     const hasInstruction = Boolean(text(snapshot.instruction));
     const userCore = contributions
         .filter(item => USER_CORE_CONTRIBUTION_KINDS.includes(item.kind)
+            && !(options.omitRng && item.kind === 'rng')
             && !(hasInstruction && item.kind === 'footer-reminder'))
         .sort((a, b) => USER_CORE_CONTRIBUTION_KINDS.indexOf(a.kind) - USER_CORE_CONTRIBUTION_KINDS.indexOf(b.kind));
     const instructionFooter = hasInstruction

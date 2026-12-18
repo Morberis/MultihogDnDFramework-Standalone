@@ -1,0 +1,108 @@
+import { extractCombatBlock, parseParticipantBlocks, stripTrailingUnitIndex, pluralizeGroupName } from './combat-tool-contract.js';
+import { parseCombatants, isResolvedCombatantStatusLine } from '../extensions/multihog/src/state/combat-persistence.js';
+
+import { combatBatchSize } from './combat-settings.js';
+export { COMBAT_BATCH_SIZE } from './combat-settings.js';
+export const MAX_COMBAT_SLICES = 6;
+
+export function createSchedule(entries, encounterId, startMessageId) {
+    return { encounterId, startMessageId, entries, actors: entries.flatMap((entry, slot) =>
+        entry.members.map((name, index) => ({ id: slot + '-' + index, name, role: entry.role, total: entry.total }))) };
+}
+
+function roster(memo) {
+    const section = name => parseParticipantBlocks(memo.split('[' + name + ']')[1]?.split('[/' + name + ']')[0] || '');
+    return [
+        ...section('CHARACTER').slice(0, 1).map(card => ({ ...card, role: 'player' })),
+        ...section('PARTY').map(card => ({ ...card, role: 'party' })),
+        ...parseCombatants(extractCombatBlock(memo)).map(card => ({ ...card, role: card.side })),
+    ];
+}
+
+function legacy(memo, cards, run) {
+    const order = extractCombatBlock(memo)?.match(/Initiative\/Turn Order:\s*(.+)/i)?.[1];
+    if (!order) return null;
+    const entries = [];
+    const remaining = new Set(cards);
+    for (const token of order.split(/\s*->\s*/)) {
+        const match = token.match(/^(.+?)\s*\((-?\d+)\)$/);
+        if (!match) return null;
+        const members = cards.filter(({ name }) => name === match[1] ||
+            (stripTrailingUnitIndex(name) !== name && pluralizeGroupName(stripTrailingUnitIndex(name)) === match[1]));
+        if (!members.length || members.some(card => !remaining.delete(card) || card.role !== members[0].role)
+            || new Set(members.map(card => card.name)).size !== members.length) return null;
+        entries.push({ label: match[1], role: members[0].role, members: members.map(card => card.name), total: Number(match[2]) });
+    }
+    return remaining.size ? null : createSchedule(entries, 'legacy-' + run.id, run.assistantMessageId);
+}
+
+function action(card) {
+    if (!card || card.lines.some(isResolvedCombatantStatusLine)) return null;
+    const body = card.lines.join('\n');
+    const hp = body.match(/:\s*(-?[\d,]+)(?:\/[\d,?]+)?\s*HP\b/i);
+    if ((hp && Number(hp[1].replaceAll(',', '')) <= 0) || /Status:\s*dying\b/i.test(body)) return 'death save only';
+    if (/Status:[^|\n]*(?:incapacitated|unconscious|paralyzed|stunned)/i.test(body)) return 'recovery check only';
+    return 'act';
+}
+
+export function planCombat(tracker, run, progress = {}) {
+    const batchSize = combatBatchSize(progress.batchSize ?? run.promptSnapshot?.components?.['global-config']?.value?.combatBatchSize);
+    const memo = tracker.currentMemo || '';
+    const cards = roster(memo);
+    const schedule = tracker.combatSchedule || legacy(memo, cards, run);
+    if (!Array.isArray(schedule?.actors) || schedule.actors.some(actor => !actor?.id || !actor.name || !Number.isFinite(actor.total))
+        || new Set(schedule.actors.map(actor => actor.id)).size !== schedule.actors.length) return null;
+    const actors = schedule.actors.map(actor => actor.role === 'player' && cards[0]?.role === 'player'
+        ? { ...actor, name: cards[0].name } : actor);
+    const available = cards.slice();
+    const live = new Map();
+    for (const actor of actors) {
+        const index = available.findIndex(card => card.role === actor.role && card.name === actor.name);
+        if (index >= 0) live.set(actor.id, available.splice(index, 1)[0]);
+    }
+    // Only admit reinforcements with an explicit initiative position.
+    for (const card of available) {
+        const token = extractCombatBlock(memo)?.split('Initiative/Turn Order:')[1]?.split('\n')[0]
+            .split('->').map(value => value.trim()).find(value => value.startsWith(card.name + ' ('));
+        const roll = token?.match(/\((-?\d+)\)$/);
+        if (!roll) return null;
+        const actor = { name: card.name, role: card.role, total: Number(roll[1]), id: 'added-' + actors.length };
+        actors.push(actor);
+        live.set(actor.id, card);
+    }
+    actors.sort((a, b) => b.total - a.total);
+    const player = actors.find(actor => actor.role === 'player');
+    if (!player || actors.filter(actor => actor.role === 'player').length !== 1 || !live.has(player.id)) return null;
+    const opening = schedule.encounterId === run.id;
+    const cursor = progress.cursor ?? (opening ? null : player.id);
+    const start = cursor === null ? 0 : actors.findIndex(actor => actor.id === cursor) + 1;
+    if (cursor !== null && !start) return null;
+    let round = progress.round ?? (Number(extractCombatBlock(memo)?.match(/COMBAT ROUND\s+(\d+)/i)?.[1]) || 1);
+    const queue = [];
+    const stopped = action(live.get(player.id)) !== 'act' || !cards.some(card => card.role === 'enemies' && action(card));
+    for (let i = start; i < start + actors.length; i++) {
+        if (i === actors.length) round++;
+        const actor = actors[i % actors.length];
+        if (actor.id === player.id) break;
+        const type = action(live.get(actor.id));
+        if (type && !stopped && !(round === progress.round && progress.acted?.includes(actor.id))) {
+            queue.push({ ...actor, round, type });
+        }
+    }
+    return { schedule: { ...schedule, actors }, queue, opening, stopped, playerRound: round,
+        batchSize, totalRemaining: Math.ceil(queue.length / batchSize),
+        slice: queue.slice(0, batchSize), final: queue.length <= batchSize };
+}
+
+export function combatDirective(plan, count) {
+    if (!plan?.slice?.length) return 'Closing beat only. No actions, rolls, new mechanical changes or repeated events. Offer choices only if the player can act.';
+    return [
+        'COMBAT BATCH ' + (count + 1) + '/' + (count + plan.totalRemaining) + ' overrides normal combat instructions.',
+        count || plan.opening ? 'Do not replay the player action.' : 'Resolve the submitted player action once before these turns.',
+        'Continue seamlessly. Resolve ONLY these actors in order, observing round boundaries exactly once. Allow reactions. Skip newly defeated actors. Stop for incapacitation or required player input.',
+        'Never mention batches, count who has acted or is waiting, or recap initiative progress. Continue directly with the action.',
+        ...plan.slice.map(item => 'Round ' + item.round + ' | ' + item.name + ' | ' + item.type),
+        plan.final ? 'Return control in round ' + plan.playerRound + '. Present updated CYOA options if appropriate.'
+            : 'End on the final assigned action or its immediate consequence. No summary, transition, closing remark or footer. Do NOT advance to the player or output CYOA options.',
+    ].join('\n');
+}

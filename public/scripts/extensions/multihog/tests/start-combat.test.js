@@ -9,6 +9,8 @@ import { ChatStateRepository } from '../../../../../src/chat-state/repository.js
 import { LorebookRepository } from '../../../../../src/lorebooks/repository.js';
 import { MultihogRepository } from '../../../../../src/multihog/repository.js';
 import { GenerationCoordinator } from '../../../../../src/multihog/generation-coordinator.js';
+import { publicGenerationRun } from '../../../../../src/multihog/generation-event-stream.js';
+import { batchRolls } from '../../../../../src/multihog/combat-chain.js';
 import { executeNarratorJob } from '../../../../../src/multihog/narrator-executor.js';
 import { readNarratorToolResults } from '../../../../../src/multihog/narrator-tool-store.js';
 import { MULTIHOG_COMPONENTS } from '../../../multihog/schema-registry.js';
@@ -70,6 +72,14 @@ Status: Healthy
 [/COMBAT]`;
 
 describe('start_combat contract and validation', () => {
+    it('honors disabled and percentile-only combat queues', () => {
+        const rolls = value => batchRolls({ components: { 'global-config': { value } } }, 'slice', () => 0.5);
+        expect(rolls({ rngEnabled: false })).toBe('');
+        const percentile = rolls({ rngQueueD20: false, rngQueueD100: true });
+        expect(percentile).toContain('1: d100=51');
+        expect(percentile).not.toContain('d20=');
+    });
+
     it('gates tool availability on enabled, paused, combat module, and combatActive state', () => {
         expect(buildStartCombatToolDefinition({ enabled: true, modules: { combat: true }, currentMemo: BASE_MEMO }))
             .toBe(START_COMBAT_TOOL);
@@ -137,7 +147,7 @@ Status: Healthy
         expect(missingRef.error).toMatch(/Ref/i);
     });
 
-    it('rolls deterministic 1d20 + Ref initiative and groups identical numbered grunts in the turn bar', () => {
+    it('rolls independent initiative for numbered enemies on either side of the player', () => {
         const validated = validateInitializedCombatBlock(VALID_INIT_RESPONSE, { partyNames: ['Nimue Mortis', 'Sera'] });
         expect(validated.ok).toBe(true);
         const participants = parseParticipantInitiativesFromMemo(BASE_MEMO);
@@ -146,16 +156,30 @@ Status: Healthy
             { name: 'Sera', mod: 4, role: 'party' },
         ]);
 
-        const rolls = [10, 15, 18, 6, 8];
+        const rolls = [10, 15, 18, 8, 6, 8];
         let idx = 0;
         const { orderLine, entries } = rollCombatInitiative(validated.entities, participants.all, {
             rollDie: () => rolls[idx++],
         });
-        expect(idx).toBe(5);
+        expect(idx).toBe(6);
         expect(orderLine).toBe(
-            'Initiative/Turn Order: Goblin Raiders (22) -> Sera (19) -> Nimue Mortis (13) -> Goblin Archer (11) -> Sergeant Vey (10)',
+            'Initiative/Turn Order: Goblin Raider One (22) -> Sera (19) -> Nimue Mortis (13) -> Goblin Raider Two (12) -> Goblin Archer (11) -> Sergeant Vey (10)',
         );
-        expect(entries.find(e => e.label === 'Goblin Raiders').members).toEqual(['Goblin Raider One', 'Goblin Raider Two']);
+        for (const entry of entries) expect(entry.members).toEqual([entry.label]);
+    });
+
+    it('keeps all fifteen Reaving Cutthroats separate even with tied rolls and matching Reflex', () => {
+        const numbers = 'One Two Three Four Five Six Seven Eight Nine Ten Eleven Twelve Thirteen Fourteen Fifteen'.split(' ');
+        const enemies = numbers.map(number => ({ name: 'Reaving Cutthroat ' + number, side: 'enemies', refMod: 2 }));
+        let calls = 0;
+        const { entries } = rollCombatInitiative(enemies, [], { rollDie: () => ++calls % 2 ? 20 : 2 });
+        expect(calls).toBe(15);
+        expect(entries).toHaveLength(15);
+        for (const [index, enemy] of enemies.entries()) {
+            expect(entries).toContainEqual(expect.objectContaining({
+                label: enemy.name, members: [enemy.name], total: index % 2 ? 4 : 22,
+            }));
+        }
         expect(resolveToolDisplayName(START_COMBAT_TOOL_NAME)).toBe('Start Combat');
     });
 
@@ -263,6 +287,44 @@ describe('start_combat end-to-end Narrator execution', () => {
         fs.rmSync(root, { recursive: true, force: true });
     });
 
+    it.each([false, true])('batches an opening ambush and closes after an unexpected victory (%s)', async endsEarly => {
+        const { job, queued } = queueTurn();
+        const example = VALID_INIT_RESPONSE.split('ENEMIES:\n')[1].split('Goblin Raider Two:')[0];
+        const cards = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight']
+            .map(number => example.replace('Raider One', 'Raider ' + number)).join('');
+        const requests = [];
+        const provider = {
+            async *dispatch(request) {
+                requests.push(request);
+                if (requests.length === 1) {
+                    yield { type: 'tool_call', id: 'ambush', name: START_COMBAT_TOOL_NAME,
+                        arguments: JSON.stringify({ enemies: ['8 Goblin Raiders'], context: 'Bridge ambush.' }) };
+                } else if (request.purpose === 'combat-initializer') {
+                    yield { type: 'delta', text: '[COMBAT]\nCOMBAT ROUND 1\nENEMIES:\n' + cards + '[/COMBAT]' };
+                } else if (request.purpose === 'state-tracker') {
+                    yield { type: 'delta', text: endsEarly ? '[COMBAT]\nEND_COMBAT\n[/COMBAT]' : 'NO_CHANGES_DETECTED' };
+                } else yield { type: 'delta', text: 'Arrows fly.' };
+            },
+        };
+        const rolls = [5, 1, 19, 18, 17, 16, 15, 14, 13, 12];
+        await executeNarratorJob({ repository, chats, lore, job, directories, provider, readSecret: () => 'fixture-key',
+            testHooks: { rollInitiativeDie: () => rolls.shift() } });
+        const narrators = requests.filter(r => r.purpose === 'narrator');
+        expect(narrators).toHaveLength(3);
+        expect(narrators[1].messages.at(-1).content).toContain('COMBAT BATCH 1/2');
+        expect(narrators[1].messages.at(-1).content).toContain('No summary');
+        expect(narrators[1].messages.at(-1).content).not.toContain('Finish with the required player footer');
+        expect(narrators[2].messages.at(-1).content).toContain('Finish with the required player footer AFTER </choices>');
+        const queues = request => request.messages.map(message => message.content).join('\n')
+            .match(/turn_id=[^\n]+\nscope=this_response/g) || [];
+        expect(queues(narrators[1])).toEqual(['turn_id=' + queued.runId + '-1\nscope=this_response']);
+        expect(queues(narrators[2])).toEqual(endsEarly ? [] : ['turn_id=' + queued.runId + '-2\nscope=this_response']);
+        expect(narrators[2].messages.at(-1).content).toContain(endsEarly ? 'Closing beat only' : 'COMBAT BATCH 2/2');
+        expect(requests.filter(r => r.purpose === 'state-tracker')).toHaveLength(endsEarly ? 1 : 2);
+        const tracker = repository.getComponent('campaign', chat.chatId, 'tracker').value;
+        expect((endsEarly ? tracker.combatAftermath : tracker.combatSchedule).encounterId).toBe(queued.runId);
+    });
+
     it('initializes Round 1 via the fast profile, commits SQLite state, unmounts start_combat, and returns the anti-stutter result', async () => {
         const { queued, job } = queueTurn();
         const requests = [];
@@ -294,7 +356,7 @@ describe('start_combat end-to-end Narrator execution', () => {
             },
         };
 
-        const rolls = [10, 15, 18, 6, 8];
+        const rolls = [10, 15, 18, 8, 6, 8];
         let rollIdx = 0;
         await executeNarratorJob({
             repository,
@@ -318,7 +380,7 @@ describe('start_combat end-to-end Narrator execution', () => {
         const toolMessage = narratorRequests[1].messages.find(m => m.role === 'tool');
         expect(toolMessage.content).toContain('[COMBAT]');
         expect(toolMessage.content).toContain('COMBAT ROUND 1');
-        expect(toolMessage.content).toContain('Initiative/Turn Order: Goblin Raiders (22) -> Sera (19) -> Nimue Mortis (13) -> Goblin Archer (11) -> Sergeant Vey (10)');
+        expect(toolMessage.content).toContain('Initiative/Turn Order: Goblin Raider One (22) -> Sera (19) -> Nimue Mortis (13) -> Goblin Raider Two (12) -> Goblin Archer (11) -> Sergeant Vey (10)');
         expect(toolMessage.content).toContain('Goblin Raider One: 18/18 HP');
         expect(toolMessage.content).toContain('Goblin Raider Two: 18/18 HP');
         expect(toolMessage.content).toContain(START_COMBAT_ANTI_STUTTER_DIRECTIVE);
@@ -568,6 +630,29 @@ function createBannerDomHarness() {
 }
 
 describe('combat-init banner and generation-activity', () => {
+    it('offers manual stepping only while a combat batch is waiting', async () => {
+        const { doc } = createBannerDomHarness();
+        const actions = [];
+        const render = waiting => syncCombatInitBannerFromRun({
+            id: 'run', chatId: 'chat', status: waiting ? 'awaiting_client_tool' : 'streaming',
+            draft: { payload: { combatProgress: { count: waiting ? 1 : 0, batchSize: 9 } } },
+            jobs: [{ id: 'job', kind: 'narrator', status: waiting ? 'awaiting_client_tool' : 'running',
+                attempts: 1, payload: { combatManual: waiting, combatWaiting: waiting } }],
+            activity: [{ jobId: 'job', attempt: 1, source: 'combat-initializer', stage: 'combat-batch', detail: 'Batch 1/3' }],
+        }, doc, { getActiveChatId: () => 'chat', control: (_, action) => actions.push(action) });
+        const banner = render(false);
+        expect(banner.querySelector('.rt-batch-size').value).toBe('9');
+        expect(banner.querySelector('.rt-combat-init-text').textContent).toContain('9 NPCs max this turn');
+        expect(banner.querySelector('.rt-batch-next').hidden).toBe(true);
+        await banner.querySelector('.rt-batch-mode').onclick();
+        expect(render(true)).toBe(banner);
+        expect(banner.querySelector('.rt-batch-mode').textContent).toBe('Manual');
+        expect(banner.querySelector('.rt-batch-next').hidden).toBe(false);
+        await banner.querySelector('.rt-batch-next').onclick();
+        await banner.querySelector('.rt-batch-mode').onclick();
+        expect(actions).toEqual(['manual', 'next', 'auto']);
+    });
+
     it('describes combat-initializer stages and extracts latest running activity', () => {
         expect(describeGenerationActivity({ source: 'combat-initializer', stage: 'combat-init' })).toEqual({
             source: 'combat-initializer',
@@ -609,6 +694,14 @@ describe('combat-init banner and generation-activity', () => {
         expect(banner.querySelector('.rt-combat-init-spinner')).not.toBeNull();
         expect(banner.querySelector('.rt-combat-init-text')?.textContent)
             .toBe('⚔ Combat Initializing — Generating combat stats and rolling initiative…');
+
+        for (const detail of ['Round 1 — Resolving combat batch 1/2…', 'Updating combat state…', undefined, 'Concluding combat…']) {
+            const run = publicGenerationRun(makeRun({
+                activity: [{ sequence: 2, jobId: 'job-1', attempt: 1, source: 'combat-initializer', stage: 'combat-batch', detail }],
+            }));
+            syncCombatInitBannerFromRun(run, doc, { getActiveChatId: () => activeChatId });
+            expect(banner.querySelector('.rt-combat-init-text')?.textContent).toBe('⚔ ' + (detail || 'Resolving combat…'));
+        }
 
         // Background chat run must neither replace nor clear the active chat's banner.
         expect(syncCombatInitBannerFromRun(makeRun({ chatId: 'chat-other', status: 'finalized' }), doc, {

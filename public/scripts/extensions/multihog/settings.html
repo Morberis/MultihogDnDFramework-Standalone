@@ -617,6 +617,12 @@
                 <div class="inline-drawer-content">
                     <div class="flex-container flexFlowColumn gap-1">
 
+                        <label class="flex-container alignItemsCenter" for="rpg_combat_batch_size">
+                            <b>Combat batch size</b>
+                            <input id="rpg_combat_batch_size" class="text_pole" type="number" min="1" max="24" step="1" value="6" style="width: 5em;">
+                            <span>NPCs per batch</span>
+                        </label>
+                        <small>1–24, default 6. Smaller batches give the model fewer actions to track. Larger batches reduce calls. Applies to all chats from the next turn.</small>
                         <div id="rpg_narrator_config_block" style="border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; padding: 8px 10px; margin-bottom: 6px;">
                             <small style="display: block; margin-bottom: 6px; font-weight: bold; opacity: 0.9;">Narrator Configuration</small>
                             <small id="rpg_narrator_config_scope"></small>

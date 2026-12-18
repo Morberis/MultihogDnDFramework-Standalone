@@ -199,6 +199,15 @@ router.get('/:runId', (request, response) => {
     }
 });
 
+router.post('/:runId/combat-batch', (request, response) => {
+    try {
+        response.json(multihog(request).setCombatBatchMode(request.params.runId, {
+            ...actionContract(request), count: request.body.count, action: request.body.action,
+        }));
+    }
+    catch (error) { sendError(response, error); }
+});
+
 router.post('/:runId/abort', (request, response) => {
     try {
         const contract = actionContract(request);

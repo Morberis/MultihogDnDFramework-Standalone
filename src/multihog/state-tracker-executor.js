@@ -1,3 +1,4 @@
+import { isCombatMemoActive } from '../../public/scripts/multihog/combat-state.js';
 import { modelCorrection } from './model-correction.js';
 import { normalizeCalendarDates } from '../../public/scripts/multihog/calendar-date.js';
 import { generationSettings } from './generation-settings.js';
@@ -68,7 +69,7 @@ function turnLines(chats, run) {
     }).filter(line => line.length > 8);
 }
 
-export function composeStateTrackerMessages(repository, chats, run) {
+export function composeStateTrackerMessages(repository, chats, run, sliceText) {
     const trackerDocument = repository.getComponent('campaign', run.chatId, MULTIHOG_COMPONENTS.TRACKER);
     const settings = trackerSettings(repository, run);
     const prepared = reconcileTrackerMemo(text(settings.currentMemo), settings.quests || [],
@@ -87,7 +88,7 @@ export function composeStateTrackerMessages(repository, chats, run) {
     if (settings.useDdMmYyFormat) systemPrompt = normalizeCalendarDates(systemPrompt.replace(/DD\/MM\/YYYY/gi, 'DD MMM YYYY'));
     const direct = text(settings.stateTrackerDirectPrompt);
     const economyAnchor = text(settings.economyAnchor);
-    const history = turnLines(chats, run).join('\n\n') || '(no committed turn text)';
+    const history = sliceText || turnLines(chats, run).join('\n\n') || '(no committed turn text)';
     const userPrompt = [
         `## TRACKER STATE 0 (Current)\n${currentMemo || '(empty)'}`,
         `## NARRATIVE HISTORY (This turn)\n${history}`,
@@ -168,18 +169,22 @@ export async function executeStateTrackerJob({
     job,
     provider,
     directories,
-    readSecret,
+    readSecret, sliceText, signal,
 }) {
     const run = getJobGenerationRun(repository, job);
     if (run.status === 'aborted') return { status: 'aborted' };
     const settings = trackerSettings(repository, run);
     const skipReason = trackerSkipReason(repository, run, settings);
+    if (!sliceText && run.jobs?.some(item => item.kind === 'narrator' && item.output?.combatTracked)) {
+        return completeSkippedTracker(repository, job, 'combat_already_tracked');
+    }
+    if (sliceText && skipReason) throw new MultihogStateError('Combat tracker paused.', 'COMBAT_PAUSED', 409);
     if (skipReason) return completeSkippedTracker(repository, job, skipReason);
     const generationProfile = generationProfileFor(run, STATE_TRACKER_JOB_KIND);
     resolveProviderEndpoint(generationProfile);
     const secrets = resolveGenerationSecrets(directories, generationProfile.secretRefs, { readSecret });
     const composed = run.mode === 'manual' ? composeManualTrackerMessages(repository, run, job)
-        : composeStateTrackerMessages(repository, chats, run);
+        : composeStateTrackerMessages(repository, chats, run, sliceText);
     const profile = {
         ...generationProfile,
         config: { ...asObject(generationProfile.config), stream: true },
@@ -188,7 +193,7 @@ export async function executeStateTrackerJob({
     try {
         for await (const event of provider.dispatch({
             purpose: STATE_TRACKER_JOB_KIND, runId: run.id, jobId: job.id,
-            profile, secrets, messages: [...composed.messages, ...modelCorrection(job.error?.code === 'TRACKER_INVALID_OUTPUT' ? job.error : null)],
+            profile, secrets, signal, messages: [...composed.messages, ...modelCorrection(job.error?.code === 'TRACKER_INVALID_OUTPUT' ? job.error : null)],
         })) {
             if (event.type === 'delta' && event.text) text += event.text;
         }
@@ -205,6 +210,7 @@ export async function executeStateTrackerJob({
     // The pause may have been committed while the provider was streaming.
     // No tracker effects are applied after that policy change.
     const completionSkipReason = trackerSkipReason(repository, run, settings);
+    if (sliceText && completionSkipReason) throw new MultihogStateError('Combat tracker paused.', 'COMBAT_PAUSED', 409);
     if (completionSkipReason) return completeSkippedTracker(repository, job, completionSkipReason);
 
     const cleaned = cleanTrackerOutput(text);
@@ -213,7 +219,7 @@ export async function executeStateTrackerJob({
     const benchCommands = extractBenchCommands(cleaned);
     const hasBenchCommands = composed.memoPolicy.modules?.party !== false && composed.memoPolicy.modules?.['benched party'] !== false
         && benchCommands.unbenches.length;
-    if (run.mode === 'manual' && !noChanges && !hasTaggedSection && !hasBenchCommands) {
+    if ((sliceText || run.mode === 'manual') && !noChanges && !hasTaggedSection && !hasBenchCommands) {
         throw new MultihogStateError('Return changed memo sections with matching tags, for example [CHARACTER]…[/CHARACTER]. If there is no change, return NO_CHANGES_DETECTED.',
             'TRACKER_INVALID_OUTPUT', 502);
     }
@@ -239,9 +245,16 @@ export async function executeStateTrackerJob({
     if (JSON.stringify(reconciled.quests) !== JSON.stringify(tracker.value.quests || [])) {
         operations.push({ type: 'set', path: 'quests', value: reconciled.quests });
     }
+    if (isCombatMemoActive(priorMemo) && !isCombatMemoActive(merged)) {
+        const schedule = tracker.value.combatSchedule;
+        operations.push({ type: 'set', path: 'combatAftermath', value: {
+            encounterId: schedule?.encounterId || run.id, startMessageId: schedule?.startMessageId || run.assistantMessageId,
+        } }, { type: 'set', path: 'combatSchedule', value: null });
+    }
     const relationships = buildRelationshipEffects(tracker.value, commands,
         lore?.catalog?.({ scopeId: composed.scopeId }) || [], composed.relationshipSettings);
     operations.push(...relationships.operations);
+    if (sliceText) return { operations, revision: tracker.revision };
     const isCharacterSetup = run.mode === 'manual' && run.promptSnapshot.manualPlan?.options?.mode === 'character-setup';
     const levelUpTrigger = isCharacterSetup ? null : detectLevelUpTrigger({
         previousMemo: priorMemo,

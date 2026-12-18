@@ -2,6 +2,7 @@ import { jsonSyntaxHint } from '../../public/scripts/extensions/multihog/model-j
 import { modelCorrection } from './model-correction.js';
 import { CAMPAIGN_DATE_PATTERN, normalizeCalendarDates } from '../../public/scripts/multihog/calendar-date.js';
 import { generationSettings } from './generation-settings.js';
+import { isCombatMemoActive } from '../../public/scripts/multihog/combat-state.js';
 import { MULTIHOG_COMPONENTS } from '../../public/scripts/multihog/schema-registry.js';
 import { getJobGenerationRun } from './derived-rebuild.js';
 import { DEFAULT_MODULES, MODULE_BOOK_CATEGORY } from '../../public/scripts/extensions/multihog/src/state/default-modules.js';
@@ -172,6 +173,13 @@ function parseArguments(call) {
             'commit_shape', 'arguments');
     }
     return parsed;
+}
+
+function aftermathWindow(messages, aftermath, settings) {
+    const start = messages.findIndex(message => message.message_id === aftermath.startMessageId);
+    const story = storyWindow(messages, Math.max(0, start), { ...settings, routerLookbackSinceLastRun: true });
+    const budget = Math.min(32000, Math.max(1024, Number(settings.maxContext) || 16000));
+    return story.slice(-budget);
 }
 
 function storyWindow(messages, watermark, settings) {
@@ -519,8 +527,12 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
     if (!manual && settings.routerPaused) {
         return repository.completeJob({ jobId: job.id, leaseToken: job.leaseToken, output: { skipped: 'paused' } });
     }
+    if (!manual && isCombatMemoActive(tracker.value.currentMemo)) {
+        return repository.completeJob({ jobId: job.id, leaseToken: job.leaseToken, output: { skipped: 'combat' } });
+    }
+    const aftermath = !manual && !scheduledCleanup && tracker.value.combatAftermath;
     const cadence = dueForPass(messages, settings);
-    if (!manual && !scheduledCleanup && !cadence.due) {
+    if (!manual && !scheduledCleanup && !aftermath && !cadence.due) {
         return repository.completeJob({ jobId: job.id, leaseToken: job.leaseToken,
             output: { skipped: 'not_due', turns: cadence.userTurns } });
     }
@@ -576,9 +588,10 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
         ] : [
             context.context,
             mechanicalContext,
+            ...(aftermath ? ['## COMBAT AFTERMATH\nArchive consequential casualties, loot, relationship changes and revelations once. Prefer the final mechanical state over earlier events.'] : []),
             ...(tracker.value.playerCharacter ? [`## LINKED PLAYER CHARACTER (target: PC)\n${tracker.value.playerCharacter.bio || '(empty)'}`] : []),
             `## NARRATIVE ${audit ? `AUDIT (CHUNK ${chunkIndex + 1}/${audit.chunks.length})` : 'SINCE LAST PASS'}\n${(audit ? audit.chunks[chunkIndex].narrative
-                : manual ? manual.narrative : storyWindow(messages, cadence.watermark, settings)) || '(none)'}`,
+                : manual ? manual.narrative : aftermath ? aftermathWindow(messages, aftermath, settings) : storyWindow(messages, cadence.watermark, settings)) || '(none)'}`,
             ...(manual?.instruction ? [`## USER INSTRUCTION\n${manual.instruction}`] : []),
         ]),
         ...(cleanup ? [`## SELECTED CLEANUP ENTRIES\n${cleanup.candidates.map(row => row.id).join('\n')}`] : []),
@@ -674,6 +687,10 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
                     .filter(([, value]) => Array.isArray(value) && value.length)
                     .map(([key, value]) => `${key} (${value.length})`)
                     .join(', ') || 'no changes';
+                if (!manual && isCombatMemoActive(repository.getComponent('campaign', run.chatId, MULTIHOG_COMPONENTS.TRACKER).value.currentMemo)) {
+                    return repository.completeJob({ jobId: job.id, leaseToken: job.leaseToken, output: { skipped: 'combat' } });
+                }
+                if (aftermath) prepared.core.trackerOperations.push({ type: 'set', path: 'combatAftermath', value: null });
                 repository.recordGenerationActivity({ job, source: job.kind, stage: 'tool-commit', detail: commitSummary });
                 return repository.completeJob({
                     jobId: job.id, leaseToken: job.leaseToken,

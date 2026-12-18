@@ -23,7 +23,7 @@ export function readNarratorToolResults(database, runId) {
 }
 
 /** One synchronous recovery transaction owns lore, tracker, and the provider-visible tool answer. */
-export function commitNarratorTool(repository, { job, call, lore, loreWrite, trackerWrite, renderResult }) {
+export function commitNarratorTool(repository, { job, call, lore, loreWrite, trackerWrite, renderResult, combatCheckpoint }) {
     if (typeof call?.id !== 'string' || !call.id || call.id.length > 512
         || typeof call.name !== 'string' || !call.name || typeof renderResult !== 'function') {
         throw new MultihogStateError('An identified first-party tool result is required.', 'INVALID_TOOL_RESULT', 400);
@@ -99,6 +99,17 @@ export function commitNarratorTool(repository, { job, call, lore, loreWrite, tra
                 const priorTracker = storedTracker ? JSON.parse(storedTracker.payload) : {};
                 const actualRevision = Number(storedTracker?.revision || 0);
                 const prepared = trackerWrite(structuredClone(priorTracker));
+                if (combatCheckpoint) {
+                    const { revision, draftRevision, payload } = combatCheckpoint;
+                    const changed = repository.database.prepare(`UPDATE chat_stream_drafts SET payload_json = ?,
+                        draft_revision = draft_revision + 1, updated_at = ? WHERE draft_id = ? AND chat_id = ?
+                        AND message_id = ? AND draft_revision = ? AND base_chat_revision = (SELECT revision FROM chats WHERE id = ?)`)
+                        .run(JSON.stringify(payload), now, run.draftId, run.chatId, run.assistantMessageId, draftRevision, run.chatId);
+                    if (!changed.changes || revision !== actualRevision) {
+                        throw new MultihogStateError('Combat state changed during generation.', 'COMBAT_CONFLICT', 409);
+                    }
+                }
+
                 if (prepared?.next) {
                     const nextTracker = { ...prepared.next };
                     if (nextTracker.currentMemo !== priorTracker.currentMemo) {

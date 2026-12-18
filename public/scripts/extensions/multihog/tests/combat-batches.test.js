@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest';
+import { completeCombatFooter } from '../../../multihog/prompt-snapshot.js';
+import { planCombat, createSchedule, combatDirective } from '../../../multihog/combat-batches.js';
+
+const run = { id: 'turn', assistantMessageId: 'message' };
+function fixture(size, opening = true) {
+    const names = Array.from({ length: size }, (_, i) => 'Raider ' + (i + 1));
+    const entries = [{ role: 'enemies', members: names, total: 15 }, { role: 'player', members: ['Hero'], total: 12 }];
+    return { currentMemo: ['[CHARACTER]', 'Hero: 12/12 HP', '[/CHARACTER]', '[COMBAT]', 'COMBAT ROUND 2',
+        'Initiative/Turn Order: Raiders (15) -> Hero (12)', 'ENEMIES:', ...names.map(name => name + ': 3/3 HP'), '[/COMBAT]'].join('\n'),
+    combatSchedule: createSchedule(entries, opening ? run.id : 'previous', 'message') };
+}
+
+describe('combat scheduling', () => {
+    it.each([1, 3, 10, 24])('uses a frozen batch size of %i for gating, slicing and prompt totals', size => {
+        const configured = { ...run, promptSnapshot: { components: { 'global-config': { value: { combatBatchSize: size } } } } };
+        expect(planCombat(fixture(size), configured).final).toBe(true);
+        const plan = planCombat(fixture(size + 1), configured);
+        expect(plan.slice).toHaveLength(size);
+        expect(combatDirective(plan, 0)).toContain('BATCH 1/2');
+        expect(planCombat(fixture(25), run, { batchSize: size }).slice).toHaveLength(size);
+    });
+
+    it('repairs a missing final footer once with player data and the last known location', () => {
+        const snapshot = { chat: { messages: [
+            { is_user: false, mes: '*(Location: Karrow Ford, Silt Road)*' },
+            { is_user: true, mes: 'Attack' },
+        ] } };
+        const memo = '[CHARACTER]\nIanthe: 102/126 HP\n[/CHARACTER]\n[XP]\nLevel: 12 | XP: 100000/120000\n[/XP]\n[TIME]\nCurrent Time: 02:00 AM, Day 1\n[/TIME]';
+        const reply = 'Bull charges.\n<choices>Attack</choices>';
+        const fixed = completeCombatFooter(snapshot, memo, reply);
+        expect(fixed).toBe(reply + '\n\n*(Status: 102/126 HP) | (XP: 100000/120000) | (Location: Karrow Ford, Silt Road)*\n*Level 12 | 02:00 AM, Day 1*');
+        expect(completeCombatFooter(snapshot, memo, fixed)).toBe(fixed);
+        expect(completeCombatFooter(snapshot, '', reply)).toBe(reply);
+        snapshot.components = { 'global-config': { value: { syspromptModules: { end_of_output_footer: false } } } };
+        expect(completeCombatFooter(snapshot, memo, reply)).toBe(reply);
+    });
+
+    it.each([0, 1, 5, 6, 7, 12, 13, 18, 36, 37])('bounds %i actors', size => {
+        const plan = planCombat(fixture(size), run);
+        expect(plan.queue).toHaveLength(size);
+        expect(plan.slice).toHaveLength(Math.min(6, size));
+        expect(plan.final).toBe(size <= 6);
+    });
+
+    it('wraps within a slice and preserves mandatory checks', () => {
+        const tracker = fixture(7, false);
+        tracker.combatSchedule.actors.push({ id: 'party', role: 'party', name: 'Sera', total: 5 });
+        tracker.currentMemo += '\n[PARTY]\nSera: 0/10 HP\n[/PARTY]';
+        tracker.currentMemo = tracker.currentMemo.replace('Raider 1: 3/3 HP', 'Raider 1: ? HP');
+        const plan = planCombat(tracker, run);
+        expect(plan.slice[0]).toMatchObject({ name: 'Sera', round: 2, type: 'death save only' });
+        expect(plan.slice[1]).toMatchObject({ name: 'Raider 1', round: 3, type: 'act' });
+        expect(combatDirective(plan, 0)).toContain('Do NOT');
+        expect(combatDirective(plan, 0)).not.toContain('Raider 6');
+        tracker.currentMemo = tracker.currentMemo.replace('Raider 6: 3/3 HP', 'Raider 6: 0/3 HP | Status: Dead');
+        const next = planCombat(tracker, run, { cursor: plan.slice.at(-1).id, round: 3 });
+        expect(next.queue.map(item => item.name)).toEqual(['Raider 7']);
+        expect(combatDirective(next, 1)).toContain('updated CYOA');
+    });
+
+    it('recovers unambiguous groups and rejects missing player boundaries', () => {
+        const tracker = fixture(7);
+        delete tracker.combatSchedule;
+        expect(planCombat(tracker, run).queue).toHaveLength(7);
+        tracker.currentMemo = tracker.currentMemo.replace('Hero (12)', 'Missing (12)');
+        expect(planCombat(tracker, run)).toBeNull();
+    });
+
+    it('stops at incapacitation and distinguishes duplicate slots', () => {
+        const tracker = fixture(8);
+        tracker.combatSchedule.actors[1].name = 'Raider 1';
+        tracker.currentMemo = tracker.currentMemo.replace('Raider 2:', 'Raider 1:');
+        expect(new Set(planCombat(tracker, run).queue.map(item => item.id)).size).toBe(8);
+        tracker.currentMemo = tracker.currentMemo.replace('12/12 HP', '0/12 HP');
+        expect(planCombat(tracker, run).queue).toEqual([]);
+    });
+});
