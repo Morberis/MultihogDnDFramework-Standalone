@@ -133,6 +133,8 @@ export class GenerationCoordinator {
                 } else {
                     const recall = prepareNarratorRecall(this.repository, job, this.getNarratorRecallProvider);
                     if (recall) {
+                        // The initial context lease expires before the first asynchronous job heartbeat.
+                        this.repository.renewJobLease({ jobId: job.id, leaseToken: job.leaseToken, leaseMs: NARRATOR_LEASE_MS });
                         this.#launchJob(job, recall, 'Narrator recall', 'GENERATION_CONTEXT_FAILED');
                     } else {
                         this.repository.completePromptSnapshotJob({ jobId: job.id, leaseToken: job.leaseToken });

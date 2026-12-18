@@ -21,11 +21,28 @@ server. A plugin can opt out per chat by returning `null`. Server plugins are tr
 in-process code. Review how a plugin stores and shares chat text before enabling it.
 The hook itself makes no network requests.
 
-`narratorRecallMaxTokens` limits the complete recall section, including the heading
-and quote markers. The default is 1,024 `cl100k_base` reference tokens. Any positive
-JavaScript safe integer is valid (1 through 9,007,199,254,740,991). An invalid value
-falls back to 1,024 and logs one warning per server process on the first affected lookup.
-An omitted setting uses the default silently.
+## Configure lookup limits
+
+These settings are optional. Omit a setting to use its default. Restart the server
+after editing `config.yaml`.
+
+| Setting | Default | What happens at the limit |
+| --- | ---: | --- |
+| `narratorRecallTimeoutMs` | 2000 | Abort the lookup and continue Send without recall. |
+| `narratorRecallMaxTranscriptBytes` | 1048576 | Stop at the first older message that does not fit. If the current input cannot fit, skip the lookup. |
+| `narratorRecallMaxBytes` | 262144 | Omit the passage if its raw text or quoted section exceeds the limit. |
+| `narratorRecallMaxTokens` | 1024 | Omit the passage if the complete section exceeds the reference token budget. |
+
+Use positive integers. The timer accepts at most 2,147,483,647 milliseconds.
+The other settings accept up to 9,007,199,254,740,991 (the largest JavaScript safe
+integer). Invalid values fall back independently, with one warning per affected
+setting per process. Defaults are starting points. A larger transcript can expose
+more history to the selected plugin. Larger passages use more memory and CPU.
+A longer timeout can delay the Narrator when retrieval is unavailable.
+
+Byte limits use UTF-8. The `cl100k_base` token count includes the heading and all quote
+markers. Raising one limit leaves the others in force. The 3,000-row scan and the
+tokenizer workload check still apply.
 
 This allowance applies only to recall. The model's tokenizer and available context can
 differ. Leave room for the rest of the prompt, tools and the reply. Including more
@@ -62,20 +79,23 @@ object with these fields.
 - `currentInput` is the saved player message. `history` contains earlier selected messages,
   oldest first. Both use `messageId`, `variantId` (nullable), `ordinal`, `revision`,
   `role` (`user` or `assistant`), `speaker` and `text`. The window scans the newest 3,000
-  rows including the current message and keeps up to 1 MiB of whole messages by speaker
+  rows including the current message and keeps whole messages (1 MiB by default) by speaker
   and text. It skips system, hidden, private, tool, summary and level-up messages.
   Narrator text uses the same bench timing and difficulty concealment as the prompt.
 - `maxTokens` is the server's reference token limit for this lookup. Call `fits(text)`
   with the complete proposed string, including separators. It returns a boolean
   synchronously using the same formatting and limits as the final check.
+- `fitsWithin(text, tokenCap)` checks a smaller plugin budget against the same
+  formatted section. The lower of the two token limits wins. A non-positive or
+  unsafe integer cap returns `false`. To enforce a per-user budget, check each
+  complete proposed passage with this helper before returning it.
 - `signal` is an AbortSignal. Pass it to any asynchronous lookup and stop work on abort.
 
 Return the passage as a string, or return `null` when there is no match. The callback
 may be asynchronous. Keep it read-only and avoid blocking the event loop.
-Multihog stops waiting after two seconds. Errors and empty results leave the prompt unchanged.
+Multihog stops waiting at the configured deadline (two seconds by default). Errors and empty results leave the prompt unchanged.
 Multihog checks the final return independently and skips the whole passage if it exceeds
-the token limit. Both the raw return and the quoted section must fit in 256 KiB of
-UTF-8 text. Very long uninterrupted runs of letters, whitespace or symbols can also
+the token limit. Both the raw return and the quoted section must fit within the configured byte limit. Very long uninterrupted runs of letters, whitespace or symbols can also
 block the server while it counts tokens. A separate check estimates their combined
 cost before tokenization. If either safeguard rejects a candidate, `fits(text)`
 returns `false`. Try fewer whole passages. Neither check changes the configured allowance.

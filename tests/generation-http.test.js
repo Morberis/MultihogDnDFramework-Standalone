@@ -24,7 +24,8 @@ describe('generation HTTP restart and reconnect acceptance', () => {
     let started, announce, release, initialText;
     let holdTracker = null;
     let recall;
-    const originalBudget = process.env.SILLYTAVERN_NARRATORRECALLMAXTOKENS;
+    const recallKeys = ['MAXTOKENS', 'TIMEOUTMS', 'MAXTRANSCRIPTBYTES', 'MAXBYTES'].map(key => 'SILLYTAVERN_NARRATORRECALL' + key);
+    const originalLimits = new Map(recallKeys.map(key => [key, process.env[key]]));
 
     function open() {
         initializeAppStateRoot(directories.root);
@@ -89,7 +90,7 @@ describe('generation HTTP restart and reconnect acceptance', () => {
         initialText = partial;
         holdTracker = null;
         recall = null;
-        delete process.env.SILLYTAVERN_NARRATORRECALLMAXTOKENS;
+        for (const key of recallKeys) delete process.env[key];
         started = new Promise(resolve => { announce = resolve; });
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'generation-http-'));
         directories = { root, chats: path.join(root, 'chats'), groupChats: path.join(root, 'group chats'),
@@ -109,8 +110,10 @@ describe('generation HTTP restart and reconnect acceptance', () => {
     });
 
     afterEach(async () => {
-        if (originalBudget === undefined) delete process.env.SILLYTAVERN_NARRATORRECALLMAXTOKENS;
-        else process.env.SILLYTAVERN_NARRATORRECALLMAXTOKENS = originalBudget;
+        for (const [key, value] of originalLimits) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
         for (const controller of controllers.splice(0)) controller.abort();
         close();
         server.closeAllConnections();
@@ -198,6 +201,60 @@ describe('generation HTTP restart and reconnect acceptance', () => {
             release();
         });
 
+    test('Narrator recall checks a smaller plugin budget on the entire quoted passage', async () => {
+        const passage = 'a '.repeat(588) + 'a';
+        recall = jest.fn(({ fitsWithin }) => fitsWithin(passage, 600) ? passage : null);
+        const { body } = await queue();
+        await started;
+        const { fits, fitsWithin } = recall.mock.calls[0][0];
+        expect(fits(passage + ' a')).toBe(true);
+        expect(fitsWithin(passage + ' a', 600)).toBe(false);
+        expect(fitsWithin('a '.repeat(1024), 2048)).toBe(false);
+        expect(fitsWithin(passage, 0)).toBe(false);
+        const contribution = multihog.getGenerationRun(body.runId).promptSnapshot.accounting.contributions
+            .find(row => row.kind === 'narrator-recall');
+        expect(contribution?.textTokens).toBe(600);
+        release();
+    });
+
+    test.each([[11, null], [12, []], [15, []], [16, ['é']]])(
+        'Narrator recall includes whole UTF-8 messages within %i transcript bytes', async (bytes, expected) => {
+            // Current input: "user" + "Proceed." = 12 bytes. Previous: "Li" + "é" = 4.
+            process.env.SILLYTAVERN_NARRATORRECALLMAXTRANSCRIPTBYTES = String(bytes);
+            chat = chats.createChat({ kind: 'character', ownerKey: 'fixture', name: 'History', mutationId: 'history',
+                messages: [{ is_user: false, name: 'Li', mes: 'é' }] });
+            recall = jest.fn(() => null);
+            await queue();
+            await started;
+            expect(recall.mock.calls[0]?.[0].history.map(row => row.text) ?? null).toEqual(expected);
+            release();
+        });
+
+    test('Narrator recall checks the configured byte cap before trimming and after quoting', async () => {
+        const passage = 'é'.repeat(10);
+        process.env.SILLYTAVERN_NARRATORRECALLMAXBYTES = String(Buffer.byteLength('## Relevant earlier events (historical context only)\n> ' + passage));
+        recall = jest.fn(() => passage + '!');
+        const { body } = await queue();
+        await started;
+        const { fits } = recall.mock.calls[0][0];
+        expect(fits(passage)).toBe(true);
+        expect(fits(passage + '!')).toBe(false);
+        expect(fits('x' + ' '.repeat(90))).toBe(false);
+        expect(multihog.getGenerationRun(body.runId).promptSnapshot.contributions.some(row => row.kind === 'narrator-recall')).toBe(false);
+        release();
+    });
+
+    test('Narrator recall admits a larger UTF-8 section when both caps allow it', async () => {
+        process.env.SILLYTAVERN_NARRATORRECALLMAXBYTES = '300000';
+        process.env.SILLYTAVERN_NARRATORRECALLMAXTOKENS = '150000';
+        const passage = 'é '.repeat(90000);
+        recall = () => passage;
+        await queue();
+        const request = await started;
+        expect(request.messages.findLast(row => row.role === 'user').content.includes('> ' + passage.trim())).toBe(true);
+        release();
+    });
+
     test('Narrator recall keeps byte limits independent of the configured token allowance', async () => {
         process.env.SILLYTAVERN_NARRATORRECALLMAXTOKENS = String(Number.MAX_SAFE_INTEGER);
         const tooLongAfterQuoting = 'é '.repeat(87_380);
@@ -234,6 +291,65 @@ describe('generation HTTP restart and reconnect acceptance', () => {
         expect(snapshot.contributions.some(row => row.kind === 'narrator-recall')).toBe(false);
         release();
     }, 15_000);
+
+    test('Narrator recall respects a shorter deadline and discards a late answer', async () => {
+        process.env.SILLYTAVERN_NARRATORRECALLTIMEOUTMS = '30';
+        recall = jest.fn(async () => {
+            await new Promise(resolve => setTimeout(resolve, 200));
+            return 'Missed the deadline';
+        });
+        await queue();
+        const request = await started;
+        expect(recall.mock.calls[0][0].signal.aborted).toBe(true);
+        expect(request.messages.findLast(row => row.role === 'user').content).not.toContain('Missed the deadline');
+        release();
+    });
+
+    test('Narrator recall retains a long lookup across the first context job expiry', async () => {
+        process.env.SILLYTAVERN_NARRATORRECALLTIMEOUTMS = '90000';
+        const entered = Promise.withResolvers();
+        const lookup = Promise.withResolvers();
+        recall = jest.fn(() => { entered.resolve(); return lookup.promise; });
+        const { body } = await queue();
+        await entered.promise;
+        const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31000);
+        try {
+            expect(multihog.claimNextJob()).toBeNull();
+            expect(multihog.getGenerationRun(body.runId).jobs.find(job => job.kind === 'prompt-snapshot')?.status).toBe('running');
+        } finally {
+            clock.mockRestore();
+            lookup.resolve('Still waiting.');
+        }
+        const request = await started;
+        expect(request.messages.findLast(row => row.role === 'user').content).toContain('> Still waiting.');
+        expect(recall).toHaveBeenCalledTimes(1);
+        release();
+    });
+
+    test('Narrator recall handles invalid limits independently and warns without values', async () => {
+        process.env.SILLYTAVERN_NARRATORRECALLMAXTRANSCRIPTBYTES = '-1';
+        process.env.SILLYTAVERN_NARRATORRECALLMAXBYTES = '0';
+        process.env.SILLYTAVERN_NARRATORRECALLTIMEOUTMS = '2147483648';
+        process.env.SILLYTAVERN_NARRATORRECALLMAXTOKENS = '64';
+        const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            recall = jest.fn(async () => {
+                await new Promise(resolve => setTimeout(resolve, 25));
+                return 'Default limits.';
+            });
+            await queue();
+            const request = await started;
+            expect(request.messages.findLast(row => row.role === 'user').content).toContain('> Default limits.');
+            expect(recall.mock.calls[0][0].maxTokens).toBe(64);
+            for (const name of ['MaxTranscriptBytes', 'MaxBytes', 'TimeoutMs']) {
+                expect(warning).toHaveBeenCalledWith(expect.stringContaining('narratorRecall' + name));
+            }
+            expect(JSON.stringify(warning.mock.calls)).not.toContain('2147483648');
+            release();
+        } finally {
+            warning.mockRestore();
+        }
+    });
 
     test('Stop aborts pending Narrator recall and a late answer cannot start generation', async () => {
         const lookup = Promise.withResolvers();

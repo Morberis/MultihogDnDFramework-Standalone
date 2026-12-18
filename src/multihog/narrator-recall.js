@@ -2,21 +2,17 @@ import { hideBenchTagTiming } from '../../public/scripts/multihog/bench-contract
 import { getConfigValue } from '../util.js';
 import { measurePromptText } from './prompt-accounting.js';
 
-const RECALL_TIMEOUT_MS = 2_000;
-const MAX_TRANSCRIPT_BYTES = 1024 * 1024;
-const MAX_RECALL_BYTES = 256 * 1024;
-const DEFAULT_RECALL_TOKENS = 1024;
-let warnedInvalidBudget = false;
+const warnedLimits = new Set();
 
-function recallTokenBudget() {
-    const value = getConfigValue('narratorRecallMaxTokens', DEFAULT_RECALL_TOKENS);
-    const tokens = typeof value === 'string' && /^\d+$/u.test(value.trim()) ? Number(value) : value;
-    if (Number.isSafeInteger(tokens) && tokens > 0) return tokens;
-    if (!warnedInvalidBudget) {
-        console.warn('[Multihog] narratorRecallMaxTokens must be a positive safe integer. Using ' + DEFAULT_RECALL_TOKENS + '.');
-        warnedInvalidBudget = true;
+function positiveLimit(key, fallback, maximum = Number.MAX_SAFE_INTEGER) {
+    const value = getConfigValue(key, fallback);
+    const limit = typeof value === 'string' && /^\d+$/u.test(value.trim()) ? Number(value) : value;
+    if (Number.isSafeInteger(limit) && limit > 0 && limit <= maximum) return limit;
+    if (!warnedLimits.has(key)) {
+        console.warn('[Multihog] ' + key + ' must be an integer from 1 to ' + maximum + '. Using ' + fallback + '.');
+        warnedLimits.add(key);
     }
-    return DEFAULT_RECALL_TOKENS;
+    return fallback;
 }
 
 // cl100k_base can take quadratic time on long, uninterrupted runs. Estimate the
@@ -31,13 +27,13 @@ function exceedsTokenizationBudget(content) {
 }
 
 // Count the section exactly as sent, including the heading and every quotation marker.
-function formatRecallIfFits(text, maxTokens) {
-    if (typeof text !== 'string' || text.length > MAX_RECALL_BYTES || Buffer.byteLength(text) > MAX_RECALL_BYTES) return null;
+function formatRecallIfFits(text, maxTokens, maxBytes) {
+    if (typeof text !== 'string' || text.length > maxBytes || Buffer.byteLength(text) > maxBytes) return null;
     const trimmed = text.trim();
     if (!trimmed) return null;
     const quoted = trimmed.replace(/\r\n|[\r\n\u2028\u2029]/gu, '\n> ');
     const content = '## Relevant earlier events (historical context only)\n> ' + quoted;
-    if (Buffer.byteLength(content) > MAX_RECALL_BYTES || exceedsTokenizationBudget(content)) return null;
+    if (Buffer.byteLength(content) > maxBytes || exceedsTokenizationBudget(content)) return null;
     return measurePromptText(content).textTokens <= maxTokens ? content : null;
 }
 
@@ -65,7 +61,7 @@ function readTranscript(database, chatId, userMessageId) {
         WHERE m.chat_id = ? ORDER BY m.ordinal DESC LIMIT 3000`);
     const history = [];
     let currentInput;
-    let remaining = MAX_TRANSCRIPT_BYTES;
+    let remaining = positiveLimit('narratorRecallMaxTranscriptBytes', 1024 * 1024);
     for (const row of rows.iterate(chatId)) {
         const message = transcriptRow(row);
         if (!currentInput && (row.message_id !== userMessageId || message?.role !== 'user')) return null;
@@ -79,17 +75,22 @@ function readTranscript(database, chatId, userMessageId) {
 }
 
 async function recallText(provider, input, signal) {
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(RECALL_TIMEOUT_MS)]);
+    // Larger delays overflow the underlying timer and become a 1 ms timeout.
+    const timeout = positiveLimit('narratorRecallTimeoutMs', 2_000, 2_147_483_647);
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
     let onAbort;
     try {
         const cancelled = new Promise(resolve => {
             onAbort = () => resolve(null);
             deadline.addEventListener('abort', onAbort, { once: true });
         });
-        const maxTokens = recallTokenBudget();
-        const fits = candidate => formatRecallIfFits(candidate, maxTokens) !== null;
-        const text = await Promise.race([provider({ ...input, signal: deadline, maxTokens, fits }), cancelled]);
-        return deadline.aborted ? null : formatRecallIfFits(text, maxTokens);
+        const maxTokens = positiveLimit('narratorRecallMaxTokens', 1024);
+        const maxBytes = positiveLimit('narratorRecallMaxBytes', 256 * 1024);
+        const fitsWithin = (candidate, cap) => Number.isSafeInteger(cap) && cap > 0
+            && formatRecallIfFits(candidate, Math.min(cap, maxTokens), maxBytes) !== null;
+        const fits = candidate => fitsWithin(candidate, maxTokens);
+        const text = await Promise.race([provider({ ...input, signal: deadline, maxTokens, fits, fitsWithin }), cancelled]);
+        return deadline.aborted ? null : formatRecallIfFits(text, maxTokens, maxBytes);
     } catch {
         // An optional plugin failure must not fail the turn or log private text.
         return null;
