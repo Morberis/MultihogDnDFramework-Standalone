@@ -1,3 +1,5 @@
+import { allocateAwards, stripAwards } from '../../../multihog/xp-awards.js';
+import { memoActors, reconcileMemoActorBindings } from '../../../../../src/multihog/memo-actors.js';
 import { it, expect } from 'vitest';
 import { suggestLevel, benchReward, conAdjustment } from '../../../multihog/progression.js';
 
@@ -17,4 +19,21 @@ it('floors each prior HP contribution and rounds bench rewards once', () => {
     expect(benchReward(5, 'standard', 'success')).toBe(750);
     expect(benchReward(5, 'standard', 'failure')).toBe(187);
     expect(benchReward(20, 'major', 'criticalSuccess')).toBe(0);
+});
+
+it('binds a pasted companion once and retains grants through renames', () => {
+    const currentMemo = '[PARTY]Name: Nimue Mortis | Level: 5 | XP: 0\nLore weaving ~ sapphire[/PARTY]';
+    const bindings = reconcileMemoActorBindings({}, currentMemo);
+    const [id] = Object.keys(bindings);
+    const roster = memoActors({ currentMemo }).map(actor => ({ ...actor, id }));
+    const text = '[XP: nimue   mortis :50|Lock]';
+    const awards = allocateAwards(text, roster, 'player-only');
+    expect(awards[0].grants).toEqual({ [id]: 50 });
+    expect(allocateAwards(text, [], 'shared', awards)).toEqual(awards);
+    expect(allocateAwards(text, [...roster, ...roster])).toEqual([]);
+    expect(allocateAwards('[XP:Unknown:50|Lock]', roster)).toEqual([]);
+    expect(allocateAwards('+50 XP [XP:PARTY:9007199254740992|Huge]', roster)).toEqual([]);
+    expect(stripAwards(text + 'story')).toBe('story');
+    expect(reconcileMemoActorBindings({ currentMemo, memoActorBindings: bindings },
+        currentMemo.replaceAll('PARTY', 'BENCHED PARTY'))).toEqual(bindings);
 });

@@ -27,8 +27,10 @@ export function memoActors(tracker) {
                 ? line.match(/^(.+?):\s*(?:[+-]?[\d,]+|\?+)(?:\/(?:[\d,]+|\?+))?(?:\s*HP)?(?:\s*[:|,].*)?$/i)
                 : line.match(/^(.+?):\s*(?:[+-]?[\d,]+|\?+)(?:\/(?:[\d,]+|\?+))?\s*HP\b/i));
             const primary = tag === 'CHARACTER' && index === first ? line.match(/^(?:Name:\s*)?([^:\n]+)(?::.*)?$/i)?.[1] : null;
-            const name = hp?.[1] || primary;
-            if (name?.trim()) actors.push({ label: name.trim(), tag, content: blocks[tag] });
+            const pasted = ['PARTY', 'BENCHED PARTY'].includes(tag)
+                && line.match(/^(?:Name:\s*([^|]+)|([^:|]+):\s*(?:Level\b|Benched\b))/i);
+            const name = hp?.[1] || primary || pasted?.[1] || pasted?.[2];
+            if (name?.trim()) actors.push({ label: name.trim(), tag, content: blocks[tag], line: index });
         }
     }
     return actors;

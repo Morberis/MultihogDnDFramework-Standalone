@@ -717,7 +717,7 @@ export class ChatStateRepository {
                 this.database.prepare(`INSERT INTO chats(id, owner_id, kind, display_name, normalized_name, metadata_json,
                     revision, parent_chat_id, branch_message_id, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`)
-                    .run(chatId, owner.id, kind, String(name || '').trim(), normalizeName(name), json(metadata),
+                    .run(chatId, owner.id, kind, String(name || '').trim(), normalizeName(name), json({ ...metadata, multihogProgression: { version: 1, playerId: crypto.randomUUID() } }),
                         parentChatId, branchMessageId, now, now);
             } catch (error) {
                 if (String(error.message).includes('UNIQUE')) {
@@ -959,7 +959,7 @@ export class ChatStateRepository {
                             throw new ChatStateError('Chat metadata patch must contain valid fields.', 'INVALID_METADATA', 400);
                         }
                         const current = parse(this.database.prepare('SELECT metadata_json FROM chats WHERE id = ?').get(id).metadata_json, {});
-                        const next = { ...current, ...(operation.patch || {}) };
+                        const next = { ...current, ...(operation.patch || {}), multihogProgression: current.multihogProgression };
                         this.database.prepare('UPDATE chats SET metadata_json = ? WHERE id = ?').run(json(next), id);
                         break;
                     }
@@ -1030,7 +1030,8 @@ export class ChatStateRepository {
     #replaceChatMetadata(chatId, metadata) {
         // Native snapshot saves can carry metadata captured before the scenario was applied.
         const current = parse(this.database.prepare('SELECT metadata_json FROM chats WHERE id = ?').get(chatId).metadata_json, {});
-        const next = Object.hasOwn(current, 'multihogScenario') ? { ...metadata, multihogScenario: current.multihogScenario } : metadata;
+        const next = { ...metadata, multihogProgression: current.multihogProgression };
+        if (Object.hasOwn(current, 'multihogScenario')) next.multihogScenario = current.multihogScenario;
         this.database.prepare('UPDATE chats SET metadata_json = ? WHERE id = ?').run(json(next), chatId);
     }
 

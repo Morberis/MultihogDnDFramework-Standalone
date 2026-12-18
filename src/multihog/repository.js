@@ -84,7 +84,6 @@ import {
     invalidLevelUpMaxTokens,
     invalidLevelUpReferenceDocs,
     invalidLevelUpTrackerState,
-    normalizeTrackerMemoXp,
 } from '../../public/scripts/multihog/level-up-contract.js';
 import { trackerModulePanelSettings, validateTrackerModuleOperation, trackerModuleOperations } from '../../public/scripts/multihog/tracker-module-panel-contract.js';
 import { NPC_CARD_DEFAULTS, NPC_CARD_FIELDS, validateNpcCardChanges, invalidNpcCardPreferences } from '../../public/scripts/multihog/npc-card-preferences.js';
@@ -1362,7 +1361,6 @@ export class MultihogRepository {
         const writesMemo = component === MULTIHOG_COMPONENTS.TRACKER
             && operations.some(operation => pathParts(operation.path)[0] === 'currentMemo');
         if (writesMemo) {
-            if (typeof value.currentMemo === 'string') value.currentMemo = normalizeTrackerMemoXp(value.currentMemo);
             const bindings = actorBindingsOverride ? validateMemoActorBindings(actorBindingsOverride) : reconcileMemoActorBindings(stored?.value || {}, value.currentMemo);
             if (Object.keys(bindings).length) value.memoActorBindings = bindings;
             else delete value.memoActorBindings;

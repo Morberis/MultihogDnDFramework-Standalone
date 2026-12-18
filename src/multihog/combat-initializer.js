@@ -16,7 +16,6 @@ import {
     reconcileTrackerMemo,
 } from '../../public/scripts/extensions/multihog/memo-processor.js';
 import { hydrateRuntimeView } from '../../public/scripts/extensions/multihog/src/state/state-hydration.js';
-import { normalizeTrackerMemoXp } from '../../public/scripts/multihog/level-up-contract.js';
 import { generationProfileFor } from './generation-profile-selection.js';
 import { generationSettings } from './generation-settings.js';
 import { visualMemoBlocks } from './memo-actors.js';
@@ -272,7 +271,7 @@ export async function executeStartCombatTool(rawArgs, context = {}) {
                     ...memoPolicy,
                     checkDeadlines: true,
                 });
-                const nextMemo = normalizeTrackerMemoXp(reconciled.memo);
+                const nextMemo = reconciled.memo;
                 const next = {
                     ...prior,
                     combatSchedule: createSchedule(initiative.entries, run.id, run.assistantMessageId),
