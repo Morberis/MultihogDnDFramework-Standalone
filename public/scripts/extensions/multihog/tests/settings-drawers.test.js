@@ -109,6 +109,17 @@ describe('General & UI settings', () => {
         const style = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
         expect(style).toContain('.rpg-tracker-settings .rt-central-connection-header');
         expect(style).toContain('font-size: 0.88em !important;');
+        expect(style).toContain('.rt-connection-category-heading');
+
+        const categoryOrder = [
+            'data-connection-category="core"',
+            'data-connection-category="maps"',
+            'data-connection-category="characters"',
+            'data-connection-category="tools"',
+        ];
+        const categoryPositions = categoryOrder.map((marker) => settingsMarkup.indexOf(marker));
+        expect(categoryPositions.every((pos) => pos >= 0)).toBe(true);
+        expect([...categoryPositions].sort((a, b) => a - b)).toEqual(categoryPositions);
     });
 
     it('uses the same chevron across settings drawers and keeps State Tracker utility labels centered', () => {

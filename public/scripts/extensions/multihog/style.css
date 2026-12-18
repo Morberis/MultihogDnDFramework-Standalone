@@ -7685,6 +7685,33 @@ textarea.rt-cr-input {
     display: none;
 }
 
+.rt-connection-category {
+    margin-top: 12px;
+}
+
+.rt-connection-category:first-of-type {
+    margin-top: 4px;
+}
+
+.rt-connection-category-heading {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 0 0 6px;
+    padding: 0 2px 4px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    font-size: 0.74em;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.65);
+}
+
+.rt-connection-category-heading > i {
+    font-size: 0.95em;
+    opacity: 0.75;
+}
+
 .rt-central-connection-drawer,
 #rpg_character_creation_connection_drawer {
     margin-bottom: 6px !important;
@@ -11710,6 +11737,7 @@ dialog.popup.rt-help-popup {
     flex: 1;
     min-width: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: 10px 12px 16px;
     color: var(--rt-so-fg);
 }
