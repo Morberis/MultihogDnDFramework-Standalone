@@ -388,5 +388,15 @@ gemini:
     personGeneration: 'allow_adult'
 # -- SERVER PLUGIN CONFIGURATION --
 enableServerPlugins: false
+# Optional server plugin ID for Narrator recall on Send. See docs/narrator-recall.md.
+narratorRecallPlugin: ''
+# Reference tokens for the complete quoted recall section (positive safe integer, default 1024).
+narratorRecallMaxTokens: 1024
+# Maximum time to wait for the plugin, in milliseconds (1 to 2147483647).
+narratorRecallTimeoutMs: 2000
+# UTF-8 bytes of speaker names and text included from the most recent messages.
+narratorRecallMaxTranscriptBytes: 1048576
+# UTF-8 bytes allowed for both the raw result and the final quoted section.
+narratorRecallMaxBytes: 262144
 # Attempt to automatically update server plugins on startup
 enableServerPluginsAutoUpdate: true

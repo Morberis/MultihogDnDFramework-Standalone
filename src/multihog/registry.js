@@ -13,10 +13,11 @@ const failures = new Map();
 
 export async function initializeMultihog() {
     const { readSecret } = await import('../endpoints/secrets.js');
+    const { getNarratorRecallProvider } = await import('../plugin-loader.js');
     for (const handle of await getAllUserHandles()) {
         const directories = getUserDirectories(handle);
         try {
-            initializeMultihogRoot(directories.root, { directories, readSecret });
+            initializeMultihogRoot(directories.root, { directories, readSecret, getNarratorRecallProvider });
             console.log(`[Multihog] First-party runtime ready for ${handle}.`);
         } catch (error) {
             failures.set(directories.root, error);
@@ -54,6 +55,7 @@ export function initializeMultihogRoot(userRoot, options = {}) {
             tools: options.tools,
             readSecret,
             imageFetch: options.imageFetch,
+            getNarratorRecallProvider: options.getNarratorRecallProvider,
         });
         coordinator.start();
         coordinators.set(userRoot, coordinator);

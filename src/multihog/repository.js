@@ -116,6 +116,7 @@ const GENERATION_MAINTENANCE_BATCH = 64;
 const MAX_UTILITY_REQUEST_BYTES = 2 * 1024 * 1024;
 const MAX_UTILITY_RUNS = 1_000;
 const UTILITY_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
+export const DEFAULT_JOB_LEASE_MS = 30_000;
 const RETRY_DELAYS_MS = Object.freeze([1_000, 5_000, 30_000]);
 const NON_RETRYABLE_GENERATION_ERRORS = new Set(['COMBAT_PAUSED', 'COMBAT_LIMIT', 'COMBAT_CONFLICT', 'PROVIDER_SECRET_MISSING', 'NARRATOR_OUTPUT_LIMIT', 'WORLD_SKELETON_SOURCE_REQUIRED', 'PLAYER_BUBBLE_FROZEN']);
 const RECOVERY_TABLES = Object.freeze([
@@ -2579,7 +2580,7 @@ export class MultihogRepository {
             } });
     }
 
-    completePromptSnapshotJob({ jobId, leaseToken }) {
+    completePromptSnapshotJob({ jobId, leaseToken, recall }) {
         const now = Date.now();
         const result = commitGenerationMutation(this, {
             mutationId: `prompt-snapshot:${jobId}:${leaseToken}`,
@@ -2775,6 +2776,12 @@ export class MultihogRepository {
                     ...(queuedPrompt.groupVariantName ? { groupVariantName: queuedPrompt.groupVariantName } : {}),
                 };
                 const composed = composePromptContributions(snapshotDraft, { now });
+                // Keep recalled text literal and freeze it with the same turn as the other contributions.
+                if (recall && recall.runId === run.id && recall.chatId === chat.id && recall.chatRevision === chat.revision
+                    && recall.ownerKey === chat.owner_external_key && recall.userMessageId === run.user_message_id
+                    && snapshotDraft.mode === 'append' && chat.owner_kind === 'character' && messages.at(-1)?.id === run.user_message_id) {
+                    composed.contributions.push({ kind: 'narrator-recall', content: recall.content });
+                }
                 snapshotDraft.contributions = composed.contributions;
                 snapshotDraft.rng = composed.rng;
                 const resolvedSettings = resolvePromptSettings(composed.settings);
@@ -2811,7 +2818,7 @@ export class MultihogRepository {
         return { ...result, snapshot: this.getGenerationRun(result.runId).promptSnapshot };
     }
 
-    claimNextJob({ leaseMs = 30_000, kinds = null } = {}) {
+    claimNextJob({ leaseMs = DEFAULT_JOB_LEASE_MS, kinds = null } = {}) {
         const now = Date.now();
         const selectedKinds = Array.isArray(kinds)
             ? [...new Set(kinds.map(value => String(value || '').trim()).filter(Boolean))]
@@ -2852,7 +2859,7 @@ export class MultihogRepository {
                 const attempt = Number(row.attempt_count) + 1;
                 this.database.prepare(`UPDATE multihog_generation_jobs SET status = 'running', attempt_count = ?,
                 lease_token = ?, lease_expires_at = ?, next_attempt_at = NULL, updated_at = ? WHERE id = ?`)
-                    .run(attempt, leaseToken, now + Math.max(1_000, Number(leaseMs) || 30_000), now, row.id);
+                    .run(attempt, leaseToken, now + Math.max(1_000, Number(leaseMs) || DEFAULT_JOB_LEASE_MS), now, row.id);
                 if (row.kind === 'narrator') {
                     this.database.prepare(`UPDATE multihog_generation_runs SET status = 'streaming', updated_at = ? WHERE id = ?`)
                         .run(now, row.run_id);
@@ -3115,7 +3122,7 @@ export class MultihogRepository {
         });
     }
 
-    renewJobLease({ jobId, leaseToken, leaseMs = 30_000 }) {
+    renewJobLease({ jobId, leaseToken, leaseMs = DEFAULT_JOB_LEASE_MS }) {
         const now = Date.now();
         return commitGenerationMutation(this, {
             mutationId: `job-lease:${crypto.randomUUID()}`,
@@ -3125,7 +3132,7 @@ export class MultihogRepository {
                 if (job.status !== 'running' || job.lease_token !== leaseToken || Number(job.lease_expires_at) <= now) {
                     throw new MultihogStateError('Generation job lease is no longer valid.', 'GENERATION_JOB_LEASE_CONFLICT', 409);
                 }
-                const nextExpiry = now + Math.max(1_000, Number(leaseMs) || 30_000);
+                const nextExpiry = now + Math.max(1_000, Number(leaseMs) || DEFAULT_JOB_LEASE_MS);
                 this.database.prepare(`UPDATE multihog_generation_jobs SET lease_expires_at = ?, updated_at = ? WHERE id = ?`)
                     .run(nextExpiry, now, job.id);
                 return { jobId: job.id, leaseExpiresAt: nextExpiry };
