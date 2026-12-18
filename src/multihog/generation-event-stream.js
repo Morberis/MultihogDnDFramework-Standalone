@@ -55,7 +55,9 @@ export function publicGenerationRun(run, chatIdentity = null) {
         ...(snapshot.activity?.length ? {
             activity: snapshot.activity.map(({ sequence, timestamp, jobId, attempt, source, stage, detail }) => ({
                 sequence, timestamp, jobId, attempt, source, stage,
-                ...(source === 'combat-initializer' && stage === 'combat-batch' && typeof detail === 'string'
+                ...((source === 'combat-initializer' && stage === 'combat-batch'
+                    || source === 'map-architect' && (stage === 'placement' || stage === 'placement-correction'))
+                    && typeof detail === 'string'
                     ? { detail } : {}),
             })),
         } : {}),

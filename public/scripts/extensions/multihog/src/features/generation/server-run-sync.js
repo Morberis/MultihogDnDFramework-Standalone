@@ -115,6 +115,22 @@ export function createServerRunSync({ getActiveChatId, setTrackerBusy, setAgentB
                 content = `${task} work was ${job.status === 'cancelled' ? 'stopped' : 'skipped'}.`;
             }
             onAgentProgress(type, content, { ...metadata, source, jobId: job.id, timestamp: job.completedAt });
+            const hasNestedArchitect = job.kind === 'map-updater'
+                && stages.some(item => item.source === 'map-architect')
+                && !stages.some(item => item.source === 'map-architect' && ['tool-finished', 'tool-failed'].includes(item.stage));
+            if (hasNestedArchitect && job.status !== 'running') {
+                const detail = job.error?.message ? ` ${job.error.message}` : '';
+                const architectContent = job.status === 'succeeded'
+                    ? (job.output?.changed
+                        ? (job.output?.siteRoot ? `Map saved: ${job.output.siteRoot}.` : 'Map is ready.')
+                        : 'Map Architect finished with no changes.')
+                    : job.status === 'waiting_retry'
+                        ? `Map Architect will retry.${detail}`
+                        : job.status === 'failed'
+                            ? `Map Architect failed.${detail}`
+                            : `Map Architect work was ${job.status === 'cancelled' ? 'stopped' : 'skipped'}.`;
+                onAgentProgress(type, architectContent, { ...metadata, source: 'map_architect', jobId: job.id, timestamp: job.completedAt });
+            }
         }
         const trackerJobs = new Map();
         for (const job of jobs.filter(job => job.id && TRACKER_JOB_KINDS.has(job.kind))) {

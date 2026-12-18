@@ -723,7 +723,7 @@ export async function executeMapUpdaterJob({
                 parentPromotion,
             });
 
-            const reportArchitectProgress = stage => repository.recordGenerationActivity({ job, source: 'map-architect', stage });
+            const reportArchitectProgress = (stage, detail = null) => repository.recordGenerationActivity({ job, source: 'map-architect', stage, detail });
             reportProgress('updater-create');
             let resolvedCreateArgs = effectiveCreateArgs;
             if (effectiveCreateArgs.needsBrief) {

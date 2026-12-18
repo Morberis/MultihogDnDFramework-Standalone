@@ -361,7 +361,7 @@ export async function executeCreateAreaMapTool(rawArgs, context = {}) {
 /** Manual creation uses the same workflow, but errors hold its required barrier. */
 export async function executeManualArchitectJob(context) {
     const { repository, lore, job } = context;
-    const reportProgress = stage => repository.recordGenerationActivity({ job, source: 'map-architect', stage });
+    const reportProgress = (stage, detail = null) => repository.recordGenerationActivity({ job, source: 'map-architect', stage, detail });
     const run = getJobGenerationRun(repository, job);
     const plan = run.promptSnapshot?.manualArchitect;
     if (!plan || !lore) throw new MultihogStateError('The queued Map Architect intent is unavailable.', 'MAP_ARCHITECT_PLAN_REQUIRED', 409);
@@ -625,7 +625,8 @@ Return {"assets":[...]} for these locations only.`;
         let placementIssues = [];
         for (let attempt = 0; attempt <= MAX_CORRECTION_ATTEMPTS; attempt++) {
             renewLease(context);
-            context.reportProgress?.(attempt ? 'placement-correction' : 'placement');
+            const batchDetail = total > 1 ? `Batch ${batch + 1} of ${total}` : null;
+            context.reportProgress?.(attempt ? 'placement-correction' : 'placement', batchDetail);
             let output = '';
             try {
                 output = await collectModelText(provider, {

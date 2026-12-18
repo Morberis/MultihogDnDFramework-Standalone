@@ -522,7 +522,7 @@ export async function executeNarratorJob({
                 : call.name === START_COMBAT_TOOL_NAME
                     ? 'combat-initializer'
                     : 'narrator-tool';
-            const reportProgress = stage => repository.recordGenerationActivity({ job, source, stage });
+            const reportProgress = (stage, detail = null) => repository.recordGenerationActivity({ job, source, stage, detail });
             reportProgress('tool-start');
             try {
                 const returned = await handler.execute(parseToolArguments(call.arguments), {

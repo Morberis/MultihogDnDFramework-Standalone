@@ -279,4 +279,31 @@ describe('server-owned run status', () => {
             ['finish', 'Lorebook Agent saved changes.', 'lorebook_agent', 'lb-1'],
         ]);
     });
+
+    it('emits nested Map Architect completion to the map_architect terminal when map-updater finishes', () => {
+        const onAgentProgress = vi.fn();
+        const apply = createServerRunSync({
+            getActiveChatId: () => 'chat-1',
+            setTrackerBusy: () => {},
+            setAgentBusy: () => {},
+            onAgentProgress,
+        });
+        const activity = [
+            { sequence: 1, jobId: 'upd-1', attempt: 1, source: 'map-architect', stage: 'placement', detail: 'Batch 1 of 2' },
+            { sequence: 2, jobId: 'upd-1', attempt: 1, source: 'map-architect', stage: 'save' },
+        ];
+        apply(run('streaming', [
+            { id: 'upd-1', kind: 'map-updater', status: 'running', attempts: 1 },
+        ], { id: 'run-map', updatedAt: 1, activity }));
+        apply(run('finalized', [
+            { id: 'upd-1', kind: 'map-updater', status: 'succeeded', attempts: 1, output: { changed: true, createdMap: true, siteRoot: 'Oakvale' } },
+        ], { id: 'run-map', updatedAt: 2, activity }));
+
+        expect(onAgentProgress.mock.calls.map(([type, content, meta]) => [type, content, meta.source, meta.jobId])).toEqual([
+            ['progress', expect.stringContaining('Populating the map (Batch 1 of 2)…'), 'map_architect', 'upd-1'],
+            ['progress', 'Saving the map…', 'map_architect', 'upd-1'],
+            ['finish', 'Map Updater saved changes.', 'map_updater', 'upd-1'],
+            ['finish', 'Map saved: Oakvale.', 'map_architect', 'upd-1'],
+        ]);
+    });
 });

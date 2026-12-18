@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import { extractDungeonMapSection, parseDungeonMapDocument } from '../public/scripts/extensions/multihog/dungeon-reality.js';
 import { LOCATION_MAPPING_SECTION_TAG } from '../public/scripts/extensions/multihog/src/state/section-enabled.js';
 import { MULTIHOG_COMPONENTS } from '../public/scripts/multihog/schema-registry.js';
+import { describeGenerationActivity } from '../public/scripts/multihog/generation-activity.js';
 import { formatResponsesTools } from '../src/openai-responses-adapter.js';
 import { AppStateRepository } from '../src/app-state/repository.js';
 import { ChatStateRepository } from '../src/chat-state/repository.js';
@@ -737,7 +738,7 @@ describe('server-owned CreateAreaMap tool', () => {
     test('placement preserves topology and earlier contents while retrying only the out-of-scope batch', async () => {
         seedPrefix();
         const capture = {};
-        queue();
+        const queued = queue();
         const provider = postTurnCreateProvider(capture, null, TOPOLOGY, prompt => {
             const first = prompt.includes('PLACEMENT BATCH 1 OF 2');
             const corrected = prompt.includes('CONTENT CORRECTION PASS');
@@ -758,6 +759,16 @@ describe('server-owned CreateAreaMap tool', () => {
             expect(blob(request)).toContain('Outer Hall');
         }
         expect(blob(placements[2])).toContain('OUTSIDE_BATCH');
+        const activity = publicGenerationRun(multihog.getGenerationRun(queued.runId)).activity.filter(item => item.source === 'map-architect');
+        expect(activity.map(item => [item.stage, item.detail || null])).toEqual([
+            ['topology', null],
+            ['placement', 'Batch 1 of 2'],
+            ['placement', 'Batch 2 of 2'],
+            ['placement-correction', 'Batch 2 of 2'],
+            ['save', null],
+        ]);
+        expect(describeGenerationActivity(activity[1]).content).toContain('Populating the map (Batch 1 of 2)…');
+        expect(describeGenerationActivity(activity[3]).content).toBe('Correcting map contents (Batch 2 of 2)…');
         expect(mapDocument().assets.map(asset => asset.id)).toEqual(['brass-key', 'locked-chest']);
     });
 
@@ -783,7 +794,12 @@ describe('server-owned CreateAreaMap tool', () => {
         expect(chats.getChat(chat.chatId).messages.at(-1).mes).toContain('Cormac steps onto the damp landing.');
         expect(capture.requests[0].tools.some(item => item.function?.name === 'CreateAreaMap')).toBe(false);
         const activity = publicGenerationRun(run).activity.filter(item => item.source === 'map-architect');
-        expect(activity.map(item => item.stage)).toEqual(['topology', 'placement', 'placement', 'save']);
+        expect(activity.map(item => [item.stage, item.detail || null])).toEqual([
+            ['topology', null],
+            ['placement', 'Batch 1 of 2'],
+            ['placement', 'Batch 2 of 2'],
+            ['save', null],
+        ]);
         expect(JSON.stringify(activity)).not.toContain(TOOL_ARGS.prompt);
     });
 
