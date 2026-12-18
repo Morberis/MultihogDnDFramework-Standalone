@@ -61,6 +61,7 @@ describe('SQLite-only persistence architecture', () => {
             'rpg_tracker_detached', 'rpg_tracker_dungeon_map_detached', 'rpg_tracker_party_compact',
             'rpg_tracker_geometry_adventure_companion', 'rpg_tracker_geometry_debug_viewer',
             'rpg_tracker_geometry_lorebook_agent', 'rpg_tracker_visible',
+            'rpg_tracker_deferred_level_ups',
             'multihog_onboarding_drafts_v1',
         ]);
         // These owners build a geometry key for a panel or validate against the typed UI definitions.

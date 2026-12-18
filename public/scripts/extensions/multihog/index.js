@@ -1,5 +1,5 @@
 import { multihogFetch } from '../../multihog/api-fetch.js';
-import { POPUP_RESULT, POPUP_TYPE, Popup, PopupUtils } from '../../popup.js';
+import { Popup } from '../../popup.js';
 import { isAdmin } from '../../user.js';
 import { showSettingsConfirmPopup, withSettingsPopupTheme } from './src/ui/settings-popup.js';
 import { refreshSettingsView } from '../../multihog/settings-view.js';
@@ -55,7 +55,7 @@ import { getLorebookManifest, deleteDungeonMapFromLocationEntry, isRouterRunning
 import { isUpdaterTaskRunning as isMapUpdaterRunning, stopUpdaterTask as stopMapUpdaterPass } from '../../chat-submission-service.js';
 import { isMapEvolutionRunning, listMappedEvolutionSites, runMapEvolutionPass, stopMapEvolutionPass } from './map-evolution.js';
 import { applyMultihogUpdate, chat, doNavbarIconClick, getCurrentChatId, getRequestHeaders, getShowMultihogUpdateDialog, setShowMultihogUpdateDialog, addOneMessage, updateMessageBlock } from '../../../script.js';
-import { deferLevelUps, isLevelUpDeferred, nextQueuedLevelUps, readDeferredLevelUps } from '../../multihog/level-up-deferral.js';
+import { readDeferredLevelUps } from '../../multihog/level-up-deferral.js';
 import { registerLevelUpChatBridge, runLevelUpAgent } from '../../multihog/level-up-agent.js';
 import { findActiveLevelUpPrompt } from '../../multihog/level-up-contract.js';
 import { bindLevelUpDocsControls, refreshLevelUpDocsControls } from '../../multihog/level-up-docs-ui.js';
@@ -355,6 +355,7 @@ export async function openCommittedChat(identity) {
     clearLevelUpWorkingState();
     refreshLevelUpDocsControls(document);
     syncPendingLevelUpBanner(document);
+    updateAgentStatusIndicator();
     bindLevelUpChoicesRef?.();
     void refreshDebugViewer(chat);
 }
@@ -436,57 +437,15 @@ export async function refreshCommittedCampaign(chatId) {
     return result;
 }
 
-const shownAdvancementDialogs = new Set();
-
-/** Present advancement only for a committed generation, while its chat is still open. */
-export async function offerCommittedLevelUps({ chatId, runId, variantId }) {
+/** Sync the Tracker and composer banner after committed level-ups; no modal popup. */
+export async function offerCommittedLevelUps({ chatId, runId }) {
     const identity = getChatIdentity();
     const signal = getChatViewSignal();
-    if (identity.chatId !== chatId || identity.state !== 'loaded' || shownAdvancementDialogs.has(variantId || runId)) return;
+    if (identity.chatId !== chatId || identity.state !== 'loaded') return;
     if (runId) await refreshCommittedCampaign(chatId);
     if (signal.aborted) return;
-    const tracker = readStateComponent('tracker', { chatId, fields: ['progressionQueue', 'pendingLevelUp'] }).value;
-    if (tracker?.pendingLevelUp || getLevelUpWorkingState(chatId)) return;
-    if (!runId) {
-        const head = nextQueuedLevelUps(tracker?.progressionQueue)
-            .find(item => !item.reverse && !isLevelUpDeferred(chatId, item));
-        runId = head?.trackerRunId;
-        variantId = head?.variantId;
-    }
-    const source = variantId || runId;
-    if (!source || shownAdvancementDialogs.has(source)) return;
-    const belongsToSource = item => !item.reverse && !isLevelUpDeferred(chatId, item)
-        && (variantId ? item.variantId === variantId : item.trackerRunId === runId);
-    const earned = tracker?.progressionQueue?.filter(belongsToSource);
-    if (!earned?.length) return;
-
-    shownAdvancementDialogs.add(source);
-    if (shownAdvancementDialogs.size > 100) shownAdvancementDialogs.delete(shownAdvancementDialogs.values().next().value);
-    const list = document.createElement('ul');
-    for (const item of earned) {
-        const row = document.createElement('li');
-        row.textContent = `${item.label} · Level ${item.newLevel}`;
-        list.append(row);
-    }
-    const popup = new Popup(PopupUtils.BuildTextWithHeader('Level Up', list), POPUP_TYPE.CONFIRM, '',
-        { okButton: 'Level up', cancelButton: 'Later' });
-    const close = () => void popup.completeCancelled();
-    signal.addEventListener('abort', close, { once: true });
-    try {
-        const result = await popup.show();
-        if (signal.aborted) return;
-        if (result !== POPUP_RESULT.AFFIRMATIVE) {
-            deferLevelUps(chatId, earned);
-            refreshRenderedView();
-            syncPendingLevelUpBanner(document);
-            return;
-        }
-        const { maybeInterceptPendingLevelUp } = await import('../../multihog/runtime.js');
-        if (!signal.aborted) await maybeInterceptPendingLevelUp({ chatId, selectTrigger: belongsToSource });
-    } finally {
-        signal.removeEventListener('abort', close);
-        if (signal.aborted) shownAdvancementDialogs.delete(source);
-    }
+    refreshRenderedView();
+    syncPendingLevelUpBanner(document);
 }
 
 let handleCommittedGenerationEvents = () => {};
@@ -878,6 +837,7 @@ export const multihogReady = (async function init() {
             },
             onBannerStateChanged() {
                 syncPendingLevelUpBanner(document);
+                updateAgentStatusIndicator();
                 // Render handlers run before insertion. Recheck the latest prompt once the reply is mounted.
                 syncLevelUpChoicesRef?.();
             },
@@ -885,6 +845,7 @@ export const multihogReady = (async function init() {
                 syncMemoView();
                 refreshRenderedView();
                 syncPendingLevelUpBanner(document);
+                updateAgentStatusIndicator();
                 syncLevelUpChoicesRef?.();
             },
         });

@@ -556,6 +556,7 @@ describe('server-owned Level-Up Agent pipeline', () => {
         expect(instructions).toContain('CAMPAIGN_LEVEL_UP_RULE_TEXT');
         expect(instructions).toContain('The only active decision is "attribute"');
         expect(instructions).toContain('ask only about "feature"');
+        expect(instructions).toContain('Each button must spend the entire available skill budget');
         expect(() => parseLevelUpResolveOutput(JSON.stringify({
             resolved: true, choiceAccepted: true, appliedChoiceSummary: '+1 Dexterity', replyMarkdown: 'Level 4 applied',
             updatedMemoSections: { CHARACTER: 'Alden: Dexterity 18' },
@@ -625,6 +626,7 @@ describe('server-owned Level-Up Agent pipeline', () => {
         expect(runRecord.messages[0].content).toContain('<choices>');
         expect(runRecord.messages[0].content).toContain('<button>');
         expect(runRecord.messages[0].content).toContain('emoji');
+        expect(runRecord.messages[0].content).toContain('Never offer individual +1 buttons to combine');
 
         // Claiming utility runs prioritizes level-up-agent, and image claiming remains deferred while running.
         const claimedUtility = multihog.claimNextUtilityRun();

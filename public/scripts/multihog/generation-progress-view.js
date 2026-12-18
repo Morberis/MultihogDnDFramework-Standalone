@@ -4,7 +4,7 @@ import { broadcastAgentStep, broadcastStateTrackerStep } from '../extensions/mul
 import { isLorebookTaskRunning, isUpdaterTaskRunning } from '../chat-submission-service.js';
 import { isMapEvolutionRunning } from '../extensions/multihog/map-evolution.js';
 import { setTrackerBusy } from './runtime-status.js';
-import { clearLevelUpWorkingState } from './level-up-working-state.js';
+import { clearLevelUpWorkingState, isLevelUpAgentActive } from './level-up-working-state.js';
 import { clearCombatInitBanner, syncCombatInitBannerFromRun } from './combat-init-banner.js';
 
 // Presentation only; server jobs and committed components remain authoritative.
@@ -36,6 +36,8 @@ export function updateAgentStatusIndicator(running = isLorebookTaskRunning(), ro
     if (isLorebookTaskRunning()) workingTabs.add('lorebook_agent');
     if (isUpdaterTaskRunning()) workingTabs.add('map_updater');
     if (isMapEvolutionRunning()) workingTabs.add('map_evolution');
+    const activeChatId = getActiveDatabaseCampaignId();
+    if (activeChatId && isLevelUpAgentActive(activeChatId)) workingTabs.add('state_tracker');
     const terminalTabs = root?.getElementById?.('rt-agent-terminal-tabs');
     if (terminalTabs?.querySelectorAll) {
         for (const btn of terminalTabs.querySelectorAll('.rt-agent-terminal-tab-btn')) {
@@ -87,8 +89,11 @@ export function syncServerGenerationProgress(run) {
     levelUpTriggerHandler?.({ chatId: run.chatId, runId: run.id, trigger: trackerJob.output.levelUpTrigger });
 }
 export function resetServerGenerationProgress() {
+    const activeChatId = getActiveDatabaseCampaignId();
+    const wasLevelUpActive = Boolean(activeChatId && isLevelUpAgentActive(activeChatId));
     applyProgress.reset();
     clearLevelUpWorkingState();
     clearCombatInitBanner();
+    if (wasLevelUpActive) updateAgentStatusIndicator();
     globalThis.document?.dispatchEvent?.(new Event('rt_agent_terminal_reset'));
 }
