@@ -42,7 +42,7 @@ ACTIONS
 Choose NO_OP ONLY when the current location AND any enclosing parent qualify for NO map:
 - The party remained in unmapped wilderness or road/travel transition space (the design is like a world map with unmapped transition space between granularly mapped areas of interest), or at an open clearing/trail/landmark with NO unmapped qualifying parent settlement/site in ## ENCLOSING PARENT LOCATION.
 - The party visited a non-qualifying single-room stop (e.g., an isolated roadside shack, outhouse, or quick counter stop) AND there is NO unmapped qualifying enclosing parent settlement/site above them.
-- Pure static dialogue or action with no map-relevant spatial, asset, or rumor changes AND no unmapped enclosing parent triggered by entry.
+- Pure static dialogue or action with no map-relevant spatial, asset, or rumor changes — ONLY when the current location is already mapped OR is non-mappable with no unmapped qualifying enclosing parent. Never return NO_OP solely because the party did not move this turn if they are inside an unmapped qualifying site.
 
 2. UPDATE_EXISTING
 {"action":"UPDATE_EXISTING","site":"Exact Mapped Site Root","reason":"..."}
@@ -60,8 +60,8 @@ Choose FILL_BUILDING when the party entered (or clearly moved into) an unpopulat
 {"action":"CREATE_MAP","site":"Exact Canonical Site Name","targetEntryId":"LOC:N (optional existing Lorebook entry ID)","parentPromoted":false,"kind":"DUNGEON|INTERIOR|SETTLEMENT","attachTo":null,"include":[],"reason":"..."}
 (You may also optionally supply scale/threat/entrance/prompt/brief_description when already settled, or omit them for Stage B brief synthesis.)
 Choose CREATE_MAP (at most ONE map per turn) when the target site does NOT already exist in [MAPPED_SITES — INTERNAL] (check even if casing, whitespace, articles, or formatting vary slightly) AND the finished turn establishes ANY of:
-- Entering or operating inside an unmapped qualifying multi-room DUNGEON, INTERIOR, or SETTLEMENT (even without combat, danger, or a roll).
-- PARENT PROMOTION: The party entered a single-room interior, loft, street, alley, shop, or minor sub-location that does not warrant its own standalone interior map, AND ## ENCLOSING PARENT LOCATION shows an UNMAPPED qualifying parent settlement/site (such as a town, city, village, or complex). Promote to CREATE_MAP targeting that exact parent entry's title and ID (site: Exact Parent Title, targetEntryId: "LOC:N", parentPromoted: true, kind: "SETTLEMENT", attachTo: null). Never return NO_OP in this case.
+- Being located in, entering, or operating inside an unmapped qualifying multi-room DUNGEON, INTERIOR, or SETTLEMENT — even without movement between rooms, entry on this turn, combat, danger, or a roll. Map creation depends on whether the current site is a valid area for mapping, NOT on whether the party moved this turn (including turns where play began inside the site or stayed stationary for dialogue/checks).
+- PARENT PROMOTION: The party is inside or entered a single-room interior, loft, street, alley, shop, or minor sub-location that does not warrant its own standalone interior map, AND ## ENCLOSING PARENT LOCATION shows an UNMAPPED qualifying parent settlement/site (such as a town, city, village, or complex). Promote to CREATE_MAP targeting that exact parent entry's title and ID (site: Exact Parent Title, targetEntryId: "LOC:N", parentPromoted: true, kind: "SETTLEMENT", attachTo: null). Never return NO_OP in this case.
 - Promoting an existing BUILDING (or attaching a new nested map directly to a parent AREA) with attachTo: {"site":"Exact Existing Parent Map","cell":"Exact Existing Parent AREA"} because play expanded across multiple connected rooms.
 - Exiting a standalone child DUNGEON/INTERIOR into a previously unmapped host SETTLEMENT, creating the host SETTLEMENT with attachTo: null and include: ["Exact Current SUB* Name"]. (If exiting into wilderness/road, leave the child standalone and choose NO_OP or UPDATE_EXISTING as appropriate.)
 
@@ -76,7 +76,7 @@ ALWAYS evaluate ## ENCLOSING PARENT LOCATION (when present) BEFORE returning NO_
 <location_lore_scale_rules>
 - When ## CURRENT LOCATION LORE is supplied, use the matched LOC entry and its Direct Child Locations list to determine true structural scale:
   - Open wilderness, trails, fields, clearings, or single outdoor landmarks with no interior rooms -> NO_OP.
-  - Multi-room structures, dungeons, settlements, or sites with interior/district child LOCs -> CREATE_MAP when entered.
+  - Multi-room structures, dungeons, settlements, or sites with interior/district child LOCs -> CREATE_MAP whenever the party is inside or enters them (even without movement on the latest turn).
 - Preserve canonical LOC naming from ## CURRENT LOCATION LORE (copy exact site and parent settlement names rather than paraphrasing or inventing aliases).
 </location_lore_scale_rules>
 
