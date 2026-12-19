@@ -2923,9 +2923,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
         const personaFromCharBtn = tag === 'CHARACTER' ? `
             ${renderDeferredLevelUpButton(readDeferredLevelUps(getChatIdentity().chatId).find(item => item.player))}
             ${renderProgressionSettingsButton('player')}
-            <button class="rt-char-to-persona-btn" data-tag="CHARACTER" title="Create a Lorebook Agent Player Card from this CHARACTER sheet (uses the sheet plus the last 3 story messages)">
-                Create PC Card
-            </button>
+            ${renderCreatePcCardButton()}
         ` : '';
 
         const partyCompactBtn = tag === 'PARTY' ? `${renderProgressionSettingsButton('shared')}${renderPartyCompactButton(isPartyCompact)}` : '';
@@ -2981,6 +2979,12 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
         </div>`;
     }
 
+    function renderCreatePcCardButton() {
+        return `<button class="rt-char-to-persona-btn" data-tag="CHARACTER" title="Create a Lorebook Agent Player Card from this CHARACTER sheet (uses the sheet plus the last 3 story messages)">
+            Create PC Card
+        </button>`;
+    }
+
     /** Render one virtual, display-only host with headerless member bodies. */
     function renderDisplayGroupCard(entry, blocks, collapsed, detached, sectionPages, showGaps = true) {
         const { key, group, tags } = entry;
@@ -3002,6 +3006,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
             <div class="rt-section-header" data-tag="${key}">
                 <span>${escapeHtml(group.icon)} ${escapeHtml(group.name)}</span>
                 <div class="rt-section-header-right">
+                    ${tags.includes('CHARACTER') ? renderCreatePcCardButton() : ''}
                     ${partyCompactBtn}
                     <span class="rt-item-count">${tags.length} ${tags.length === 1 ? 'module' : 'modules'}</span>
                     <span class="rt-collapse-icon">${isCollapsed ? '&#9656;' : '&#9662;'}</span>

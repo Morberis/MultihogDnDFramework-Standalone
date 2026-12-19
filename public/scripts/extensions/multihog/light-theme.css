@@ -272,9 +272,8 @@ body.rt-theme-light-active #rpg_tracker_light_brightness_row {
     background: rgba(109, 78, 214, 0.16);
 }
 
-/* 头像占位框：原来是白色虚线 + 黑底 */
-.rpg-tracker-panel.rt-theme-light .rt-entity-portrait-container {
-    border: 1px dashed var(--rt-light-line-strong);
+/* Portrait placeholder background */
+.rpg-tracker-panel.rt-theme-light .rt-entity-portrait-container:not(:has(> .rt-entity-portrait)) {
     background: var(--rt-light-fill);
 }
 

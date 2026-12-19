@@ -8597,7 +8597,7 @@ textarea.rt-cr-input {
     width: 64px;
     height: 64px;
     flex-shrink: 0;
-    border: 1px dashed rgba(255,255,255,0.22);
+    border: 1px solid #000;
     border-radius: 6px;
     background: rgba(0,0,0,0.22);
     cursor: pointer;

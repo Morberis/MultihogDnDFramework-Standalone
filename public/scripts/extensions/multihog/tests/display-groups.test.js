@@ -99,6 +99,19 @@ describe('Display Groups BETA safety and planning', () => {
 });
 
 describe('Display Group rendering', () => {
+    it('puts Create PC Card in the group header when CHARACTER is rendered in the group', () => {
+        const settings = configureGroups(true);
+        settings.displayGroups[0].members.push('CHARACTER');
+        const characterMemo = `${memo}\n\n[CHARACTER]\nName: Ignis\n[/CHARACTER]`;
+        const html = renderMemoAsCards(characterMemo, null, {});
+
+        expect(html).toContain('data-member-tag="CHARACTER"');
+        const header = html.slice(html.indexOf('data-display-group-id='), html.indexOf('rt-display-group-body'));
+        expect(header).toContain('class="rt-char-to-persona-btn" data-tag="CHARACTER"');
+        expect(html.match(/Create PC Card/g)).toHaveLength(1);
+        expect(renderMemoAsCards(memo, null, {})).not.toContain('Create PC Card');
+    });
+
     it('combines present members beneath one host and removes child card headers in Stack Mode', () => {
         const settings = configureGroups(true);
         settings.currentMemo = memo;
