@@ -44,3 +44,27 @@ test('renders small live deltas immediately and paces large live bursts across f
     jest.runAllTimers();
     expect(render).toHaveBeenLastCalledWith(burst);
 });
+
+test('still renders when visible text is unchanged so reasoning-only updates paint', () => {
+    const display = createGenerationDraftDisplay();
+    const render = jest.fn();
+    display.show('run', '', '', render, { live: true });
+    display.show('run', '', '', render, { live: true });
+    expect(render).toHaveBeenCalledTimes(2);
+    expect(render).toHaveBeenLastCalledWith('');
+});
+
+test('paces large live reasoning bursts across frames', () => {
+    const display = createGenerationDraftDisplay();
+    const render = jest.fn();
+    display.show('run', '', '', render, { live: true, reasoning: 'Thinking... ' });
+    expect(render).toHaveBeenLastCalledWith('', 'Thinking... ');
+    expect(render).toHaveBeenCalledTimes(1);
+
+    const reasoningBurst = 'Thinking... ' + 'analyzing clues. '.repeat(12);
+    display.show('run', '', '', render, { live: true, reasoning: reasoningBurst });
+    expect(render.mock.calls.at(-1)[1].length).toBeGreaterThan('Thinking... '.length);
+    expect(render.mock.calls.at(-1)[1].length).toBeLessThan(reasoningBurst.length);
+    jest.runAllTimers();
+    expect(render).toHaveBeenLastCalledWith('', reasoningBurst);
+});

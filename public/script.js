@@ -2064,16 +2064,25 @@ const generationSession = createGenerationSession({
                 const view = getChatViewSignal();
                 const message = chat[index];
                 const text = String(message.extra?.display_text ?? message.mes ?? '');
-                generationDraftDisplay.show(run.id, text, initialText, visible => {
+                const reasoning = typeof message.extra?.reasoning === 'string' ? message.extra.reasoning : undefined;
+                generationDraftDisplay.show(run.id, text, initialText, (visible, visibleReasoning) => {
                     if (view.aborted || chat[index]?.message_id !== run.assistantMessageId) return;
-                    const frame = message.extra?.display_text == null ? { ...message, mes: visible }
-                        : { ...message, extra: { ...message.extra, display_text: visible } };
+                    const extra = visibleReasoning === undefined && message.extra?.display_text == null
+                        ? message.extra
+                        : {
+                            ...message.extra,
+                            ...(message.extra?.display_text != null ? { display_text: visible } : {}),
+                            ...(visibleReasoning !== undefined ? { reasoning: visibleReasoning } : {}),
+                        };
+                    const frame = message.extra?.display_text == null
+                        ? { ...message, mes: visible, ...(extra !== message.extra ? { extra } : {}) }
+                        : { ...message, extra };
                     if (chatElement.find(`.mes[mesid="${index}"]`).length) {
                         const { scrollHeight, clientHeight, scrollTop } = chatElement[0];
                         updateMessageBlock(index, frame, render);
                         if (scrollHeight - clientHeight - scrollTop < 10) scrollChatToBottom();
                     } else addOneMessage(frame, { ...render, forceId: index });
-                }, { live: livePreview });
+                }, { live: livePreview, reasoning });
                 return;
             }
             generationDraftDisplay.reset();
@@ -2729,7 +2738,7 @@ export function updateMessageBlock(messageId, message, { rerenderMessage = true,
         messageElement.find('.mes_text').html(messageFormatting(text, message.name, message.is_system, message.is_user, messageId, {}, false));
     }
 
-    updateReasoningUI(messageElement);
+    updateReasoningUI(messageElement, { message });
 
     addCopyToCodeBlocks(messageElement);
     appendMediaToMessage(message, messageElement);

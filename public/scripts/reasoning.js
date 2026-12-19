@@ -255,9 +255,9 @@ export function isHiddenReasoningModel() {
  * @param {Object} [options={}] - Optional arguments
  * @param {boolean} [options.reset=false] - Whether to reset state, and not take the current mess properties (for example when swiping)
  */
-export function updateReasoningUI(messageIdOrElement, { reset = false } = {}) {
+export function updateReasoningUI(messageIdOrElement, { reset = false, message = null } = {}) {
     const handler = new ReasoningHandler();
-    handler.initHandleMessage(messageIdOrElement, { reset });
+    handler.initHandleMessage(messageIdOrElement, { reset, message });
 }
 
 
@@ -340,7 +340,7 @@ export class ReasoningHandler {
      * @param {Object} [options={}] - Optional arguments
      * @param {boolean} [options.reset=false] - Whether to reset state of the handler, and not take the current mess properties (for example when swiping)
      */
-    initHandleMessage(messageIdOrElement, { reset = false } = {}) {
+    initHandleMessage(messageIdOrElement, { reset = false, message = null } = {}) {
         /** @type {HTMLElement} */
         const messageElement = typeof messageIdOrElement === 'number'
             ? document.querySelector(`#chat [mesid="${messageIdOrElement}"]`)
@@ -354,7 +354,7 @@ export class ReasoningHandler {
         if (!chat[messageId].extra) {
             chat[messageId].extra = {};
         }
-        const extra = chat[messageId].extra;
+        const extra = message?.extra ?? chat[messageId].extra;
 
         if (extra.reasoning) {
             this.state = ReasoningState.Done;
