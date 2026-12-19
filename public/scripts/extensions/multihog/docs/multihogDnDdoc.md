@@ -245,7 +245,7 @@ When combat begins, the Narrator can call `start_combat` with the encounter cast
 
 Large encounters can resolve NPC turns in batches in initiative order, updating the tracker between batches and returning control at the player's turn. The server retains progress so a paused or interrupted chain can resume. Combat can end early through defeat, surrender or successful escape; incapacitated actors may need recovery or death saves. Ambiguous initiative can fall back to normal resolution.
 
-**Combat batch size** in Multihog Settings controls NPCs per batch (1–24, default 6). Smaller batches reduce the actions each model call must track; larger batches reduce calls. The combat progress banner offers **Auto / Manual** continuation and **Next batch** when paused. Manual mode is remembered per chat. Changing batch size applies to future turns. Wait for the chain to finish before expecting the player's next choices or level-up prompts.
+**Combat batch size** in Multihog Settings controls NPCs per batch (1–24, default 4). Smaller batches reduce the actions each model call must track; larger batches reduce calls. The combat progress banner offers **Auto / Manual** continuation and **Next batch** when paused. Manual mode is remembered per chat. Changing batch size applies to future turns. Wait for the chain to finish before expecting the player's next choices or level-up prompts.
 
 <p align="center">
 <img width="468" height="164" alt="Combat batch settings" src="https://github.com/user-attachments/assets/953755eb-5b96-4fc4-b7a7-357c4fb546d2" />

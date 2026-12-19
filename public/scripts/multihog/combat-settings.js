@@ -1,4 +1,4 @@
-export const COMBAT_BATCH_SIZE = 6;
+export const COMBAT_BATCH_SIZE = 4;
 export const MAX_COMBAT_BATCH_SIZE = 24;
 
 export function combatBatchSize(value) {

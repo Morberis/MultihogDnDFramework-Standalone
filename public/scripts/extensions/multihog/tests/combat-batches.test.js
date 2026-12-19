@@ -42,11 +42,11 @@ describe('combat scheduling', () => {
         expect(completeCombatFooter(snapshot, memo, reply)).toBe(reply);
     });
 
-    it.each([0, 1, 5, 6, 7, 12, 13, 18, 36, 37])('bounds %i actors', size => {
+    it.each([0, 1, 4, 5, 7, 12, 13, 18, 36, 37])('bounds %i actors', size => {
         const plan = planCombat(fixture(size), run);
         expect(plan.queue).toHaveLength(size);
-        expect(plan.slice).toHaveLength(Math.min(6, size));
-        expect(plan.final).toBe(size <= 6);
+        expect(plan.slice).toHaveLength(Math.min(4, size));
+        expect(plan.final).toBe(size <= 4);
     });
 
     it('wraps within a slice and preserves mandatory checks', () => {
@@ -58,10 +58,10 @@ describe('combat scheduling', () => {
         expect(plan.slice[0]).toMatchObject({ name: 'Sera', round: 2, type: 'death save only' });
         expect(plan.slice[1]).toMatchObject({ name: 'Raider 1', round: 3, type: 'act' });
         expect(combatDirective(plan, 0)).toContain('Do NOT');
-        expect(combatDirective(plan, 0)).not.toContain('Raider 6');
+        expect(combatDirective(plan, 0)).not.toContain('Raider 4');
         tracker.currentMemo = tracker.currentMemo.replace('Raider 6: 3/3 HP', 'Raider 6: 0/3 HP | Status: Dead');
         const next = planCombat(tracker, run, { cursor: plan.slice.at(-1).id, round: 3 });
-        expect(next.queue.map(item => item.name)).toEqual(['Raider 7']);
+        expect(next.queue.map(item => item.name)).toEqual(['Raider 4', 'Raider 5', 'Raider 7']);
         expect(combatDirective(next, 1)).toContain('updated CYOA');
     });
 

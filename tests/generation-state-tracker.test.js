@@ -92,7 +92,7 @@ describe('server-owned State Tracker execution', () => {
 
     test.each([7, 10, 13, 19, 8, 37, 9])('combat handles %i actors in durable slices', async size => {
         const earlyExit = size === 9;
-        const batchSize = size === 10 ? 3 : 6;
+        const batchSize = size === 10 ? 3 : 4;
         const setSize = value => multihog.commitComponent({ scope: 'global', scopeId: 'current', component: 'global-config',
             expectedRevision: multihog.getComponent('global', 'current', 'global-config').revision, mutationId: randomUUID(),
             operations: [{ type: 'set', path: 'combatBatchSize', value }] });
