@@ -235,11 +235,21 @@ The prompt is modular XML-style sections, including among others:
 
 ### Combat initialization and batches
 
+Batched combat supports the framework's quasi-real-time, pauseable encounters. Resolving a large encounter in one model response can make reasoning slow or stall. The engine can split NPC turns into separate background responses and render the result as one continuous combat output.
+
+<p align="center">
+<img width="2665" height="1945" alt="Batched combat example" src="https://github.com/user-attachments/assets/030c9d0d-22d2-4d59-9661-f40f16fc4046" />
+</p>
+
 When combat begins, the Narrator can call `start_combat` with the encounter cast and tactical context. The Combat Initializer creates individual stat blocks and the server rolls initiative. Each combatant has a separate turn and status; party sheets remain in `[PARTY]`, enemies in `[COMBAT]`. Avoid combining multiple creatures into one stat block.
 
 Large encounters can resolve NPC turns in batches in initiative order, updating the tracker between batches and returning control at the player's turn. The server retains progress so a paused or interrupted chain can resume. Combat can end early through defeat, surrender or successful escape; incapacitated actors may need recovery or death saves. Ambiguous initiative can fall back to normal resolution.
 
 **Combat batch size** in Multihog Settings controls NPCs per batch (1–24, default 6). Smaller batches reduce the actions each model call must track; larger batches reduce calls. The combat progress banner offers **Auto / Manual** continuation and **Next batch** when paused. Manual mode is remembered per chat. Changing batch size applies to future turns. Wait for the chain to finish before expecting the player's next choices or level-up prompts.
+
+<p align="center">
+<img width="468" height="164" alt="Combat batch settings" src="https://github.com/user-attachments/assets/953755eb-5b96-4fc4-b7a7-357c4fb546d2" />
+</p>
 
 ### Combat rules the GM is taught (summary)
 
@@ -440,11 +450,43 @@ Narrator acceptance markers:
 
 With Deadlines + Frustration enabled, overdue NPC quests decay giver mood via `FRUSTRATION_COEFF` (≈0.4 patient → 3.0 volatile) instead of hard auto-fail. Without Frustration, deadline expiry can auto-fail.
 
+### Party levels and XP awards
+
+Party members have their own levels and XP alongside the player. The Narrator marks awards in its response, for example `*(XP: [XP:PARTY:40|Backed the Open Road charter])*`. Code parses the structured tag and applies the award deterministically according to the Party XP setting. The State Tracker does not need to infer XP gains from prose.
+
+<p align="center">
+<img width="530" height="304" alt="Party progression in the State Tracker" src="https://github.com/user-attachments/assets/dd6a0fd6-de0f-47df-b56c-bf0100864ee8" />
+</p>
+
+<p align="center">
+<img width="332" height="25" alt="Deferred level-up control" src="https://github.com/user-attachments/assets/6a00a7a4-6b4b-41f1-84b6-ed3acd0a6efd" />
+</p>
+
+Choosing **Later** defers a level-up. A glowing **Level Up** button appears above chat in the State Tracker interface so you can start it again.
+
+### Progression documents
+
+Progression documents are reusable text guidance for the AI during character creation and level-up. They can help smaller models follow a consistent progression and help keep character advancement fair across campaigns. Upload your own documents through the Progression Manager for detailed D&D rules, including feats, or for homebrew rules. Select the guidance appropriate to each character or share it across the party.
+
+<p align="center">
+<img width="881" height="466" alt="Progression document management" src="https://github.com/user-attachments/assets/4b4f74a3-eefa-4c39-b593-7ceb68343fd9" />
+</p>
+
+Multihog ships with **Multihog Core**, an adaptation of D&D covering the mathematics of advancement, including base attack bonus (BAB) and skill progression. It leaves room for homebrew and AI improvisation around specific class features and feats.
+
+<p align="center">
+<img width="727" height="701" alt="Multihog Core progression document" src="https://github.com/user-attachments/assets/2ef1e730-7f30-4109-93dc-248fa05fbfd0" />
+</p>
+
 ### Character progression and Level-Up Agent
 
 Open **Progression Manager** from Multihog Settings, Character Creator, Quick Start, the character sheet, party panel or level-up window. Settings also manages the reusable document library. Guidance is optional, including **Multihog Core**. Create or select text documents, set personal guidance ahead of shared party guidance, or opt an actor out of shared guidance. With no documents selected, creation, recruitment and level-up still work from the memo and available suggestions. Documents guide AI decisions and do not enforce a character schema. Explicit memo edits and player choices take precedence.
 
 Set **Party XP** under **Campaign rules**.
+
+<p align="center">
+<img width="721" height="149" alt="Party XP settings" src="https://github.com/user-attachments/assets/d70811f6-d3f2-4c7e-866b-07cbc0403516" />
+</p>
 
 - **Shared** (default) gives each active member the full party award, such as `[XP:PARTY:150|Found the vault]`. An award naming an eligible member also goes to the full active party.
 - **Split** divides a party award by the square root of the eligible party size, rounds to the nearest integer, and grants at least 1 XP per recipient. For a solo action, a named award such as `[XP:Elara:50|Picked the lock]` goes in full to that character.

@@ -35,19 +35,19 @@ describe('bottom XP bar', () => {
         expect(html).toContain('XP: <span class="rt-xp-current">1,200</span>');
     });
 
-    it('removes the regular XP card and tab only while bottom mode is enabled', () => {
+    it('shows player XP and level alongside Character status in both layouts', () => {
         const settings = rendererSettings;
         settings.blockOrder = ['XP', 'TIME'];
         expect(settings.xpBarAtBottom).toBe(true);
         settings.xpBarAtBottom = true;
 
-        const stacked = renderMemoAsCards(memo, null, {});
-        const tabs = renderTabModeView(memo, {}, null);
-        expect(stacked).not.toContain('data-tag="XP"');
-        expect(tabs).not.toContain('data-tag="XP"');
-        expect(stacked).toContain('data-tag="TIME"');
-
-        settings.xpBarAtBottom = false;
+        const characterMemo = `${memo}\n[CHARACTER]\nLiora Reed (Bard): 17/17 HP\nStatus: Healthy\n[/CHARACTER]`;
+        for (const html of [renderMemoAsCards(characterMemo, null, {}), renderTabModeView(characterMemo, {}, null)]) {
+            expect(html).not.toContain('data-tag="XP"');
+            expect(html).toContain('class="rt-xp-row rt-unit-frame-xp" data-xp-current="1200"');
+            expect(html).toContain('class="rt-unit-frame-level">Lv 3');
+            expect(html).toContain('Status: <span>Healthy</span>');
+        }
         expect(renderMemoAsCards(memo, null, {})).toContain('data-tag="XP"');
     });
 

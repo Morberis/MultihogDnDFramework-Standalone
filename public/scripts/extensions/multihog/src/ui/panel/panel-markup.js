@@ -106,7 +106,6 @@ export function buildPanelMarkup({ settings, agentPanelCollapsedClass, ui = read
                     </summary>
                     <textarea class="rt-economy-anchor-input" id="rt-economy-anchor-input" rows="6" maxlength="2000" placeholder="${escapeAttrText(ECONOMY_ANCHOR_PLACEHOLDER)}">${escapeAttrText(settings.economyAnchor || '')}</textarea>
                 </details>
-                <div class="rt-bottom-xp-bar" id="rt-bottom-xp-bar" style="display:none;" aria-label="Experience progress"></div>
                 </div>
                 <div class="rt-panel-mode-pane" id="rt-panel-agent-pane" style="display:none;">
             <div class="rpg-tracker-panel rpg-tracker-agent-panel rt-agent-integrated ${agentPanelCollapsedClass}${settings.trackerTheme || 'rt-theme-native'}" id="rpg-tracker-agent">

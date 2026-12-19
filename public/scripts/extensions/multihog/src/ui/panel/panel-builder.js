@@ -2633,8 +2633,6 @@ export function createPanel(dependencies) {
         } else {
             taEl.style.display = '';
             rvEl.style.display = 'none';
-            const bottomXpEl = panel.querySelector('#rt-bottom-xp-bar');
-            if (bottomXpEl) bottomXpEl.style.display = 'none';
             viewBtnEl.textContent = '⊞';
             viewBtnEl.title = 'Switch to Rendered view';
         }

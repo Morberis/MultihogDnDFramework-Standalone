@@ -1418,6 +1418,8 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
             case 'BENCHED PARTY':
             case 'CHARACTER': {
                 const results = [];
+                const unitFrames = new Map();
+                const useUnitFrames = tag === 'PARTY' || tag === 'CHARACTER' || tag === 'BENCHED PARTY';
                 const defeatedCombatants = new Set();
                 let lastEntityIdx = -1;
                 let currentEntity = '';
@@ -1553,6 +1555,12 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                             results.push(`<div class="rt-entity-row"><div class="rt-entity-name">${escapeHtmlWithColor(currentEntity)}</div><div class="rt-hp-bar-wrap${unknownHp ? ' rt-hp-unknown' : ''}" title="Click to recolor HP" data-recolor-id="${escapeHtml(barId)}" data-recolor-current="${escapeHtml(barBg)}" data-recolor-explicit-color="${inlineBarRule?.color ? 'true' : 'false'}"${animationData}><div class="rt-hp-bar" style="width:${pct.toFixed(1)}%;background:${barBg};"></div></div><span class="rt-hp-label">${label}</span></div>`);
                         }
 
+                        if (useUnitFrames) {
+                            const hpBar = `<div class="rt-hp-bar-wrap${unknownHp ? ' rt-hp-unknown' : ''}" title="Click to recolor HP · ${escapeHtml(label)}" data-recolor-id="${escapeHtml(barId)}" data-recolor-current="${escapeHtml(barBg)}" data-recolor-explicit-color="${inlineBarRule?.color ? 'true' : 'false'}"${animationData}><div class="rt-hp-bar" style="width:${pct.toFixed(1)}%;background:${barBg};"></div></div>`;
+                            const inlineStatus = status.match(/(?:^|\|)\s*status:\s*([^|]+)/i)?.[1]?.trim() || '';
+                            unitFrames.set(lastEntityIdx, { name, hpBar, label, status: inlineStatus, headerLength: results[lastEntityIdx].length });
+                        }
+
                         if (status) {
                             const parts = status.split('|').map(p => p.trim()).filter(Boolean);
                             let genericInfo = [];
@@ -1613,6 +1621,16 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                     // 3. Sub-field Logic (Sticky Context)
 
                     if (lastEntityIdx !== -1) {
+                        const frame = unitFrames.get(lastEntityIdx);
+                        if (frame) {
+                            const progression = /^(?:Level\b|Total:|XP:)/i.test(line) && parseXpProgression(line);
+                            if (progression && !frame.xp) {
+                                frame.xp = progression;
+                                continue;
+                            }
+                            const statusMatch = line.match(/^Status:\s*(.+)/i);
+                            if (statusMatch) frame.status = statusMatch[1].trim();
+                        }
                         if (tag === 'COMBAT' && isResolvedCombatantStatusLine(line)) {
                             defeatedCombatants.add(currentEntity.toLocaleLowerCase());
                         }
@@ -1627,6 +1645,31 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                 const bindings = deferred.length ? readRendererVisual().memoActorBindings : null;
                 // Wrap each entity's accumulated HTML in portrait container before returning
                 return results.map((html, idx) => {
+                    const frame = unitFrames.get(idx);
+                    if (frame) {
+                        const xp = frame.xp ?? (tag === 'CHARACTER' && typeof uiOptions.playerXpBlock === 'string'
+                            ? parseXpProgression(uiOptions.playerXpBlock)
+                            : null);
+                        const xpId = tag === 'CHARACTER' ? 'XP::XP' : `${tag}:${frame.name}:XP`;
+                        const xpPct = xp ? computeXpBarPercentage(xp.currentXp, xp.xpThreshold, xp.level) : 0;
+                        const xpBg = xp ? getBarBackground(xpId, DEFAULT_XP_COLOR, xpPct) : '';
+                        const xpDisplay = xp && getBarShowAsPercentage(xpId)
+                            ? `${Math.round(xpPct)}/100`
+                            : xp ? `${xp.currentXp.toLocaleString('en-US')}/${xp.xpThreshold.toLocaleString('en-US')}` : '';
+                        const xpBar = xp ? `<div class="rt-xp-row rt-unit-frame-xp"${tag !== 'CHARACTER' ? ' data-companion-xp' : ''} data-xp-current="${xp.currentXp}" data-xp-max="${xp.xpThreshold}" data-xp-level="${escapeHtml(String(xp.level))}" data-xp-show-percentage="${getBarShowAsPercentage(xpId)}">
+                            <div class="rt-xp-bar-wrap" title="Click to recolor XP" data-recolor-id="${escapeHtml(xpId)}" data-recolor-current="${escapeHtml(xpBg)}" role="progressbar" aria-label="XP progress" aria-valuenow="${Math.round(xpPct)}"><div class="rt-xp-bar" style="width:${xpPct.toFixed(1)}%;background:${xpBg};"></div></div>
+                            <div class="rt-unit-frame-bar-label"><span>XP: <span class="rt-xp-current">${xpDisplay.split('/')[0]}</span>/${xpDisplay.split('/')[1]}</span><span>Lv ${escapeHtml(String(xp.level))}</span></div>
+                        </div>` : '';
+                        html = `<div class="rt-unit-frame">
+                            <div class="rt-unit-frame-heading"><div class="rt-entity-name">${escapeHtmlWithColor(frame.name)}</div></div>
+                            <div class="rt-unit-frame-meta">
+                                <span class="rt-unit-frame-compact-hp rt-hp-label">${escapeHtml(frame.label)} HP</span>
+                                ${xp ? `<span class="rt-unit-frame-level">Lv ${escapeHtml(String(xp.level))}</span>` : ''}
+                                ${frame.status ? `<span class="rt-unit-frame-status">Status: <span>${escapeHtml(frame.status)}</span></span>` : ''}
+                            </div>
+                            <div class="rt-unit-frame-bars"><div class="rt-unit-frame-hp">${frame.hpBar}<div class="rt-unit-frame-bar-label"><span>HP: ${escapeHtml(frame.label)}</span><span>${escapeHtml(frame.label)}</span></div></div>${xpBar}</div>
+                        </div>${html.slice(frame.headerLength)}`;
+                    }
                     // Only wrap entity rows (ones that have the entity-row class start), not round headers
                     if (html.startsWith('<div class="rt-combat-round">')) return html;
                     // Extract entity name from the first rt-entity-name span
@@ -2810,13 +2853,13 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
             return `<div class="rt-empty">No structured blocks found.<br><small>Switch to Raw view to inspect the memo.</small></div>`;
         }
 
-        const s = readRendererConfiguration(['blockOrder', 'xpBarAtBottom', 'displayGroups', 'displayGroupsEnabled', 'displayGroupsShowGaps', 'customFields']);
+        const s = readRendererConfiguration(['blockOrder', 'displayGroups', 'displayGroupsEnabled', 'displayGroupsShowGaps', 'customFields']);
         const order = stripBenchedPartyTag(s.blockOrder || BLOCK_ORDER);
         let sorted = [
             ...order.filter(k => blocks[k] !== undefined),
             ...stripBenchedPartyTag(Object.keys(blocks).filter(k => !order.includes(k))).sort()
         ];
-        if (s.xpBarAtBottom === true && !filterTag) {
+        if (blocks.CHARACTER && parseXpProgression(blocks.XP ?? '') && !filterTag) {
             sorted = sorted.filter(tag => tag !== 'XP');
         }
 
@@ -2875,7 +2918,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
             : (readRendererConfiguration(['customFields']).customFields || []).find(f => f.tag.toUpperCase() === tag);
         const icon = customField?.icon || BLOCK_ICONS[tag] || '📄';
         const displayName = customField?.label || tag;
-        const items = blockToItems(tag, content, null, uiOptions);
+        const items = blockToItems(tag, content, null, { ...uiOptions, playerXpBlock: blocks.XP });
         const isCollapsed = !uiOptions.bodyOnly && collapsed.has(tag);
         const isPartyCompact = tag === 'PARTY' && loadPartyCompact();
 
@@ -3195,13 +3238,13 @@ export function renderTabModeView(memo, sectionPages, questsCtx = null) {
         return `<div class="rt-empty">No structured blocks found.<br><small>Switch to Raw view to inspect the memo.</small></div>`;
     }
 
-    const s = readRendererConfiguration(['blockOrder', 'xpBarAtBottom', 'displayGroups', 'displayGroupsEnabled', 'displayGroupsShowGaps', 'customFields']);
+    const s = readRendererConfiguration(['blockOrder', 'displayGroups', 'displayGroupsEnabled', 'displayGroupsShowGaps', 'customFields']);
     const order = stripBenchedPartyTag(s.blockOrder || BLOCK_ORDER);
     let sorted = [
         ...order.filter(k => blocks[k] !== undefined),
         ...stripBenchedPartyTag(Object.keys(blocks).filter(k => !order.includes(k))).sort()
     ];
-    if (s.xpBarAtBottom === true) {
+    if (blocks.CHARACTER && parseXpProgression(blocks.XP ?? '')) {
         sorted = sorted.filter(tag => tag !== 'XP');
     }
 
@@ -3253,7 +3296,7 @@ export function renderTabModeView(memo, sectionPages, questsCtx = null) {
             return count > 0 ? `<span class="rt-tab-badge">${count}</span>` : '';
         }
         if (blocks[tag] === undefined) return '';
-        const items = blockToItems(tag, blocks[tag]);
+        const items = blockToItems(tag, blocks[tag], null, { playerXpBlock: blocks.XP });
         const count = Array.isArray(items) ? items.length : 0;
         let badges = count > 0 ? `<span class="rt-tab-badge">${count}</span>` : '';
         // PARTY's tab carries a secondary badge for its folded-in benched sub-panel count.

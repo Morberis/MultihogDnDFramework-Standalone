@@ -71,7 +71,7 @@ describe('XP gain animation', () => {
         expect(renderer).toContain('class="rt-xp-current"');
         expect(index).toContain('captureXpGainAnimationState(xpAnimationHost, xpAnimationContext)');
         expect(index).toContain('playXpGainAnimation(xpAnimationHost, capturedXp, xpAnimationContext)');
-        expect(index).toContain('renderBottomXpBar(displayMemo)');
+        expect(index).toContain('const xpAnimationHost = el;');
         expect(styles).toContain('.rt-bottom-xp-content .rt-xp-gain-floater');
         expect(styles).toContain('@keyframes rt-xp-bottom-gain-fade');
         expect(styles).toContain('#rt-bottom-xp-bar .rt-xp-bar-wrap[data-recolor-id]');

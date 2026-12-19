@@ -6,7 +6,7 @@ import { getTrackerHistoryIndex } from './tracker-history-selection.js';
 import { readPanelUi } from './panel-ui-state.js';
 import { buildCombatDisplayMemo } from '../extensions/multihog/src/state/combat-persistence.js';
 import { getActiveChatId } from '../extensions/multihog/state-manager.js';
-import { loadCollapsed, loadDetached, isOnboardingMemo, renderTabModeView, renderMemoAsCards, renderQuestLog, renderBottomXpBar, getTimeOfDayInfo } from '../extensions/multihog/renderer.js';
+import { loadCollapsed, loadDetached, isOnboardingMemo, renderTabModeView, renderMemoAsCards, renderQuestLog, getTimeOfDayInfo } from '../extensions/multihog/renderer.js';
 import { captureXpGainAnimationState, playXpGainAnimation } from '../extensions/multihog/src/ui/panel/xp-gain-animation.js';
 import { captureBarChangeAnimationState, playBarChangeAnimations } from '../extensions/multihog/src/ui/panel/bar-change-animation.js';
 import { bindRenderedCardEvents } from '../extensions/multihog/src/ui/panel/card-events.js';
@@ -107,8 +107,7 @@ export function refreshRenderedView() {
 
     const el = document.getElementById('rpg-tracker-render');
     if (el) {
-        const bottomXp = /** @type {HTMLElement|null} */ (document.getElementById('rt-bottom-xp-bar'));
-        const xpAnimationHost = s.xpBarAtBottom === true ? bottomXp : el;
+        const xpAnimationHost = el;
         const capturedXp = captureXpGainAnimationState(xpAnimationHost, xpAnimationContext);
         const capturedBars = captureBarChangeAnimationState(el, xpAnimationContext);
         const onboarding = isOnboardingMemo(memo);
@@ -141,11 +140,6 @@ export function refreshRenderedView() {
         if (el.dataset) {
             if (onboarding) el.dataset.onboardingChatKey = onboardingChatKey;
             else delete el.dataset.onboardingChatKey;
-        }
-        if (bottomXp) {
-            const bottomXpHtml = s.xpBarAtBottom === true ? renderBottomXpBar(displayMemo) : '';
-            bottomXp.innerHTML = bottomXpHtml;
-            bottomXp.style.display = bottomXpHtml ? 'block' : 'none';
         }
         if (!preserveOnboardingDom) {
             playXpGainAnimation(xpAnimationHost, capturedXp, xpAnimationContext);

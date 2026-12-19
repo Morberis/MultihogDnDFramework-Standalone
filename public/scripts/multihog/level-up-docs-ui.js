@@ -177,7 +177,9 @@ export function bindLevelUpDocsControls(root = globalThis.document, {
         if (dialog?.open) {
             const heading = document.createElement('h3');
             heading.textContent = 'Progression Manager';
-            container.appendChild(heading);
+            const introduction = document.createElement('p');
+            introduction.textContent = 'Multihog passes selected progression documents to the AI during character creation and level-up. These documents guide decisions about stats, abilities, and other character progression rules. Use Multihog Core, a custom adaptation of D&D, or supply your own documents. You can also leave all documents unselected and let the AI improvise, as in earlier versions of Multihog.';
+            container.append(heading, introduction);
         }
         const toolbar = document.createElement('div');
         toolbar.className = 'rt-levelup-docs-toolbar';
