@@ -1,6 +1,6 @@
 # Multihog D&D Framework
 
-*A highly customizable and modular standalone RPG platform and simulation engine.*
+*A Systemic RPG Engine.*
 
 Multihog D&D Framework is back better than ever and this time on its own fork, with a large refactor to use SQLite as the storage layer.
 
