@@ -1667,7 +1667,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                                 ${xp ? `<span class="rt-unit-frame-level">Lv ${escapeHtml(String(xp.level))}</span>` : ''}
                                 ${frame.status ? `<span class="rt-unit-frame-status">Status: <span>${escapeHtml(frame.status)}</span></span>` : ''}
                             </div>
-                            <div class="rt-unit-frame-bars"><div class="rt-unit-frame-hp">${frame.hpBar}<div class="rt-unit-frame-bar-label"><span>HP: ${escapeHtml(frame.label)}</span><span>${escapeHtml(frame.label)}</span></div></div>${xpBar}</div>
+                            <div class="rt-unit-frame-bars"><div class="rt-unit-frame-hp">${frame.hpBar}<div class="rt-unit-frame-bar-label"><span>HP: ${escapeHtml(frame.label)}</span></div></div>${xpBar}</div>
                         </div>${html.slice(frame.headerLength)}`;
                     }
                     // Only wrap entity rows (ones that have the entity-row class start), not round headers
