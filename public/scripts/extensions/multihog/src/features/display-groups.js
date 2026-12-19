@@ -7,6 +7,7 @@ export const DISPLAY_GROUP_EXCLUDED_TAGS = new Set([
     'COMBAT',
     'BENCHED PARTY',
     'QUESTS',
+    'XP',
 ]);
 
 const MAX_DISPLAY_GROUPS = 50;

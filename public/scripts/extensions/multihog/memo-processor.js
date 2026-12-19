@@ -1,4 +1,5 @@
 import { CALENDAR_DATE_PATTERN, CAMPAIGN_DATE_PATTERN, CALENDAR_EPOCH, MILLISECONDS_PER_DAY, parseCalendarDate, normalizeCalendarDates } from '../../multihog/calendar-date.js';
+import { foldLegacyPlayerXp } from '../../multihog/player-xp.js';
 /**
  * memo-processor.js — Multihog D&D Framework
  * Pure text/logic utilities for memo management and state model context assembly.
@@ -1011,7 +1012,7 @@ export function hydratePartyRelocationStats(priorMemo, mergedMemo, { debugMode =
  * @returns {string}
  */
 export function memoForTrackerContext(memo, policy = {}) {
-    const activeMemo = stripResolvedCombatantsFromMemo(memo || '');
+    const activeMemo = stripResolvedCombatantsFromMemo(foldLegacyPlayerXp(memo || ''));
     return compactBenchedPartyForContext(normalizeCalendarDates(stripCompletedQuestsFromMemo(activeMemo)), policy);
 }
 
@@ -1029,7 +1030,7 @@ export function memoForTrackerContext(memo, policy = {}) {
  * @returns {string}
  */
 export function memoForGmContext(memo, policy = {}) {
-    const activeMemo = stripResolvedCombatantsFromMemo(memo || '');
+    const activeMemo = stripResolvedCombatantsFromMemo(foldLegacyPlayerXp(memo || ''));
     const stripped = activeMemo.replace(/\[QUESTS\][\s\S]*?\[\/QUESTS\]/gi, '').trim();
     const noMarkers = stripped
         .replace(/\(\([^)]*\)\)/g, '')

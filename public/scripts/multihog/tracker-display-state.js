@@ -7,7 +7,7 @@ export function readTrackerDisplayState({ read = readStateComponent, history = r
     layout = false } = {}) {
     const chat = identity();
     if (chat.state !== 'loaded' || !chat.chatId) return { chatId: null, tracker: { currentMemo: '', lastDelta: '', quests: [], combatDefeatedUi: [] },
-        history: EMPTY_HISTORY, config: { syspromptModules: {}, xpBarAtBottom: false, panelLayoutMode: 'stack' } };
+        history: EMPTY_HISTORY, config: { syspromptModules: {}, panelLayoutMode: 'stack' } };
     const tracker = read('tracker', { chatId: chat.chatId, fields: layout ? ['currentMemo', 'lastDelta', 'quests', 'combatDefeatedUi'] : ['currentMemo', 'lastDelta'] });
     const records = history({ chatId: chat.chatId });
     if (tracker.scopeId !== chat.chatId || records.chatId !== chat.chatId) throw new Error('The Tracker display campaign changed.');
@@ -15,7 +15,7 @@ export function readTrackerDisplayState({ read = readStateComponent, history = r
     if (layout) {
         const campaign = read('campaign-config', { chatId: chat.chatId, fields: ['syspromptModules'] });
         if (campaign.scopeId !== chat.chatId) throw new Error('The Tracker display campaign changed.');
-        config = { ...read('global-config', { fields: ['xpBarAtBottom', 'panelLayoutMode'] }).value, ...campaign.value };
+        config = { ...read('global-config', { fields: ['panelLayoutMode'] }).value, ...campaign.value };
     }
     return { chatId: chat.chatId, tracker: tracker.value, history: records, config };
 }

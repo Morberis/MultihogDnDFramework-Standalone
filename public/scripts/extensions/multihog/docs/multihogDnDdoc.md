@@ -435,9 +435,9 @@ Clock + last long rest. Format variants exist (12h/24h, Day N vs DD MMM YYYY). U
 - Distinguishing short rest (~1h) vs long rest
 - **World Progression** scheduling (in-world elapsed time)
 
-#### `[XP]`
+#### Character progression
 
-The player’s `[XP]` block and each companion’s `Level: N | XP: current/next` line track cumulative XP. The companion’s progression bar appears on their expanded roster sheet. The framework accounts for awards when the Narrator's completed response commits. The managed GM prompt selects the award format from the campaign’s Party XP setting. Use a unique active name for individual awards. If two active companions share a name, use the full roster label, such as `Elara (Ranger)`, to identify one. Chat displays the award amount, recipient, and reason. Plain narration alone grants no XP.
+The player sheet in `[CHARACTER]` and each companion sheet track cumulative XP on the `Level: N | XP: current/next` line directly below HP. The companion’s progression bar appears on their expanded roster sheet. The framework accounts for awards when the Narrator's completed response commits. The managed GM prompt selects the award format from the campaign’s Party XP setting. Use a unique active name for individual awards. If two active companions share a name, use the full roster label, such as `Elara (Ranger)`, to identify one. Chat displays the award amount, recipient, and reason. Plain narration alone grants no XP.
 
 #### `[QUESTS]`
 

@@ -193,21 +193,21 @@ export function buildCharacterGenerationPrompt(opts) {
         : 'Day 1';
 
     const mods = s.modules || {};
-    const hasXp = !!mods['xp'];
+    const hasXp = !!mods.character && mods.xp !== false;
     const hasTime = !!mods['time'];
     const hasInventory = !!mods['inventory'];
     const hasSpells = !!mods['spells'];
     const hasAbilities = !!mods['abilities'];
 
     const levelPrefix = noLevel
-        ? `LEVEL SYSTEM: This character creation system does not use numeric character levels. Do NOT invent, assign, or output a level number, an [XP] block, or any D&D-style level indicator — balance the character using the setting's own internal logic instead.`
+        ? `LEVEL SYSTEM: This character creation system does not use numeric character levels. Do NOT invent, assign, or output a level number, a progression line, or any D&D-style level indicator — balance the character using the setting's own internal logic instead.`
         : instantActionLevelFallback
             ? (hasXp
                 ? `STARTING LEVEL: ${level} (fallback — If the Initial Setup specifies or clearly implies a different level, follow the Initial Setup instead. The character MUST be exactly that level.)`
-                : `STARTING LEVEL: ${level} (fallback — If the Initial Setup specifies or clearly implies a different level, follow the Initial Setup instead; scale/adjust HP, stats, saves, capabilities, and gear to that level, but do NOT output an [XP] block as it is disabled).`)
+                : `STARTING LEVEL: ${level} (fallback — If the Initial Setup specifies or clearly implies a different level, follow the Initial Setup instead; scale/adjust HP, stats, saves, capabilities, and gear to that level, but do NOT output a progression line in [CHARACTER]).`)
             : hasXp
                 ? `STARTING LEVEL: ${level} (mandatory — the character MUST be exactly Level ${level}).`
-                : `STARTING LEVEL: ${level} (mandatory — the character MUST be exactly Level ${level}; scale/adjust HP, stats, saves, capabilities, and gear (everything a character of that level might have) to Level ${level} accordingly, but do NOT output an [XP] block as it is disabled).`;
+                : `STARTING LEVEL: ${level} (mandatory — the character MUST be exactly Level ${level}; scale/adjust HP, stats, saves, capabilities, and gear (everything a character of that level might have) to Level ${level} accordingly, but do NOT output a progression line in [CHARACTER]).`;
 
     const xpHint = (hasXp && !noLevel)
         ? buildOnboardingXpHint(level, { allowInitialSetupOverride: instantActionLevelFallback })

@@ -3,6 +3,7 @@ import { allocateAwards } from '../../public/scripts/multihog/xp-awards.js';
 import { resolveCampaignPlayer } from '../../public/scripts/extensions/multihog/src/state/player-identity.js';
 import { benchReward, suggestLevel } from '../../public/scripts/multihog/progression.js';
 import { getNextLevelXp } from '../../public/scripts/multihog/xp-progression.js';
+import { foldLegacyPlayerXp, parseXpProgression } from '../../public/scripts/multihog/player-xp.js';
 import { findMemoActorId } from '../../public/scripts/multihog/memo-actor-identity.js';
 import { secureRollDie } from '../../public/scripts/multihog/dice-engine.js';
 import { memoActors } from './memo-actors.js';
@@ -14,6 +15,7 @@ import { ChatStateError } from '../chat-state/errors.js';
 
 const hash = text => createHash('sha256').update(text).digest('hex');
 const xpPattern = /\b(?:XP|Total)\s*:\s*(\d+(?:,\d{3})*)(?:[ \t]*\/[ \t]*([\d,]+))?|\bLevel\s+\d+\s*:\s*([\d,]+)\s*\/\s*([\d,]+)/id;
+const playerXpPattern = /^[ \t]*(?:\(\((?:XB|XPBAR)\)\)[ \t]*)?(?:Level[ \t]*:?[ \t]*\d+[ \t]*\|[ \t]*)?(?:XP|Total)[ \t]*:[ \t]*([\d,]+)(?:[ \t]*\/[ \t]*([\d,]+))?|^[ \t]*(?:\(\((?:XB|XPBAR)\)\)[ \t]*)?Level[ \t]+\d+[ \t]*:[ \t]*([\d,]+)[ \t]*\/[ \t]*([\d,]+)/imd;
 const earnedPattern = /(?:^|\n)XP from awards: ([+-]?\d+)\b/id;
 const levelPattern = /\bLevel\s*:?\s*(\d+)\b/i;
 
@@ -33,16 +35,17 @@ export function progressionRoster(tracker, playerId, narratorPlayerName) {
         for (const [i, member] of members.entries()) {
             const id = player ? playerId : findMemoActorId(tracker.memoActorBindings, member.label);
             const entry = lines.slice(member.line, members[i + 1]?.line).join('\n');
-            const xpBlock = player && memo.match(/\[XP\]([\s\S]*?)\[\/XP\]/i);
+            const inlineProgression = player && parseXpProgression(entry);
+            const xpBlock = player && !inlineProgression && memo.match(/\[XP\]([\s\S]*?)\[\/XP\]/i);
             const source = xpBlock ? xpBlock[1] : entry;
             const start = xpBlock ? xpBlock.index + 4 : offset + lines.slice(0, member.line).reduce((n, line) => n + line.length + 1, 0);
-            const match = source.match(xpPattern);
+            const match = source.match(player ? playerXpPattern : xpPattern);
             const earned = !match && source.match(earnedPattern);
             const token = match || earned;
             const group = match?.[3] ? 3 : 1;
             const digits = token?.[group];
             const thresholdDigits = match?.[group + 1];
-            const level = Number(source.match(levelPattern)?.[1] || entry.match(levelPattern)?.[1]);
+            const level = inlineProgression?.level ?? Number(source.match(levelPattern)?.[1] || entry.match(levelPattern)?.[1]);
             const label = player ? resolveCampaignPlayer(tracker).name || narratorPlayerName || member.label : member.label;
             result.push({ id, label, player, benched: tag === 'BENCHED PARTY', entry, level,
                 xp: digits ? Number(digits.replaceAll(',', '')) : null,
@@ -177,6 +180,7 @@ export function applyAwards(tracker, actors, awards, previous, variantId, messag
         }
         queueCrossedLevels(queue, actor, actor.xp, xp, { variantId, messageId }, config);
     }
+    if (next.currentMemo !== tracker.currentMemo) next.currentMemo = foldLegacyPlayerXp(next.currentMemo);
     if (queue.length || tracker.progressionQueue) next.progressionQueue = queue;
     return next;
 }

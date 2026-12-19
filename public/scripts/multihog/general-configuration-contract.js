@@ -19,7 +19,6 @@ export const GENERAL_CONFIGURATION_CONTROLS = [
     ['rpg_tracker_ctx_worldinfo', 'ctxWorldInfo', 'checkbox'],
     ['rpg_tracker_chat_link_enabled', 'chatLinkEnabled', 'checkbox'],
     ['rpg_tracker_daynight_cycle', 'dayNightCycleEnabled', 'checkbox'],
-    ['rpg_tracker_xp_bar_bottom', 'xpBarAtBottom', 'checkbox'],
     ['rpg_tracker_auto_reset_prompts', 'autoResetPromptsOnUpdate', 'checkbox'],
     ['rpg_tracker_show_total_value', 'showTotalInventoryValue', 'checkbox'],
     ['rpg_tracker_inventory_worth_mode', 'inventoryWorthMode', 'choice', ['hover', 'display']],

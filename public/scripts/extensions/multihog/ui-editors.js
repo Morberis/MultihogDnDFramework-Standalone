@@ -609,7 +609,6 @@ Fighting Style: Archery (+2 to ranged attack rolls)`,
     SPELLS: `Cantrips: Light, Mage Hand
 Level 1 (3/4): Hunter's Mark, Longstrider, Detect Magic
 Level 2 (2/3): Pass Without Trace, Lesser Restoration`,
-    XP: 'Level: 4 | XP: 3,250/6,500',
     TIME: `Last Rest: 10:00 PM, Day 2
 Current Time: 08:35 AM, Day 3`,
     QUESTS: `QUEST: The Missing Sheep

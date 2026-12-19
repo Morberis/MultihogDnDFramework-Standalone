@@ -1,6 +1,7 @@
 import { preserveTrackedXp } from './progression.js';
 import { guidance, guidanceText } from '../../public/scripts/multihog/progression-guidance.js';
 import { stripAwards } from '../../public/scripts/multihog/xp-awards.js';
+import { extractMemoSection, foldLegacyPlayerXp, isProgressionOnly, parseXpBlock, parseXpProgression, writeCharacterProgression } from '../../public/scripts/multihog/player-xp.js';
 import { isCombatMemoActive } from '../../public/scripts/multihog/combat-state.js';
 import { modelCorrection } from './model-correction.js';
 import { normalizeCalendarDates } from '../../public/scripts/multihog/calendar-date.js';
@@ -92,7 +93,7 @@ export function composeStateTrackerMessages(repository, chats, run, sliceText) {
     const economyAnchor = text(settings.economyAnchor);
     const history = stripAwards(sliceText || turnLines(chats, run).join('\n\n') || '(no committed turn text)');
     const userPrompt = [
-        'The framework alone accounts for XP and levels. Preserve existing party XP and level values verbatim.',
+        'The framework alone accounts for XP and levels. Preserve existing character and party progression lines verbatim.',
         `## TRACKER STATE 0 (Current)\n${currentMemo || '(empty)'}`,
         `## NARRATIVE HISTORY (This turn)\n${history}`,
         'On recruitment preserve custom mechanics and wording. For generated companions suggest a name, level and cumulative XP within the starting range.',
@@ -236,12 +237,28 @@ export async function executeStateTrackerJob({
     const parsed = extractStateTrackerRelationshipCommands(hasTaggedSection || hasBenchCommands ? cleaned : '');
     const manualMode = run.mode === 'manual' ? run.promptSnapshot.manualPlan.options.mode : null;
     const canEditPlayerXp = manualMode === 'direct' || manualMode === 'character-setup';
-    const memo = canEditPlayerXp ? parsed.memo : parsed.memo.replace(/\[XP\][\s\S]*?\[\/XP\]/gi, '');
+    const priorXp = parseXpBlock(composed.currentMemo);
+    const suppliedXp = canEditPlayerXp ? parseXpBlock(parsed.memo) : null;
+    let memo = canEditPlayerXp ? parsed.memo : parsed.memo.replace(/\[XP\][\s\S]*?\[\/XP\]/gi, '');
+    const outputSheet = extractMemoSection(memo, 'CHARACTER');
+    if ((extractMemoSection(composed.currentMemo, 'CHARACTER') && isProgressionOnly(outputSheet))
+        || (!canEditPlayerXp && priorXp && /^(?:REMOVED|EXPIRED|CLEARED|NONE|END_COMBAT)?$/i.test(outputSheet))) {
+        memo = memo.replace(/\[CHARACTER\][\s\S]*?\[\/CHARACTER\]/gi, '');
+    }
     const commands = composed.relationshipCommands === false ? [] : parsed.commands;
     const trackerMemo = endCombat ? memo.replace(/\[COMBAT\][\s\S]*?\[\/COMBAT\]/gi, '') + '\n[COMBAT]END_COMBAT[/COMBAT]' : memo;
     const merge = mergeTrackerMemo(composed.currentMemo, trackerMemo, { ...composed.memoPolicy, allowBench: false,
         combatDefeatedUi: composed.trackerDocument.value.combatDefeatedUi || [] });
-    const reconciled = reconcileTrackerMemo(merge.memo,
+    let mergedMemo = merge.memo;
+    if (outputSheet || suppliedXp) {
+        const authoritativeXp = suppliedXp ?? priorXp;
+        const mergedXp = parseXpProgression(extractMemoSection(mergedMemo, 'CHARACTER'));
+        if (authoritativeXp?.level !== mergedXp?.level || authoritativeXp?.currentXp !== mergedXp?.currentXp
+            || authoritativeXp?.xpThreshold !== mergedXp?.xpThreshold) {
+            mergedMemo = writeCharacterProgression(mergedMemo, authoritativeXp);
+        }
+    }
+    const reconciled = reconcileTrackerMemo(foldLegacyPlayerXp(mergedMemo),
         composed.quests, { ...composed.memoPolicy, checkDeadlines: true });
     const tracker = composed.trackerDocument;
     const merged = run.mode === 'manual' ? reconciled.memo : preserveTrackedXp(tracker.value, reconciled.memo);

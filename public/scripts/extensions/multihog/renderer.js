@@ -3,7 +3,7 @@ import { readRendererConfiguration, readOnboardingConfiguration, readRendererVis
 import { formatInWorldTime } from '../../multihog/time-format.js';
 import { getChatIdentity } from '../../chat-state-client.js';
 import { readDeferredLevelUps } from '../../multihog/level-up-deferral.js';
-import { parseXpProgression } from '../../multihog/level-up-contract.js';
+import { foldLegacyPlayerXp, formatXpBlockLine, isPlayerProgressionLine, parseXpProgression } from '../../multihog/player-xp.js';
 import { lookupCustomPortraitSrc } from './portrait-storage.js';
 import { findMemoActorId } from '../../multihog/memo-actor-identity.js';
 import { escapeHtml, decodeHtml, highlightParens, highlightNumbers, parseInWorldTime, isRestTimeUnset, formatTimeDiff, isArchivedQuestStatus, questHasEffectiveDeadline, isEmergentQuest, getQuestMood } from './memo-processor.js';
@@ -1204,8 +1204,17 @@ export { getTimeOfDayInfo, renderDayNightBadge } from './src/features/day-night.
         return blocks;
     }
 
+    function parseTrackerDisplayBlocks(memo) {
+        const blocks = parseMemoBlocks(foldLegacyPlayerXp(memo));
+        const legacyXp = parseXpProgression(blocks.XP ?? '');
+        if (legacyXp && blocks.CHARACTER === undefined) blocks.CHARACTER = formatXpBlockLine(legacyXp);
+        delete blocks.XP;
+        return blocks;
+    }
+
     const COLLAPSE_KEY = 'rpg_tracker_collapsed';
     const PARTY_COMPACT_KEY = 'rpg_tracker_party_compact';
+    const COMBAT_COMPACT_KEY = 'rpg_tracker_combat_compact';
 
 
 
@@ -1237,10 +1246,23 @@ export { getTimeOfDayInfo, renderDayNightBadge } from './src/features/day-night.
         catch { /* ignore */ }
     }
 
-    function renderPartyCompactButton(isOn) {
+    export function loadCombatCompact() {
+        try { return localStorage.getItem(COMBAT_COMPACT_KEY) === 'true'; }
+        catch { return false; }
+    }
+
+    export function saveCombatCompact(on) {
+        try { localStorage.setItem(COMBAT_COMPACT_KEY, String(!!on)); }
+        catch { /* ignore */ }
+    }
+
+    function renderCompactButton(tag, isOn) {
+        const section = tag.toLowerCase();
         const active = isOn ? ' active' : '';
-        const title = isOn ? 'Show full party details' : 'Compact mode: portrait, name, and HP only';
-        return `<button type="button" class="rt-party-compact-btn${active}" data-tag="PARTY" aria-pressed="${isOn ? 'true' : 'false'}" title="${title}">Compact Mode</button>`;
+        const title = isOn ? `Show full ${section} details`
+            : tag === 'PARTY' ? 'Compact mode: portrait, name, and HP only'
+                : 'Compact mode: show turn order, HP, and status';
+        return `<button type="button" class="rt-${section}-compact-btn${active}" data-tag="${tag}" aria-pressed="${isOn}" title="${title}">Compact Mode</button>`;
     }
 
     function renderDeferredLevelUpButton(item) {
@@ -1420,6 +1442,9 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                 const results = [];
                 const unitFrames = new Map();
                 const useUnitFrames = tag === 'PARTY' || tag === 'CHARACTER' || tag === 'BENCHED PARTY';
+                const isCombatCompact = tag === 'COMBAT' && uiOptions.combatCompact;
+                const combatRows = isCombatCompact ? new Map() : null;
+                const playerXp = tag === 'CHARACTER' ? parseXpProgression(content) : null;
                 const defeatedCombatants = new Set();
                 let lastEntityIdx = -1;
                 let currentEntity = '';
@@ -1438,6 +1463,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
 
                 for (let i = 0; i < lines.length; i++) {
                     const rawLine = lines[i];
+                    if (playerXp && isPlayerProgressionLine(rawLine)) continue;
                     const mm = rawLine.match(MARKER_RX);
                     let markerCode = mm ? mm[1].toUpperCase() : null;
                     const explicitType = mm ? MARKER_TYPE_MAP[markerCode] : null;
@@ -1462,6 +1488,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
 
                     // 1. Combat Round header
                     if (tag === 'COMBAT' && /Combat Round\s*\d+/i.test(line)) {
+                        combatRows?.set(results.length, 'round');
                         results.push(`<div class="rt-combat-round">${escapeHtmlWithColor(line)}</div>`);
                         lastEntityIdx = -1;
                         continue;
@@ -1469,6 +1496,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
 
                     const initiative = tag === 'COMBAT' ? line.match(/^initiative(?:\s*\/\s*turn order)?\s*:\s*(.+)$/i) : null;
                     if (initiative) {
+                        combatRows?.set(results.length, 'initiative');
                         const entries = initiative[1].split(/\s*(?:->|→)\s*/).filter(Boolean);
                         const turns = entries.map(entry => {
                             const roll = entry.match(/^(.+?)\s+\(([+-]?\d+)\)$/);
@@ -1486,6 +1514,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                     // parse exactly as before, with combatants treated as enemies.
                     const combatSide = tag === 'COMBAT' ? parseCombatSideHeader(line) : null;
                     if (combatSide) {
+                        combatRows?.set(results.length, 'side');
                         results.push(`<div class="rt-combat-side-header rt-combat-side-header--${combatSide}">${combatSide.toLocaleUpperCase()}</div>`);
                         lastEntityIdx = -1;
                         currentEntity = '';
@@ -1543,7 +1572,8 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                             : '');
 
                         lastEntityIdx = results.length;
-                        if (inlineEntityName) {
+                        combatRows?.set(lastEntityIdx, 'combatant');
+                        if (inlineEntityName && !isCombatCompact) {
                             results.push(`<div class="rt-entity-row" style="display:block; border-bottom:1px solid rgba(255,255,255,0.06); padding-bottom:6px;">
                                 <div class="rt-entity-name" style="font-size:1.1em; margin-bottom:6px;">${escapeHtmlWithColor(currentEntity)}</div>
                                 <div class="rt-hp-bar-wrap${unknownHp ? ' rt-hp-unknown' : ''}" title="Click to recolor HP" data-recolor-id="${escapeHtml(barId)}" data-recolor-current="${escapeHtml(barBg)}" data-recolor-explicit-color="${inlineBarRule?.color ? 'true' : 'false'}"${animationData} style="position:relative; height:14px; border-radius:4px; overflow:hidden; background:rgba(255,255,255,0.1); margin-bottom:4px; width:100%;">
@@ -1565,6 +1595,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                             const parts = status.split('|').map(p => p.trim()).filter(Boolean);
                             let genericInfo = [];
                             for (const part of parts) {
+                                if (isCombatCompact && !/^status:/i.test(part)) continue;
                                 if (part.toLowerCase().startsWith('ac:')) {
                                     results[lastEntityIdx] += `<div class="rt-entity-sub-line"><span class="rt-entity-sub-label">AC:</span> ${escapeHtmlWithColor(part.substring(3).trim())}</div>`;
                                 } else if (part.toLowerCase().startsWith('saves:')) {
@@ -1634,22 +1665,23 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                         if (tag === 'COMBAT' && isResolvedCombatantStatusLine(line)) {
                             defeatedCombatants.add(currentEntity.toLocaleLowerCase());
                         }
-                        results[lastEntityIdx] += renderLineInEntityContext(tag, line, currentEntity, rawLine);
+                        if (!isCombatCompact || /^status:/i.test(line)) {
+                            results[lastEntityIdx] += renderLineInEntityContext(tag, line, currentEntity, rawLine);
+                        }
                     } else {
                         // No active entity: render as a standalone card line
                         results.push(`<div class="rt-card-item">${escapeHtmlWithColor(rawLine)}</div>`);
                     }
                 }
+                if (playerXp && unitFrames.size === 0) results.push(...blockToItems('XP', formatXpBlockLine(playerXp), 'XP'));
                 const deferred = tag === 'PARTY'
                     ? readDeferredLevelUps(getChatIdentity().chatId) : [];
                 const bindings = deferred.length ? readRendererVisual().memoActorBindings : null;
                 // Wrap each entity's accumulated HTML in portrait container before returning
-                return results.map((html, idx) => {
+                const items = results.map((html, idx) => {
                     const frame = unitFrames.get(idx);
                     if (frame) {
-                        const xp = frame.xp ?? (tag === 'CHARACTER' && typeof uiOptions.playerXpBlock === 'string'
-                            ? parseXpProgression(uiOptions.playerXpBlock)
-                            : null);
+                        const xp = tag === 'CHARACTER' ? playerXp : frame.xp;
                         const xpId = tag === 'CHARACTER' ? 'XP::XP' : `${tag}:${frame.name}:XP`;
                         const xpPct = xp ? computeXpBarPercentage(xp.currentXp, xp.xpThreshold, xp.level) : 0;
                         const xpBg = xp ? getBarBackground(xpId, DEFAULT_XP_COLOR, xpPct) : '';
@@ -1685,6 +1717,8 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                     }
                     return wrapped;
                 });
+                if (combatRows) items.combatRows = combatRows;
+                return items;
             }
 
             case 'TIME': {
@@ -2848,20 +2882,17 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
             </div>`;
         }
 
-        const blocks = ensurePartyShellForBenchedRoster(parseMemoBlocks(memo));
+        const blocks = ensurePartyShellForBenchedRoster(parseTrackerDisplayBlocks(memo));
         if (Object.keys(blocks).length === 0) {
             return `<div class="rt-empty">No structured blocks found.<br><small>Switch to Raw view to inspect the memo.</small></div>`;
         }
 
         const s = readRendererConfiguration(['blockOrder', 'displayGroups', 'displayGroupsEnabled', 'displayGroupsShowGaps', 'customFields']);
         const order = stripBenchedPartyTag(s.blockOrder || BLOCK_ORDER);
-        let sorted = [
+        const sorted = [
             ...order.filter(k => blocks[k] !== undefined),
             ...stripBenchedPartyTag(Object.keys(blocks).filter(k => !order.includes(k))).sort()
         ];
-        if (blocks.CHARACTER && parseXpProgression(blocks.XP ?? '') && !filterTag) {
-            sorted = sorted.filter(tag => tag !== 'XP');
-        }
 
         const collapsed = loadCollapsed();
         const detached = loadDetached();
@@ -2885,6 +2916,40 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
         ).join('');
     }
 
+    function paginateCompactCombat(items) {
+        const pages = [[]];
+        const headings = new Map();
+        let pending = [];
+        let combatantsOnPage = 0;
+        const pageSize = 8;
+
+        items.forEach((item, index) => {
+            const kind = items.combatRows.get(index);
+            if (kind !== 'combatant') {
+                pending.push({ item, kind });
+                return;
+            }
+
+            if (combatantsOnPage === pageSize) {
+                const upcomingHeadings = new Set(pending.map(row => row.kind));
+                const carriedHeadings = [...headings].filter(([key]) => !upcomingHeadings.has(key));
+                pages.push(carriedHeadings.map(([, html]) => html));
+                combatantsOnPage = 0;
+            }
+
+            // Keep each side heading with its first combatant, even at a page break.
+            for (const row of pending) {
+                if (row.kind) headings.set(row.kind, row.item);
+                pages.at(-1).push(row.item);
+            }
+            pending = [];
+            pages.at(-1).push(item);
+            combatantsOnPage++;
+        });
+        pages.at(-1).push(...pending.map(row => row.item));
+        return pages;
+    }
+
     /**
      * Renders a single tag's section card (header + body). Extracted from renderMemoAsCards
      * so it can be reused both by the classic stacked view and by the compact Tab Mode view
@@ -2899,6 +2964,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
      * @returns {string}
      */
     function renderSectionCard(tag, blocks, collapsed, detached, sectionPages, filterTag, uiOptions = {}) {
+        if (tag === 'XP') return '';
         if (tag === 'QUESTS') return ''; // Quest log has dedicated high-fidelity renderer, skip standard card
         const content = blocks[tag];
         if (content === undefined && filterTag) {
@@ -2918,9 +2984,10 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
             : (readRendererConfiguration(['customFields']).customFields || []).find(f => f.tag.toUpperCase() === tag);
         const icon = customField?.icon || BLOCK_ICONS[tag] || '📄';
         const displayName = customField?.label || tag;
-        const items = blockToItems(tag, content, null, { ...uiOptions, playerXpBlock: blocks.XP });
         const isCollapsed = !uiOptions.bodyOnly && collapsed.has(tag);
         const isPartyCompact = tag === 'PARTY' && loadPartyCompact();
+        const isCombatCompact = tag === 'COMBAT' && loadCombatCompact();
+        const items = blockToItems(tag, content, null, { ...uiOptions, combatCompact: isCombatCompact });
 
         let totalValueBadge = '';
         if (tag === 'INVENTORY' && items.totalValueGP && readRendererConfiguration(['showTotalInventoryValue']).showTotalInventoryValue !== false) {
@@ -2940,20 +3007,23 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
             ? fullViewOverride.has(tag)
             : readRendererConfiguration(['fullViewSections']).fullViewSections.includes(tag)) || NO_PAGINATE.has(renderType);
         const localPageSize = uiOptions.previewField?.tag === tag ? 99999 : getPageSize(tag);
+        const compactPages = !isFullView && uiOptions.previewField?.tag !== tag && items.combatRows
+            ? paginateCompactCombat(items)
+            : null;
 
         const page = isFullView ? 0 : (sectionPages[tag] ?? 0);
-        const totalPages = isFullView ? 1 : Math.ceil(items.length / localPageSize);
+        const totalPages = isFullView ? 1 : compactPages?.length ?? Math.ceil(items.length / localPageSize);
         const safePage = Math.min(page, Math.max(0, totalPages - 1));
         if (!isFullView) sectionPages[tag] = safePage;
 
-        const pageItems = isFullView ? items : items.slice(safePage * localPageSize, (safePage + 1) * localPageSize);
+        const pageItems = isFullView ? items : compactPages?.[safePage] ?? items.slice(safePage * localPageSize, (safePage + 1) * localPageSize);
         const bodyClass = `rt-section-body${renderType === 'ABILITIES' ? ' rt-abilities-body' : ''}`;
 
         const pagination = totalPages > 1 ? `
             <div class="rt-pagination">
-                <button class="rt-page-btn" data-tag="${tag}" data-dir="-1"${safePage === 0 ? ' disabled' : ''}>&#8249;</button>
+                <button class="rt-page-btn" data-tag="${tag}" data-dir="-1"${compactPages ? ` data-page="${safePage - 1}"` : ''}${safePage === 0 ? ' disabled' : ''}>&#8249;</button>
                 <span>${safePage + 1}&thinsp;/&thinsp;${totalPages}</span>
-                <button class="rt-page-btn" data-tag="${tag}" data-dir="1"${safePage >= totalPages - 1 ? ' disabled' : ''}>&#8250;</button>
+                <button class="rt-page-btn" data-tag="${tag}" data-dir="1"${compactPages ? ` data-page="${safePage + 1}"` : ''}${safePage >= totalPages - 1 ? ' disabled' : ''}>&#8250;</button>
             </div>` : '';
 
         // Don't show detach button if already in detached context (filterTag provided)
@@ -2969,7 +3039,8 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
             ${renderCreatePcCardButton()}
         ` : '';
 
-        const partyCompactBtn = tag === 'PARTY' ? `${renderProgressionSettingsButton('shared')}${renderPartyCompactButton(isPartyCompact)}` : '';
+        const partyCompactBtn = tag === 'PARTY' ? `${renderProgressionSettingsButton('shared')}${renderCompactButton(tag, isPartyCompact)}` : '';
+        const combatCompactBtn = tag === 'COMBAT' ? renderCompactButton(tag, isCombatCompact) : '';
 
         const fullViewBtn = NO_PAGINATE.has(renderType) ? '' : `
             <button class="rt-fullview-btn${isFullView ? ' active' : ''}" data-tag="${tag}" title="${isFullView ? 'Switch to Paged View' : 'Switch to Full List'}">
@@ -2996,7 +3067,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
             benchedPanelHtml = renderBenchedPartyPanel(blocks['BENCHED PARTY'], collapsed.has('BENCHED PARTY'), loadBenchedExpanded());
         }
 
-        const compactClass = isPartyCompact ? ' rt-party-compact' : '';
+        const compactClass = isPartyCompact ? ' rt-party-compact' : isCombatCompact ? ' rt-combat-compact' : '';
         const bodyHtml = `<div class="${bodyClass}"${catStyleAttr}>${pageItems.join('')}${pagination}${benchedPanelHtml}</div>`;
         if (uiOptions.bodyOnly) {
             return `<div class="rt-display-group-member${compactClass}" data-member-tag="${tag}">${bodyHtml}</div>`;
@@ -3009,6 +3080,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                     ${totalValueBadge}
                     ${personaFromCharBtn}
                     ${partyCompactBtn}
+                    ${filterTag ? '' : combatCompactBtn}
                     ${detachBtn}
                     ${fullViewBtn}
                     ${uiOptions.showCategorySettings === false ? '' : `<button class="rt-category-settings-btn" data-tag="${tag}" title="Category Rendering Options">
@@ -3018,6 +3090,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
                     <span class="rt-collapse-icon">${isCollapsed ? '&#9656;' : '&#9662;'}</span>
                 </div>
             </div>
+            ${filterTag && combatCompactBtn ? `<div class="rt-detached-combat-controls">${combatCompactBtn}</div>` : ''}
             ${bodyHtml}
         </div>`;
     }
@@ -3043,7 +3116,7 @@ function formatValueToCurrency(totalCp, detectedCurrency) {
         )).join('');
         if (!memberBodies) return '';
 
-        const partyCompactBtn = tags.includes('PARTY') ? renderPartyCompactButton(loadPartyCompact()) : '';
+        const partyCompactBtn = tags.includes('PARTY') ? renderCompactButton('PARTY', loadPartyCompact()) : '';
 
         return `<div class="rt-section-card rt-display-group-card${isCollapsed ? ' rt-collapsed' : ''}" data-tag="${key}" data-display-group-id="${escapeHtml(group.id)}">
             <div class="rt-section-header" data-tag="${key}">
@@ -3233,20 +3306,17 @@ function renderBenchedPartyPanel(benchedContent, isPanelCollapsed, expandedNames
 export function renderTabModeView(memo, sectionPages, questsCtx = null) {
     if (isOnboardingMemo(memo)) return renderMemoAsCards(memo, null, sectionPages);
 
-    const blocks = ensurePartyShellForBenchedRoster(parseMemoBlocks(memo));
+    const blocks = ensurePartyShellForBenchedRoster(parseTrackerDisplayBlocks(memo));
     if (Object.keys(blocks).length === 0) {
         return `<div class="rt-empty">No structured blocks found.<br><small>Switch to Raw view to inspect the memo.</small></div>`;
     }
 
     const s = readRendererConfiguration(['blockOrder', 'displayGroups', 'displayGroupsEnabled', 'displayGroupsShowGaps', 'customFields']);
     const order = stripBenchedPartyTag(s.blockOrder || BLOCK_ORDER);
-    let sorted = [
+    const sorted = [
         ...order.filter(k => blocks[k] !== undefined),
         ...stripBenchedPartyTag(Object.keys(blocks).filter(k => !order.includes(k))).sort()
     ];
-    if (blocks.CHARACTER && parseXpProgression(blocks.XP ?? '')) {
-        sorted = sorted.filter(tag => tag !== 'XP');
-    }
 
     const collapsed = loadCollapsed();
     const detached = loadDetached();
@@ -3296,7 +3366,7 @@ export function renderTabModeView(memo, sectionPages, questsCtx = null) {
             return count > 0 ? `<span class="rt-tab-badge">${count}</span>` : '';
         }
         if (blocks[tag] === undefined) return '';
-        const items = blockToItems(tag, blocks[tag], null, { playerXpBlock: blocks.XP });
+        const items = blockToItems(tag, blocks[tag]);
         const count = Array.isArray(items) ? items.length : 0;
         let badges = count > 0 ? `<span class="rt-tab-badge">${count}</span>` : '';
         // PARTY's tab carries a secondary badge for its folded-in benched sub-panel count.
@@ -3331,21 +3401,6 @@ export function renderTabModeView(memo, sectionPages, questsCtx = null) {
         ${tabStripHtml}
         <div class="rt-tabmode-content" data-active-tag="${activeTag}">${contentHtml}</div>
     </div>`;
-}
-
-/**
- * Render only the memo-backed XP row for the persistent bottom-of-panel bar.
- * Keeping this sourced from blockToItems means it shares parsing, recoloring,
- * percentage labels, and animation data attributes with the normal XP module.
- * @param {string} memo
- * @returns {string}
- */
-export function renderBottomXpBar(memo) {
-    if (!memo || !memo.trim()) return '';
-    const blocks = parseMemoBlocks(memo);
-    if (blocks.XP === undefined) return '';
-    const xpRow = blockToItems('XP', blocks.XP).find(item => item.includes('class="rt-xp-row"'));
-    return xpRow ? `<div class="rt-bottom-xp-content">${xpRow}</div>` : '';
 }
 
 // ── Quest Log Renderer ─────────────────────────────────────────────────────

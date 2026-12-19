@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { MultihogStateError } from './errors.js';
 import { cleanToolCallMessage } from '../../public/scripts/extensions/multihog/memo-processor.js';
 import { LEVEL_UP_CHOICE_STEPS, LEVEL_UP_SECTION_TAGS, formatXpBlockLine } from '../../public/scripts/multihog/level-up-contract.js';
+import { foldLegacyPlayerXp } from '../../public/scripts/multihog/player-xp.js';
 import { guidance, guidanceText } from '../../public/scripts/multihog/progression-guidance.js';
 import { formatXpTablePromptBlock, getNextLevelXp } from '../../public/scripts/multihog/xp-progression.js';
 
@@ -160,15 +161,17 @@ function advancementMessages({ actor, memo, playstyle, docs, mode, pending, inte
             'You are responsible for designing level-up features and upgrades. Respect explicit progression rules and supplied options. When the scenario or character is actually D&D, draw from D&D features appropriate to the edition, class and level. Shared stats alone do not establish D&D. For other settings create balanced custom features tailored to the character, recent play and new level. If unsure or no list is provided, improvise a fitting option set.',
             'Whenever asking for a feature choice, immediately offer several distinct named features as selectable <choices><button> options with concrete effects, numbers, uses and limits as applicable. Never substitute a menu or require the player to design the feature. If asked to show available features, present the options and keep the decision open. A selection by name is sufficient to accept the offered mechanics. Preserve them in appliedChoiceSummary.',
         ].join(' '),
-        'Return JSON matching the schema. For updatedMemoSections return changed section bodies without wrappers and empty strings for unchanged sections. Update level and threshold in place. Only update XP section for player.',
+        'Return JSON matching the schema. For updatedMemoSections return changed section bodies without wrappers and empty strings for unchanged sections. Update level and threshold in place on the selected character or companion sheet.',
         !actor.player && `For this companion return only their complete updated sheet in "${actor.benched ? 'BENCHED PARTY' : 'PARTY'}". Preserve their heading and use this exact progression line: ${formatXpBlockLine({
             level: actor.reverse ? actor.previousLevel : actor.newLevel, currentXp: actor.currentXp, xpThreshold: actor.nextThreshold,
         })}.`,
         intent.kind === 'level-up' && 'Include a concise summaryMarkdown and precomputedGains. When requiresChoice is true, keep sections empty and supply choicePrompt with <choices><button> and an emoji for each editable option.',
         'When adding a feat to a conventional sheet use Feats: Feat_Name (Effect). NEVER mix feats into `Traits:` or `Gear:`. Respect existing custom syntax.',
         formatXpTablePromptBlock(),
-        actor.player && formatXpBlockLine({ level: actor.reverse ? actor.previousLevel : actor.newLevel,
-            currentXp: actor.currentXp, xpThreshold: getNextLevelXp(actor.reverse ? actor.previousLevel : actor.newLevel) }),
+        actor.player && `Use this exact progression line below the player’s HP header in [CHARACTER]: ${formatXpBlockLine({
+            level: actor.reverse ? actor.previousLevel : actor.newLevel, currentXp: actor.currentXp,
+            xpThreshold: getNextLevelXp(actor.reverse ? actor.previousLevel : actor.newLevel),
+        })}.`,
         guidanceText(docs),
     ].filter(Boolean).join('\n\n') }, { role: 'user', content: [
         'Actor and suggested changes: ' + JSON.stringify(actor),
@@ -201,7 +204,7 @@ export function buildLevelUpPayload(intent, _values, _main, { database, scope = 
         fail('No matching pending level-up exists for this campaign.', 'PENDING_LEVEL_UP_REQUIRED', 409);
     }
     const messages = advancementMessages({ actor: { ...actor, label: trackerValue.memoActorBindings?.[key]?.label || actor.label },
-        memo: trackerValue.currentMemo, playstyle: buildCompactPlaystyleSummary(database, chatId), docs, mode,
+        memo: foldLegacyPlayerXp(trackerValue.currentMemo), playstyle: buildCompactPlaystyleSummary(database, chatId), docs, mode,
         pending: (intent.regenerate || intent.kind === 'level-up-resolve') && pending, intent });
     inputRevisions.tracker = components.tracker?.revision ?? 0;
     inputRevisions.levelUpDocs = checksum(docs.map(doc => ({ id: doc.id, scope: doc.scope, title: doc.title, updatedAt: doc.updatedAt })));

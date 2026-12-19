@@ -292,11 +292,6 @@ body.rt-theme-light-active #rpg_tracker_light_brightness_row {
 /* --------------------------------------------------------------------------
  * 7. 底部经验条
  * ------------------------------------------------------------------------ */
-.rpg-tracker-panel.rt-theme-light .rt-bottom-xp-bar {
-    background: var(--rt-light-subtle);
-    border-top: 1px solid var(--rt-light-line);
-}
-
 .rpg-tracker-panel.rt-theme-light .rt-xp-label {
     color: var(--rt-text);
     text-shadow: none;
@@ -550,8 +545,7 @@ body.rt-theme-light-active #rpg_tracker_light_brightness_row {
 .rpg-tracker-panel.rt-theme-light .rt-immersion-npc-thumb,
 .rpg-tracker-panel.rt-theme-light .rt-charpicker-avatar,
 .rpg-tracker-panel.rt-theme-light .rt-slot,
-.rpg-tracker-panel.rt-theme-light .rt-weight-bar-wrap,
-.rpg-tracker-panel.rt-theme-light .rt-bottom-xp-content .rt-xp-bar-wrap {
+.rpg-tracker-panel.rt-theme-light .rt-weight-bar-wrap {
     background: #f1f3f5;
 }
 

@@ -1,5 +1,5 @@
 import { MultihogStateError } from './errors.js';
-import { BLOCK_ORDER, DEFAULT_STOCK_PROMPTS } from '../../public/scripts/extensions/multihog/constants.js';
+import { RESERVED_TRACKER_TAGS, DEFAULT_STOCK_PROMPTS } from '../../public/scripts/extensions/multihog/constants.js';
 import { resolveCatalogSettings } from '../../public/scripts/multihog/managed-main.js';
 import { buildCustomFieldGenerationPayload } from './custom-field-generation.js';
 
@@ -19,7 +19,7 @@ export function validateModuleEditIntent(intent) {
             throw invalid('Stock module targets must be known factory prompt keys with bounded draft text.');
         }
     } else {
-        if (!/^[A-Z0-9_]{1,64}$/.test(intent.target) || BLOCK_ORDER.includes(intent.target)) throw invalid('A non-stock custom module tag is required.');
+        if (!/^[A-Z0-9_]{1,64}$/.test(intent.target) || RESERVED_TRACKER_TAGS.includes(intent.target)) throw invalid('A non-stock custom module tag is required.');
         if (intent.draft !== undefined && (!intent.draft || typeof intent.draft !== 'object' || Array.isArray(intent.draft)
             || Object.keys(intent.draft).some(key => !fieldKeys.includes(key))
             || Object.entries(intent.draft).some(([key, value]) => typeof value !== 'string' || value.length > limits[key])

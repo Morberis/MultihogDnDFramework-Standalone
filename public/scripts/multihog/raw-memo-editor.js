@@ -2,6 +2,7 @@ import { generateUuid } from './uuid.js';
 import { getChatIdentity, getChatViewSignal } from '../chat-state-client.js';
 import { readStateComponent, commitCampaignValues, registerStateSaveDrain } from '../extensions/multihog/src/state/sqlite-state-store.js';
 import { reconcileTrackerMemo } from '../extensions/multihog/memo-processor.js';
+import { foldLegacyPlayerXp } from './player-xp.js';
 
 /** One bounded draft, one inspected tracker revision, no mutable settings projection. */
 export function createRawMemoEditor({ identity = getChatIdentity, signal = getChatViewSignal, read = readStateComponent,
@@ -30,7 +31,7 @@ export function createRawMemoEditor({ identity = getChatIdentity, signal = getCh
                 assertCurrent();
                 if (!pending) {
                     const source = staged; staged = null;
-                    const result = reconcileTrackerMemo(source, view.value.quests || [], policy);
+                    const result = reconcileTrackerMemo(foldLegacyPlayerXp(source), view.value.quests || [], policy);
                     pending = { source, values: { currentMemo: result.memo, quests: result.quests },
                         options: { chatId: target.chatId, component: 'tracker', expectedRevision: view.revision, mutationId: mutationId() } };
                 }

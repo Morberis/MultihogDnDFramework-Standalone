@@ -1,6 +1,6 @@
 import { jsonSyntaxHint } from '../../public/scripts/extensions/multihog/model-json-error.js';
 import { MultihogStateError } from './errors.js';
-import { BLOCK_ORDER, DEFAULT_STOCK_PROMPTS, resolveTimePromptKey } from '../../public/scripts/extensions/multihog/constants.js';
+import { BLOCK_ORDER, DEFAULT_STOCK_PROMPTS, RESERVED_TRACKER_TAGS, resolveTimePromptKey } from '../../public/scripts/extensions/multihog/constants.js';
 import { resolveCatalogSettings } from '../../public/scripts/multihog/managed-main.js';
 import { MARKER_TYPE_MAP, MARKER_TOKEN_RE, getMarkerLibraryKeys } from '../../public/scripts/multihog/rendering-markers.js';
 
@@ -17,7 +17,7 @@ export function validateCustomFieldIntent(intent) {
 }
 
 export function customFieldTags(settings) {
-    return [...new Set([...BLOCK_ORDER, ...(settings.customFields || []).map(field => String(field.tag || '').toUpperCase())])];
+    return [...new Set([...RESERVED_TRACKER_TAGS, ...(settings.customFields || []).map(field => String(field.tag || '').toUpperCase())])];
 }
 
 /** Only committed configuration and the authoritative Main slot become model context. */

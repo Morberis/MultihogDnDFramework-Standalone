@@ -13,7 +13,7 @@ import { renderRuntimeStatus } from '../../multihog/runtime-status.js';
 import { bindRuntimePower } from '../../multihog/runtime-power.js';
 import { setPanelContentMode } from "../../multihog/panel-content-mode.js";
 
-import { EXAMPLES, COLOR_EXAMPLES, BLOCK_ORDER } from "./constants.js";
+import { EXAMPLES, COLOR_EXAMPLES, RESERVED_TRACKER_TAGS } from "./constants.js";
 import { DEFAULT_MODULES, MODULE_BOOK_CATEGORY, normalizeStockPromptOverrides, getNpcRelationshipMax, clampRelationshipValue, relationshipBarPct, applyRelTierBadgeElement, sanitizeRouterState, DEFAULT_NPC_SECTIONS, DEFAULT_PC_SECTIONS, clearExtensionLocalStorageUiState } from "./state-manager.js";
 import { refreshManagedMain } from '../../multihog/main-prompt-runtime.js';
 
@@ -224,7 +224,7 @@ function onNativeConfigurationSaved({ keys = [] } = {}) {
     }
     if (keys.some(key => PORTRAIT_PROMPT_FIELDS.includes(key))) refreshPortraitPromptLibrary();
     if (keys.includes('dayNightCycleEnabled')) refreshDayNightCycleFromCurrentMemo();
-    if (keys.some(key => ['xpBarAtBottom', 'panelLayoutMode', 'inventoryWorthMode', 'showTotalInventoryValue', 'narrativePacing', 'customSysprompt', 'animateAllCustomBarChanges', 'animateHpBarChanges'].includes(key))) refreshRenderedView();
+    if (keys.some(key => ['panelLayoutMode', 'inventoryWorthMode', 'showTotalInventoryValue', 'narrativePacing', 'customSysprompt', 'animateAllCustomBarChanges', 'animateHpBarChanges'].includes(key))) refreshRenderedView();
     if (keys.includes('chatLinkEnabled')) {
         const enabled = readStateComponent('global-config', { fields: ['chatLinkEnabled'] }).value.chatLinkEnabled;
         toastr[enabled ? 'success' : 'info'](enabled ? 'Chat Link behavior enabled.' : 'Chat Link behavior paused. Campaign data remains attached to this chat.', 'RPG Tracker');
@@ -1115,7 +1115,7 @@ export const multihogReady = (async function init() {
             let newTag = 'NEW_FIELD';
             let counter = 1;
             const catalog = readStateComponent('global-config', { fields: ['trackerModuleDatabase'] }).value.trackerModuleDatabase;
-            const isTagTaken = (tag) => BLOCK_ORDER.includes(tag) || catalog.some(f => f.tag.toUpperCase() === tag);
+            const isTagTaken = (tag) => RESERVED_TRACKER_TAGS.includes(tag) || catalog.some(f => f.tag.toUpperCase() === tag);
 
             while (isTagTaken(counter === 1 ? newTag : `${newTag}_${counter}`)) {
                 counter++;

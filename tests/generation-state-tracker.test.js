@@ -597,31 +597,30 @@ describe('server-owned State Tracker execution', () => {
 
     test.each([
         { mode: 'direct', priorXp: '', expectedXp: 'Level: 4 | XP: 0/3,000' },
-        { mode: 'direct', priorXp: 'Level: 3 | XP: 2,700/6,500', expectedXp: 'Level: 4 | XP: 0/3,000' },
+        { mode: 'direct', priorXp: 'Level: 3 | XP: 2,700/6,500', expectedXp: 'Level: 4 | XP: 0/3,000', legacyInput: true },
         { mode: 'update', priorXp: 'Level: 3 | XP: 2,700/6,500', expectedXp: 'Level: 3 | XP: 2,700/6,500' },
         { mode: 'audit', priorXp: 'Level: 3 | XP: 2,700/6,500', expectedXp: 'Level: 3 | XP: 2,700/6,500' },
-    ])('applies the player XP policy for $mode with prior XP "$priorXp"', async ({ mode, priorXp, expectedXp }) => {
-        const xpBlock = value => `[XP]\n${value}\n[/XP]`;
+    ])('applies the player XP policy for $mode with prior XP "$priorXp"', async ({ mode, priorXp, expectedXp, legacyInput }) => {
         const tracker = () => multihog.getComponent('campaign', chat.chatId, 'tracker');
-        if (priorXp) {
-            multihog.commitComponent({ scope: 'campaign', scopeId: chat.chatId, component: 'tracker',
-                expectedRevision: tracker().revision, mutationId: 'seed-xp',
-                operations: [{ type: 'set', path: 'currentMemo', value: `${tracker().value.currentMemo}\n\n${xpBlock(priorXp)}` }],
-            });
-        }
+        const sheet = `[CHARACTER]\nAster: 12/12 HP\n${priorXp ? priorXp + '\n' : ''}Status: Healthy\n[/CHARACTER]`;
+        multihog.commitComponent({ scope: 'campaign', scopeId: chat.chatId, component: 'tracker',
+            expectedRevision: tracker().revision, mutationId: 'seed-xp',
+            operations: [{ type: 'set', path: 'currentMemo', value: `${tracker().value.currentMemo}\n\n${sheet}` }],
+        });
         const options = mode === 'direct' ? { mode, instruction: 'Set my level to 4 and XP to 0/3,000.' } : { mode };
         const queued = chats.queueTrackerTask(manualRequest(options));
         const capture = {};
+        const tag = legacyInput ? 'XP' : 'CHARACTER';
         const worker = new GenerationCoordinator(multihog, { chats, lore, directories, readSecret,
-            provider: scriptedProvider([{ type: 'delta', text: xpBlock('Level: 4 | XP: 0/3,000') }], capture) });
+            provider: scriptedProvider([{ type: 'delta', text: `[${tag}]\nLevel: 4 | XP: 0/3,000\n[/${tag}]` }], capture) });
         await worker.waitForIdle();
         const system = capture.last.messages[0].content;
-        expect(system.includes('add or revise the player [XP] block')).toBe(mode === 'direct');
+        expect(system.includes('add or revise the progression line in [CHARACTER]')).toBe(mode === 'direct');
         expect(system.includes(formatXpTablePromptBlock())).toBe(mode === 'direct');
         expect(system.includes('Level: 5 | XP: 6,500/14,000')).toBe(mode === 'direct');
         expect(multihog.getGenerationRun(queued.runId).status).toBe('finalized');
-        expect(tracker().value.currentMemo.match(/\[XP\]/g)).toHaveLength(1);
-        expect(tracker().value.currentMemo).toContain(xpBlock(expectedXp));
+        expect(tracker().value.currentMemo).not.toContain('[XP]');
+        expect(tracker().value.currentMemo).toContain(`[CHARACTER]\nAster: 12/12 HP\n${expectedXp}\nStatus: Healthy\n[/CHARACTER]`);
         expect(tracker().value.progressionQueue || []).toEqual([]);
     });
 

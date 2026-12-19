@@ -119,10 +119,6 @@ export function buildDefaultSettings() {
 
         dayNightCycleEnabled: false,
 
-        /** Pin XP above the State Tracker footer instead of rendering its module card. */
-
-        xpBarAtBottom: true,
-
         /** Optional State Tracker panel backdrop (data URL or https URL). */
 
         panelBgImage: '',
@@ -443,7 +439,6 @@ You may be asked to use Markers: ((PLS)), ((B)), ((XB)), ((BDG)), ((HGT)). These
 
             time: true,
 
-            xp: true,
 
             quests: true,
 
@@ -531,7 +526,7 @@ You may be asked to use Markers: ((PLS)), ((B)), ((XB)), ((BDG)), ((HGT)). These
 
         fullViewSections: [],
 
-        blockOrder: ['COMBAT', 'CHARACTER', 'PARTY', 'INVENTORY', 'ABILITIES', 'SPELLS', 'XP', 'TIME'],
+        blockOrder: ['COMBAT', 'CHARACTER', 'PARTY', 'INVENTORY', 'ABILITIES', 'SPELLS', 'TIME'],
 
         legacyDiceNaming: false,
 

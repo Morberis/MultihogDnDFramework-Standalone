@@ -216,12 +216,14 @@ describe('server-owned Level-Up Agent pipeline', () => {
     test('only final Narrator awards queue levels and the tracker cannot duplicate them', async () => {
         const result = await finalizeTrackerTurn(
             '[XP]Level: 1 | XP: 0/300[/XP]\n[CHARACTER]Alden: 20/20 HP[/CHARACTER]\n[PARTY]Lyra: 10/10 HP\nLevel: 1 | XP: 0/300[/PARTY]',
-            '[XP]Level: 9 | XP: 48000/64000[/XP]',
+            '[CHARACTER]Alden: 19/20 HP\nLevel: 9 | XP: 48000/64000[/CHARACTER]',
             'First [XP:PARTY:300|Door] then [XP:PARTY:600|Vault]',
         );
         expect(result.jobs.find(j => j.kind === 'state-tracker').output.levelUp).toBe(true);
         const { value } = multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER);
         expect(value.currentMemo.match(/XP: 900/g)).toHaveLength(2);
+        expect(value.currentMemo).toContain('Alden: 19/20 HP\nLevel: 1 | XP: 900/300');
+        expect(value.currentMemo).not.toContain('[XP]');
         expect(value.progressionQueue.map(item => item.newLevel)).toEqual([2, 3, 2, 3]);
         expect(new Set(value.progressionQueue.map(item => item.actorId)).size).toBe(2);
     });
@@ -271,8 +273,8 @@ describe('server-owned Level-Up Agent pipeline', () => {
             narration,
         );
         const tracker = multihog.getComponent('campaign', chat.chatId, 'tracker').value;
-        expect(tracker.currentMemo).toContain('[XP]Total: 6550 / 14,000 XP (Level 5)[/XP]');
-        expect(tracker.currentMemo).toContain(`[CHARACTER]${heading} (Necromancer): 32/32 HP[/CHARACTER]`);
+        expect(tracker.currentMemo).toContain(`[CHARACTER]\n${heading} (Necromancer): 32/32 HP\nLevel: 5 | XP: 6,550/14,000\n[/CHARACTER]`);
+        expect(tracker.currentMemo).not.toContain('[XP]');
         expect(chats.getChat(chat.chatId).messages.at(-1).mes).toBe(narration);
     });
 

@@ -51,11 +51,11 @@ test('party and bench coupling is atomic and returning to factory values stays s
 });
 test('movement uses immutable custom IDs and stays in its activation pool', () => {
     const id = createCustom();
-    state.commitTrackerModuleIntent(request({ type: 'enabled', tag: 'XP', enabled: false }));
+    state.commitTrackerModuleIntent(request({ type: 'enabled', tag: 'TIME', enabled: false }));
     state.commitTrackerModuleIntent(request({ type: 'move', target: { kind: 'custom', id }, direction: 'up' }));
     const view = state.inspectTrackerModules({ chatId: chat.chatId }).settings;
     expect(view.fullOrder.indexOf('COURAGE')).toBeLessThan(view.fullOrder.indexOf('QUESTS'));
-    expect(view.fullOrder.indexOf('XP')).toBe(BLOCK_ORDER.indexOf('XP'));
+    expect(view.fullOrder.indexOf('TIME')).toBe(BLOCK_ORDER.indexOf('TIME'));
     expect(view.customFields.find(row => row.id === id).tag).toBe('COURAGE');
 });
 test('display-group movement retains hidden quest positions and global group definitions', () => {
@@ -64,7 +64,8 @@ test('display-group movement retains hidden quest positions and global group def
     const before = state.getComponent('global', 'current', 'global-config');
     state.commitTrackerModuleIntent(request({ type: 'move-group', groupId: 'group-id', direction: 'up' }));
     const view = state.inspectTrackerModules({ chatId: chat.chatId }); expect(view.settings.fullOrder[1]).toBe('QUESTS');
-    expect(view.settings.blockOrder.indexOf('XP')).toBeLessThan(view.settings.blockOrder.indexOf('SPELLS'));
+    expect(view.settings.blockOrder.indexOf('TIME')).toBeLessThan(view.settings.blockOrder.indexOf('SPELLS'));
+    expect(view.settings.fullOrder).not.toContain('XP');
     expect(state.getComponent('global', 'current', 'global-config')).toEqual(before);
 });
 test('time reset resolves the captured scheduler policy and deletes only that override', () => {

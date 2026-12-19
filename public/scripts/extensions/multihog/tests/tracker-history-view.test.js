@@ -49,7 +49,7 @@ it('reads only the owning memo/history fields, adding explicit layout and quest 
     const raw = readTrackerDisplayState({ read, history, identity }); expect(raw.tracker.currentMemo).toBe('Acknowledged');
     expect(read.mock.calls).toEqual([['tracker', { chatId: 'A', fields: ['currentMemo', 'lastDelta'] }]]);
     read.mockClear(); const cards = readTrackerDisplayState({ read, history, identity, layout: true });
-    expect(cards.config).toEqual({ xpBarAtBottom: true, panelLayoutMode: 'tabs', syspromptModules: { quests: false } });
+    expect(cards.config).toEqual({ panelLayoutMode: 'tabs', syspromptModules: { quests: false } });
     expect(read.mock.calls.map(([component]) => component)).toEqual(['tracker', 'campaign-config', 'global-config']);
     expect(() => readTrackerDisplayState({ read, history: () => ({ chatId: 'Foreign' }), identity })).toThrow('campaign changed');
 });

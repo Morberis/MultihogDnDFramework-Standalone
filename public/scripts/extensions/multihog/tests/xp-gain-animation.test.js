@@ -68,13 +68,14 @@ describe('XP gain animation', () => {
 
         expect(renderer).toContain('data-xp-current="${cur}"');
         expect(renderer.match(/data-xp-current="\$\{cur\}"/g)).toHaveLength(3);
+        expect(renderer).toContain('class="rt-xp-row rt-unit-frame-xp"');
         expect(renderer).toContain('class="rt-xp-current"');
         expect(index).toContain('captureXpGainAnimationState(xpAnimationHost, xpAnimationContext)');
         expect(index).toContain('playXpGainAnimation(xpAnimationHost, capturedXp, xpAnimationContext)');
         expect(index).toContain('const xpAnimationHost = el;');
-        expect(styles).toContain('.rt-bottom-xp-content .rt-xp-gain-floater');
-        expect(styles).toContain('@keyframes rt-xp-bottom-gain-fade');
-        expect(styles).toContain('#rt-bottom-xp-bar .rt-xp-bar-wrap[data-recolor-id]');
+        expect(styles).toContain('.rt-unit-frame-xp.rt-xp-gain-active');
+        expect(styles).toContain('.rt-xp-gain-floater.rt-xp-gain-trickling');
+        expect(styles).not.toContain('rt-bottom-xp');
         expect(styles).toContain('color: #3399ff;');
         expect(styles).toContain('0 0 7px rgba(0, 112, 221, 0.65)');
         expect(styles).toContain('var(--rt-xp-trickle-duration, 2640ms)');

@@ -13,7 +13,7 @@ import { openAdventureCompanion } from '../../../adventure-companion.js';
 import { openSystemPromptControlRoom } from '../../../game-systems.js';
 import { showPortraitSettingsMenu } from '../../../../../multihog/visual-settings-dialogs.js';
 import { buildCombatAndSkillScalingHint, buildOnboardingActiveBlocks, buildOnboardingTimeHint, buildOnboardingXpHint, buildStartingGearHint } from '../../../constants.js';
-import { blockToItems, getPageSize, loadBenchedExpanded, loadCollapsed, loadPartyCompact, parseMemoBlocks, saveActiveTab, saveBenchedExpanded, saveCollapsed, savePartyCompact } from '../../../renderer.js';
+import { blockToItems, getPageSize, loadBenchedExpanded, loadCollapsed, loadCombatCompact, loadPartyCompact, parseMemoBlocks, saveActiveTab, saveBenchedExpanded, saveCollapsed, saveCombatCompact, savePartyCompact } from '../../../renderer.js';
 import { loadDetached, saveDetached } from '../../../../../multihog/detached-panel-state.js';
 import { getCharacterCreationConnectionSettings } from '../../../character-creation-connection.js';
 import { handleRecolor } from '../../../theme-manager.js';
@@ -380,17 +380,17 @@ export function bindRenderedCardEvents(el, memo, isDetachedContext = false, onRe
             const selectedNameInstruction = ` The character's name MUST be "${selectedName}" exactly.`;
             // Gate optional blocks on enabled modules
             const _mods = creation.modules || {};
-            const _hasXp        = !!_mods['xp'];
+            const _hasXp        = !!_mods.character && _mods.xp !== false;
             const _hasTime      = !!_mods['time'];
             const _hasInventory = !!_mods['inventory'];
             const _hasAbilities = !!_mods['abilities'];
             const _hasSpells    = !!_mods['spells'];
 
             const levelPrefix = noLevel
-                ? `LEVEL SYSTEM: This character creation system does not use numeric character levels. Do NOT invent, assign, or output a level number, an [XP] block, or any D&D-style level indicator — balance the character using the setting's own internal logic instead.`
+                ? `LEVEL SYSTEM: This character creation system does not use numeric character levels. Do NOT invent, assign, or output a level number, a progression line, or any D&D-style level indicator — balance the character using the setting's own internal logic instead.`
                 : _hasXp
                     ? `STARTING LEVEL: ${level} (mandatory — the character MUST be exactly Level ${level}).`
-                    : `STARTING LEVEL: ${level} (mandatory — the character MUST be exactly Level ${level}; scale/adjust HP, stats, saves, capabilities, and gear (everything a character of that level might have) to Level ${level} accordingly, but do NOT output an [XP] block as it is disabled).`;
+                    : `STARTING LEVEL: ${level} (mandatory — the character MUST be exactly Level ${level}; scale/adjust HP, stats, saves, capabilities, and gear (everything a character of that level might have) to Level ${level} accordingly, but do NOT output a progression line in [CHARACTER]).`;
 
             const xpHint = (_hasXp && !noLevel) ? buildOnboardingXpHint(level) : '';
             const TIME_FORMAT_HINT = _hasTime ? buildOnboardingTimeHint(startDateVal, creation.initialTime || '08:00 AM') : '';
@@ -610,8 +610,13 @@ export function bindRenderedCardEvents(el, memo, isDetachedContext = false, onRe
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
             const tag = btn.dataset.tag;
+            if (!tag || btn.disabled) return;
+            if (btn.dataset.page !== undefined) {
+                _sectionPages[tag] = Number(btn.dataset.page);
+                refresh();
+                return;
+            }
             const dir = parseInt(btn.dataset.dir);
-            if (!tag) return;
             const curBlocks = parseMemoBlocks(memo);
             const items = blockToItems(tag, curBlocks[tag] ?? '');
 
@@ -644,6 +649,15 @@ export function bindRenderedCardEvents(el, memo, isDetachedContext = false, onRe
             e.preventDefault();
             savePartyCompact(!loadPartyCompact());
             refresh();
+        });
+    });
+
+    el.querySelectorAll('.rt-combat-compact-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            saveCombatCompact(!loadCombatCompact());
+            refresh();
+            el.querySelector('.rt-combat-compact-btn')?.focus();
         });
     });
 

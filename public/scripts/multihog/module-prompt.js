@@ -1,5 +1,5 @@
 import { normalizeCalendarDates } from './calendar-date.js';
-import { DEFAULT_STOCK_PROMPTS, PARTY_PROGRESSION_PROMPT_RULE, resolveCombatPrompt, resolveTimePromptKey } from '../extensions/multihog/constants.js';
+import { CHARACTER_PROGRESSION_PROMPT_RULE, DEFAULT_STOCK_PROMPTS, PARTY_PROGRESSION_PROMPT_RULE, resolveCombatPrompt, resolveTimePromptKey } from '../extensions/multihog/constants.js';
 import { formatXpTablePromptBlock } from './xp-progression.js';
 
 const DEFEATED_COMBATANTS_PROMPT_RULE = '- DEFEATED COMBATANTS: Mark defeated enemies as Status: Defeated. Do not omit them from the memo.';
@@ -13,7 +13,7 @@ export function buildModulesInstructionText(settings) {
     modulesText += '### CORE MODULES\n';
     for (const [key, prompt] of Object.entries(promptsMap)) {
         // Never emit helper prompts as their own modules
-        if (key === 'time_24h' || key === 'time_ddmmyy' || key === 'time_ddmmyy_24h') continue;
+        if (key === 'xp' || key === 'time_24h' || key === 'time_ddmmyy' || key === 'time_ddmmyy_24h') continue;
 
         if (key === 'quests' && settings.syspromptModules?.quests === false) continue;
         if (settings.modules[key]) {
@@ -22,6 +22,7 @@ export function buildModulesInstructionText(settings) {
                 if (/Infer benching\/reunion from the narrative/i.test(p)) p = DEFAULT_STOCK_PROMPTS[key];
                 p = p.replace(/^(?:Bench ETAs:|The ETA must always be|ETA \[BENCH\] example:).*$/gim, '').trim();
             }
+            if (key === 'character' && settings.modules.xp !== false) p += '\n' + CHARACTER_PROGRESSION_PROMPT_RULE;
             if (key === 'party') {
                 p = p.replace(/^\[PARTY\] is the active roster.*output \[BENCH\] only.*$/gim,
                     '[PARTY] is the active roster. The server records temporary departures before the State Tracker runs.');
@@ -83,7 +84,7 @@ export function buildModulesInstructionText(settings) {
         modulesText += `\n### CAMPAIGN TIMING RULES\n- The campaign starting date is ${normalizeCalendarDates(settings.initialDate)}. Ensure the very first [TIME] block and all early timeline entries align with this starting anchor.\n`;
     }
 
-    const enabledCustomFields = (settings.customFields || []).filter(f => f.enabled && f.tag);
+    const enabledCustomFields = (settings.customFields || []).filter(f => f.enabled && f.tag && f.tag.toUpperCase() !== 'XP');
     if (enabledCustomFields.length > 0) {
         modulesText += '\n### CUSTOM MODULES\n';
         enabledCustomFields.forEach(f => {

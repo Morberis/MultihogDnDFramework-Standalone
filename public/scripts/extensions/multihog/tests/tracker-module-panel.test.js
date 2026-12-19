@@ -58,7 +58,7 @@ it('uncertain module actions retry exactly and reject different pending intent',
     const f = fixture(); f.write.mockRejectedValueOnce(new Error('lost module acknowledgement'));
     const panel = await createTrackerModulePanel(f.options), operation = { type: 'reset', tag: 'TIME' };
     await expect(panel.submit(operation)).rejects.toThrow('lost module');
-    await expect(panel.submit({ type: 'reset', tag: 'XP' })).rejects.toThrow('original pending');
+    await expect(panel.submit({ type: 'reset', tag: 'CHARACTER' })).rejects.toThrow('original pending');
     await panel.submit(operation); expect(f.write.mock.calls[1]).toEqual(f.write.mock.calls[0]);
 });
 it('navigation and overlap cannot redirect a submitted module action', async () => {

@@ -74,10 +74,10 @@ export function composeManualTrackerPlan(database, chatId, options) {
             .replace('{{modulesText}}', modules);
     if (options.mode === 'direct') {
         system += '\n\n' + [
-            'When creating a player character through Direct Prompt, include an [XP] block formatted as `Level: X | XP: current/next`.',
+            'When creating a player character with numeric levels through Direct Prompt, put a progression line immediately below its HP header in [CHARACTER], formatted as `Level: X | XP: current/next`.',
             'Use the 5e cumulative XP table below for any missing values. Use the starting level’s XP as the default current total and the following level’s XP as the default threshold. At level 20, use the level 20 value as the threshold.',
             'For example, a new level 5 character with no XP values specified starts at `Level: 5 | XP: 6,500/14,000`.',
-            'Preserve any level, XP total, or threshold explicitly supplied by the user. For other Direct Prompt edits, add or revise the player [XP] block only when the user explicitly requests it.',
+            'Preserve any level, XP total, or threshold explicitly supplied by the user. For other Direct Prompt edits, add or revise the progression line in [CHARACTER] only when the user explicitly requests it.',
             formatXpTablePromptBlock(),
         ].join('\n');
     }

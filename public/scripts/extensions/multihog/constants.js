@@ -50,6 +50,8 @@ const NPC_TIER_BANDS = `- TIER BANDS for new enemies and non-party allies, inclu
   Legendary (world threat): HP 150–500+ | AC 19–22 | Attack +16–20+ | Spell DC 28–33+ | Saves by role, using Boss as a baseline
 - Assign Fort/Ref/Will by role. Minions have flat saves, soldiers one strong save, elites two. Give bosses thematic strengths and weaknesses. Use the Attack band for Spell Atk and limit spell levels and slots to tier.`;
 
+export const CHARACTER_PROGRESSION_PROMPT_RULE = 'PLAYER PROGRESSION: In [CHARACTER], put `Level: N | XP: current/next` immediately below the player’s HP header. Preserve established progression when re-emitting the sheet. Use cumulative XP for a new character with numeric levels, and omit the line for systems without levels. Leave turn XP awards and advancement to the framework.';
+
 export const PARTY_PROGRESSION_PROMPT_RULE = 'PARTY PROGRESSION: Put `Level: N | XP: current/next` immediately below each member’s HP header. Use cumulative XP and the next threshold from PARTY_XP_TABLE. Preserve each established progression line verbatim when re-emitting a sheet or moving a member between [PARTY] and [BENCHED PARTY]. For a new member, use their established level and XP, or the XP floor for their starting level if they have no prior XP. For an existing sheet with missing progression, use established values only and preserve any `XP from awards:` tally until the baseline is confirmed. During turn updates, leave XP awards and advancement to the server and Level-Up Agent.';
 
 export const DEFAULT_STOCK_PROMPTS = {
@@ -268,7 +270,6 @@ Last Rest: HH:MM AM/PM, Day N
 Current Time: HH:MM AM/PM, Day N
 
 'Last Rest' is ONLY triggered on Long Rest, NOT Short Rest (when Hit Dice, etc, are spent.) If the [TIME] delta between PREVIOUS STATE MEMO and your current update is only an hour, it is a Short Rest.`,
-  xp: "Character Level and cumulative Experience Points (XP). Keep total XP across level-ups. Format as `Level: X | XP: current/max`. Initialize this only during creation. Never award XP or change levels during tracking.",
   quests: `Track quests using the [QUESTS] block. Only add a quest if {{user}} clearly takes on a task, even self-imposed. A quest/task simply being listed or offered does not mean it is accepted. The engine archives completed and failed quests automatically — output only active quests in [QUESTS].
 
 Format each quest exactly as shown. NEVER deviate from this format, even if the narrative presents quests in a different one:
@@ -1182,18 +1183,16 @@ export function resolveOnboardingLevelPreference(raw) {
     return { selectValue: String(level), stored: level, noLevel: false, level };
 }
 
-/** Prompt fragment requiring an [XP] block for onboarding character creation. */
+/** Prompt fragment requiring progression in [CHARACTER] for onboarding character creation. */
 export function buildOnboardingXpHint(level, opts = {}) {
     const { level: lvl, currentXp, nextXp } = getOnboardingLevelXpValues(level);
     const fmt = (n) => n.toLocaleString('en-US');
     const overrideNote = opts.allowInitialSetupOverride
-        ? ' If the Initial Setup specifies or clearly implies a different level, use that level in this block instead (with the matching threshold from the table below) and scale the character to it.'
+        ? ' If the Initial Setup specifies or clearly implies a different level, use that level on the progression line instead (with the matching threshold from the table below) and scale the character to it.'
         : '';
-    return `\n\nMANDATORY [XP] BLOCK — DO NOT OMIT:
-The character MUST be Level ${lvl}.${overrideNote} Output an [XP] block using exactly this format:
-[XP]
+    return `\n\nMANDATORY PLAYER PROGRESSION IN [CHARACTER] — DO NOT OMIT:
+The character MUST be Level ${lvl}.${overrideNote} Put this line immediately below the player’s HP header:
 Level: ${lvl} | XP: ${fmt(currentXp)}/${fmt(nextXp)}
-[/XP]
 
 XP is cumulative across levels. At starting Level N, set current XP to XP_TABLE[N], or preserve higher XP if mid-level progress was explicitly specified. Set the denominator to XP_TABLE[N+1], capped at XP_TABLE[20] at max level. Apply the same rule to any explicit party-member XP.
 ${formatXpTablePromptBlock()}`;
@@ -1252,7 +1251,7 @@ export function buildOnboardingActiveBlocks(settings) {
     for (const field of settings.customFields || []) {
         if (!field.enabled || !field.tag) continue;
         const tag = String(field.tag).toUpperCase();
-        if (tag === 'PARTY' || tag === 'QUESTS' || tag === 'COMBAT' || seen.has(tag)) continue;
+        if (tag === 'PARTY' || tag === 'QUESTS' || tag === 'COMBAT' || tag === 'XP' || seen.has(tag)) continue;
         blocks.push(tag);
         seen.add(tag);
     }
@@ -1475,7 +1474,7 @@ Firearms (modern/realistic homebrew): when assigning damage on new characters/ge
 // ── Renderer / block layout constants ─────────────────────────────────────────
 
 export const BLOCK_ICONS = {
-  TIME: '🕒', XP: '🌟', CHARACTER: '🧙', PARTY: '👥', 'BENCHED PARTY': '⛺',
+  TIME: '🕒', CHARACTER: '🧙', PARTY: '👥', 'BENCHED PARTY': '⛺',
   COMBAT: '⚔️', INVENTORY: '🎒', ABILITIES: '✨', SPELLS: '📖',
   QUESTS: '📋',
 };
@@ -1487,7 +1486,9 @@ export const BLOCK_ICONS = {
 // (renderer.js), and [BENCHED PARTY] is intentionally never its own top-level tab/card — it
 // always renders folded into PARTY's own section as a compact roster sub-panel, since visually
 // it's a sub-state of party membership, not an independent trackable system.
-export const BLOCK_ORDER = ['COMBAT', 'CHARACTER', 'PARTY', 'INVENTORY', 'ABILITIES', 'SPELLS', 'XP', 'TIME', 'QUESTS'];
+export const BLOCK_ORDER = ['COMBAT', 'CHARACTER', 'PARTY', 'INVENTORY', 'ABILITIES', 'SPELLS', 'TIME', 'QUESTS'];
+// XP remains reserved so custom modules cannot collide with legacy campaign data.
+export const RESERVED_TRACKER_TAGS = Object.freeze([...BLOCK_ORDER, 'XP']);
 
 export const PAGE_SIZE = 8;
 

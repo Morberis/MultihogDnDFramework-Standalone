@@ -7,7 +7,7 @@ vi.mock('../../../multihog/character-creator-state.js', () => ({
         onboardingLevel: '1',
         onboardingGearTier: 'auto',
         onboardingUseCombatScalingGuide: true,
-        modules: { xp: true, time: false, inventory: true, spells: false, abilities: false },
+        modules: { character: true, time: false, inventory: true, spells: false, abilities: false },
     }),
     readCharacterCreationMemo: () => '',
     setCharacterCreatorPanelOpen: vi.fn(),
@@ -517,6 +517,8 @@ describe('Create Adventure routing, call estimates, and world-context isolation'
         expect(prompt).toContain('XP is cumulative across levels');
         expect(prompt).toContain('set current XP to XP_TABLE[N]');
         expect(prompt).toContain('Level: 4 | XP: 2,700/6,500');
+        expect(prompt).toContain('Put this line immediately below the player’s HP header');
+        expect(prompt).not.toContain('[XP]');
     });
 
     it('keeps world context strictly separate so world text cannot override character levels or explicit Initial Setup', () => {

@@ -18,7 +18,7 @@ import {
     memoForTrackerContext,
     mergeTrackerMemo,
 } from '../memo-processor.js';
-import { blockToItems } from '../renderer.js';
+import { blockToItems, loadPartyCompact, renderMemoAsCards, saveCombatCompact } from '../renderer.js';
 
 const styles = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
 
@@ -31,6 +31,84 @@ Bandit: 8/18 HP
 Att/def: Shortsword
 Status: Healthy
 [/COMBAT]`;
+
+it('toggles compact COMBAT independently of PARTY and keeps the tactically relevant rows', () => {
+    saveCombatCompact(false);
+    const memo = `[COMBAT]
+COMBAT ROUND 2
+Initiative/Turn Order: Ghoul (15) -> Guard (10)
+ENEMIES:
+Ghoul: -1/24 HP | Saves: Fort +3 | Status: Defeated
+Att/def: Claws
+NON-PARTY ALLIES:
+Guard: ?/? HP
+Spells: Cantrips: Light
+Status: Prone
+[/COMBAT]`;
+    const full = renderMemoAsCards(memo, null, {}, { fullViewSections: ['COMBAT'] });
+    expect(full).toContain('class="rt-combat-compact-btn"');
+    expect(full).toContain('aria-pressed="false"');
+
+    const partyWasCompact = loadPartyCompact();
+    saveCombatCompact(true);
+    try {
+        expect(loadPartyCompact()).toBe(partyWasCompact);
+        const compact = renderMemoAsCards(memo, null, {}, { fullViewSections: ['COMBAT'] });
+        const detached = renderMemoAsCards(memo, 'COMBAT', {}, { fullViewSections: ['COMBAT'] });
+        expect(detached).toContain('class="rt-detached-combat-controls"><button type="button" class="rt-combat-compact-btn active"');
+        for (const text of ['rt-section-card rt-combat-compact', 'aria-pressed="true"', 'COMBAT ROUND 2',
+            'Initiative order', 'ENEMIES', 'ALLIES', '-1/24', '?/?', 'data-defeated-combatant="Ghoul"', 'Defeated', 'Prone']) {
+            expect(compact).toContain(text);
+        }
+        for (const text of ['Claws', 'Fort +3', 'Cantrips']) {
+            expect(full).toContain(text);
+            expect(compact).not.toContain(text);
+        }
+    } finally {
+        saveCombatCompact(false);
+    }
+});
+
+it('pages compact COMBAT by eight combatants and carries the relevant headings forward', () => {
+    const enemies = Array.from({ length: 8 }, (_, index) => `Raider ${index + 1}: 5/12 HP`);
+    const allies = Array.from({ length: 9 }, (_, index) => `Guard ${index + 1}: 12/12 HP`);
+    const heading = ['[COMBAT]', 'COMBAT ROUND 2', 'Initiative: Hero (20)', 'ENEMIES:'];
+    const shortMemo = [...heading, ...enemies, '[/COMBAT]'].join('\n');
+    const longMemo = [...heading, ...enemies, 'ALLIES:', ...allies, '[/COMBAT]'].join('\n');
+    const pagedOptions = { fullViewSections: [] };
+    const roster = html => Array.from(html.matchAll(/class="rt-entity-name">([^<]+)/g), match => match[1]);
+
+    saveCombatCompact(true);
+    try {
+        const allEight = renderMemoAsCards(shortMemo, null, {}, pagedOptions);
+        expect(roster(allEight)).toHaveLength(8);
+        expect(allEight).not.toContain('rt-pagination');
+
+        const pageOne = renderMemoAsCards(longMemo, null, {}, pagedOptions);
+        expect(roster(pageOne)).toEqual(enemies.map(line => line.split(':')[0]));
+        expect(pageOne).not.toContain('rt-combat-side-header--allies');
+        expect(pageOne).toContain('data-dir="1" data-page="1"');
+
+        const pageTwo = renderMemoAsCards(longMemo, 'COMBAT', { COMBAT: 1 }, pagedOptions);
+        expect(roster(pageTwo)).toEqual(allies.slice(0, 8).map(line => line.split(':')[0]));
+        expect(pageTwo).not.toContain('rt-combat-side-header--enemies');
+
+        const pageThree = renderMemoAsCards(longMemo, null, { COMBAT: 2 }, pagedOptions);
+        expect(roster(pageThree)).toEqual(['Guard 9']);
+        expect(pageThree).toContain('data-dir="1" data-page="3" disabled');
+        for (const html of [pageTwo, pageThree]) {
+            expect(html).toContain('COMBAT ROUND 2');
+            expect(html).toContain('aria-label="Initiative order"');
+            expect(html).toContain('rt-combat-side-header--allies');
+        }
+
+        const full = renderMemoAsCards(longMemo, null, {}, { fullViewSections: ['COMBAT'] });
+        expect(roster(full)).toHaveLength(17);
+        expect(full).not.toContain('rt-pagination');
+    } finally {
+        saveCombatCompact(false);
+    }
+});
 
 describe('UI-only defeated combatants', () => {
     beforeEach(() => {

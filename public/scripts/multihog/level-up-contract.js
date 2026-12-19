@@ -1,15 +1,17 @@
+import { extractMemoSection, foldLegacyPlayerXp, formatXpBlockLine, parseIntString, parseXpBlock, parseXpProgression, writeCharacterProgression } from './player-xp.js';
 import { MAX_XP_LEVEL, clampXpLevel, getNextLevelXp, normalizeXpForLevel } from './xp-progression.js';
-
-export { XP_LEVEL_THRESHOLDS as EXTENDED_XP_THRESHOLDS, getNextLevelXp as xpThresholdForLevel } from './xp-progression.js';
 import { mergeTrackerMemo } from '../extensions/multihog/memo-processor.js';
 import { actorName, memoActors } from './memo-actor-identity.js';
+
+export { extractMemoSection, formatXpBlockLine, parseXpBlock, parseXpProgression } from './player-xp.js';
+export { XP_LEVEL_THRESHOLDS as EXTENDED_XP_THRESHOLDS, getNextLevelXp as xpThresholdForLevel } from './xp-progression.js';
 
 export const ASI_FEAT_LEVELS = Object.freeze([4, 8, 12, 16, 19]);
 export const LEVEL_UP_MAX_DOCS_PER_SCOPE = 20;
 export const LEVEL_UP_MAX_DOC_BYTES = 128 * 1024;
 export const LEVEL_UP_MAX_TOTAL_BYTES = 512 * 1024;
 export const LEVEL_UP_MAX_TOKENS_CAP = 200_000;
-export const LEVEL_UP_SECTION_TAGS = Object.freeze(['XP', 'CHARACTER', 'PARTY', 'BENCHED PARTY', 'ABILITIES', 'SPELLS']);
+export const LEVEL_UP_SECTION_TAGS = Object.freeze(['CHARACTER', 'PARTY', 'BENCHED PARTY', 'ABILITIES', 'SPELLS']);
 export const LEVEL_UP_CHOICE_STEPS = Object.freeze(['attribute', 'feature', 'bab', 'skills', 'spells', 'other']);
 
 export function isLevelUpPrompt(message, targetLevel) {
@@ -31,68 +33,6 @@ function byteLength(value) {
 }
 function asObject(value) {
     return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
-}
-
-function parseIntString(raw) {
-    const cleaned = String(raw ?? '').replace(/,/g, '').trim();
-    if (!/^\d+$/.test(cleaned)) return null;
-    const parsed = Number.parseInt(cleaned, 10);
-    return Number.isSafeInteger(parsed) ? parsed : null;
-}
-
-/**
- * Extract the inner body of a `[TAG]...[/TAG]` block from a State Memo.
- * @param {string} memo
- * @param {string} tag
- * @returns {string}
- */
-export function extractMemoSection(memo, tag) {
-    const cleanTag = String(tag || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (!cleanTag || typeof memo !== 'string') return '';
-    const match = memo.match(new RegExp(`\\[${cleanTag}\\]([\\s\\S]*?)\\[\\/${cleanTag}\\]`, 'i'));
-    return match ? match[1].trim() : '';
-}
-
-/**
- * Parse the `[XP]` block from a State Memo.
- * Supports `Level: 3 | XP: 0/2,700`, `Total: 1,200 / 2,700 XP (Level 3)`, and multiline `Level:` + `XP:` lines.
- * @param {string} memo
- * @returns {{ level: number, currentXp: number, xpThreshold: number, raw: string } | null}
- */
-export function parseXpBlock(memo) {
-    const body = extractMemoSection(memo, 'XP');
-    return body ? parseXpProgression(body) : null;
-}
-
-/** Parse progression fields from a memo block or an individual sheet. */
-export function parseXpProgression(body) {
-    const lines = body.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-    for (const line of lines) {
-        const totalMatch = line.match(/Total:\s*([\d,]+)\s*\/\s*([\d,]+)\s*XP\s*\(\s*Level\s*(\d+)\s*\)/i);
-        if (totalMatch) {
-            const currentXp = parseIntString(totalMatch[1]);
-            const xpThreshold = parseIntString(totalMatch[2]);
-            const level = parseIntString(totalMatch[3]);
-            if (level && level >= 1 && currentXp !== null && xpThreshold !== null) {
-                return { level, currentXp, xpThreshold, raw: body };
-            }
-        }
-        const inlineMatch = line.match(/\bLevel\s+(\d+)\s*:\s*([\d,]+)\s*\/\s*([\d,]+)\s*XP\b/i)
-            ?? line.match(/(?:Level\s*:?\s*(\d+)\s*\|?\s*)?XP\s*:\s*([\d,]+)\s*\/\s*([\d,]+)/i);
-        if (inlineMatch) {
-            const currentXp = parseIntString(inlineMatch[2]);
-            const xpThreshold = parseIntString(inlineMatch[3]);
-            let level = inlineMatch[1] ? parseIntString(inlineMatch[1]) : null;
-            if (!level) {
-                const levelLine = body.match(/(?:^|\n)\s*Level\s*:\s*(\d+)\b/i);
-                level = levelLine ? parseIntString(levelLine[1]) : null;
-            }
-            if (level && level >= 1 && currentXp !== null && xpThreshold !== null) {
-                return { level, currentXp, xpThreshold, raw: body };
-            }
-        }
-    }
-    return null;
 }
 
 /**
@@ -169,12 +109,6 @@ export function detectLevelUpTrigger({
     };
 }
 
-/** Format a canonical `[XP]` line. */
-export function formatXpBlockLine({ level, currentXp, xpThreshold }) {
-    const fmt = n => Math.max(0, Math.round(Number(n) || 0)).toLocaleString('en-US');
-    return `Level: ${level} | XP: ${fmt(currentXp)}/${fmt(xpThreshold)}`;
-}
-
 /** Format the authoritative cumulative XP line for a numeric level. */
 export function formatCumulativeXpLine(level, rawXp) {
     const { xp, nextLevelXp } = normalizeXpForLevel(level, rawXp);
@@ -184,13 +118,16 @@ export function formatCumulativeXpLine(level, rawXp) {
 /** Normalize player XP and any explicit level/XP fields in party sheets. */
 export function normalizeTrackerMemoXp(memo) {
     if (typeof memo !== 'string') return memo;
+    memo = foldLegacyPlayerXp(memo);
     const playerXp = parseXpBlock(memo);
     if (playerXp) {
         const { level, currentXp, xpThreshold } = playerXp;
         const { xp, nextLevelXp } = normalizeXpForLevel(level, currentXp);
         if (xp !== currentXp || nextLevelXp !== xpThreshold || level !== clampXpLevel(level)) {
-            memo = memo.replace(/(\[XP\])[\s\S]*?(\[\/XP\])/i, (_, open, close) =>
-                `${open}\n${formatCumulativeXpLine(level, xp)}\n${close}`);
+            memo = extractMemoSection(memo, 'CHARACTER')
+                ? writeCharacterProgression(memo, { level: clampXpLevel(level), currentXp: xp, xpThreshold: nextLevelXp })
+                : memo.replace(/(\[XP\])[\s\S]*?(\[\/XP\])/i, (_, open, close) =>
+                    `${open}\n${formatCumulativeXpLine(level, xp)}\n${close}`);
         }
     }
     return memo.replace(/\[(PARTY|BENCHED PARTY)\][\s\S]*?\[\/\1\]/gi, block =>
@@ -216,7 +153,7 @@ function unwrapSectionBody(tag, body) {
 
 /**
  * Apply updated memo sections from the Level-Up Agent onto the committed State Memo,
- * preserving unrelated sections and enforcing canonical `[XP]` rollover.
+ * preserving unrelated sections and enforcing cumulative player progression.
  * @param {string} currentMemo
  * @param {Record<string, string>} updatedMemoSections
  * @param {{ newLevel?: number, rolledXp?: number, nextThreshold?: number }} [xpState]
@@ -245,33 +182,36 @@ export function applyLevelUpMemoSections(currentMemo, updatedMemoSections = {}, 
         return currentMemo.replace(pattern, (_, open, original, close) =>
             open + original.replace(row.content, () => lines.join('\n')) + close);
     }
-    if (xpState.actor) {
-        let memo = currentMemo;
-        for (const tag of LEVEL_UP_SECTION_TAGS) {
-            const body = unwrapSectionBody(tag, sections[tag]);
-            if (!body || (tag === 'XP' && !xpState.actor.player)) continue;
-            const pattern = new RegExp('\\[' + tag + '\\][\\s\\S]*?\\[/' + tag + '\\]', 'i');
-            const replacement = '[' + tag + ']\n' + body + '\n[/' + tag + ']';
-            memo = pattern.test(memo) ? memo.replace(pattern, () => replacement) : memo + '\n' + replacement;
-        }
-        return memo;
-    }
-    const blocks = [];
-
-    for (const tag of LEVEL_UP_SECTION_TAGS) {
-        if (tag === 'XP') continue;
+    let memo = currentMemo || '';
+    const blocks = LEVEL_UP_SECTION_TAGS.flatMap(tag => {
         const body = unwrapSectionBody(tag, sections[tag]);
-        if (body) blocks.push(`[${tag}]\n${body}\n[/${tag}]`);
+        return body ? ['[' + tag + ']\n' + body + '\n[/' + tag + ']'] : [];
+    });
+    if (xpState.actor) {
+        for (const block of blocks) {
+            const tag = block.slice(1, block.indexOf(']'));
+            const pattern = new RegExp('\\[' + tag + '\\][\\s\\S]*?\\[/' + tag + '\\]', 'i');
+            memo = pattern.test(memo) ? memo.replace(pattern, () => block) : memo + '\n' + block;
+        }
+    } else if (blocks.length) {
+        memo = mergeTrackerMemo(memo, blocks.join('\n\n'), { allowBench: false }).memo;
     }
 
-    let xpBody = unwrapSectionBody('XP', sections.XP);
-    if (Number.isInteger(xpState.newLevel) && xpState.newLevel >= 1) {
-        xpBody = formatCumulativeXpLine(xpState.newLevel, xpState.rolledXp);
+    const level = xpState.actor?.reverse ? xpState.actor.previousLevel : xpState.newLevel;
+    const earned = Number.isInteger(level) && level >= 1
+        ? { level, currentXp: xpState.rolledXp, xpThreshold: xpState.actor?.nextThreshold ?? getNextLevelXp(level) }
+        : parseXpProgression(unwrapSectionBody('XP', sections.XP)) ?? parseXpBlock(currentMemo);
+    if (earned && extractMemoSection(memo, 'CHARACTER')) {
+        return writeCharacterProgression(foldLegacyPlayerXp(memo), earned);
     }
-    if (xpBody) blocks.unshift(`[XP]\n${xpBody}\n[/XP]`);
-
-    if (!blocks.length) return String(currentMemo || '');
-    return normalizeTrackerMemoXp(mergeTrackerMemo(String(currentMemo || ''), blocks.join('\n\n'), { allowBench: false }).memo);
+    // Old progression records can lack a sheet. Keep their earned XP until a sheet exists.
+    if (earned) {
+        const legacy = '[XP]\n' + formatXpBlockLine(earned) + '\n[/XP]';
+        return /\[XP\][\s\S]*?\[\/XP\]/i.test(memo)
+            ? memo.replace(/\[XP\][\s\S]*?\[\/XP\]/i, () => legacy)
+            : [memo, legacy].filter(Boolean).join('\n\n');
+    }
+    return foldLegacyPlayerXp(memo);
 }
 
 /**
@@ -282,6 +222,7 @@ export function applyLevelUpMemoSections(currentMemo, updatedMemoSections = {}, 
  */
 export function extractFocusedTrackerContext(memo) {
     const inventoryBody = extractMemoSection(memo, 'INVENTORY');
+    const xp = parseXpBlock(memo);
     const equipmentLines = inventoryBody
         ? inventoryBody
             .split(/\r?\n/)
@@ -289,7 +230,7 @@ export function extractFocusedTrackerContext(memo) {
             .filter(line => /^Gear:/i.test(line) || /\[E\]/i.test(line))
         : [];
     return {
-        xp: extractMemoSection(memo, 'XP'),
+        xp: xp ? formatXpBlockLine(xp) : '',
         character: extractMemoSection(memo, 'CHARACTER'),
         party: extractMemoSection(memo, 'PARTY'),
         benchedParty: extractMemoSection(memo, 'BENCHED PARTY'),

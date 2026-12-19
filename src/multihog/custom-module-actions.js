@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { MultihogStateError } from './errors.js';
-import { BLOCK_ORDER } from '../../public/scripts/extensions/multihog/constants.js';
+import { RESERVED_TRACKER_TAGS } from '../../public/scripts/extensions/multihog/constants.js';
 import { captureChatSetupRecord, removeChatSetupCatalogEntries, setChatSetupItemEnabled,
     setChatSetupItemScope, syncChatSetupCatalogs } from '../../public/scripts/extensions/multihog/src/state/chat-setup.js';
 
@@ -68,7 +68,7 @@ export function applyCustomModuleOperations(settings, operations, chatId) {
     validateCustomModuleOperations(operations);
     const changes = [], affectedModuleIds = [], created = [];
     const uniqueTag = (tag, id) => {
-        if (BLOCK_ORDER.includes(tag) || settings.customFields.some(row => row.id !== id && row.tag === tag)) fail('Choose an unused module tag.');
+        if (RESERVED_TRACKER_TAGS.includes(tag) || settings.customFields.some(row => row.id !== id && row.tag === tag)) fail('Choose an unused module tag.');
     };
     for (const op of operations) {
         let target = op.type === 'create' ? null : settings.customFields.find(row => row.id === op.moduleId);

@@ -4,7 +4,7 @@ import { resolveBarBackground } from '../extensions/multihog/src/features/bar-co
 
 export const RENDERER_GLOBAL_FIELDS = Object.freeze([
     'animateAllCustomBarChanges', 'animateHpBarChanges', 'customFields', 'inventoryWorthMode', 'showTotalInventoryValue',
-    'fullViewSections', 'categoryRenderOptions', 'xpBarAtBottom',
+    'fullViewSections', 'categoryRenderOptions',
     'displayGroups', 'displayGroupsEnabled', 'displayGroupsShowGaps',
 ]);
 export const RENDERER_CAMPAIGN_FIELDS = Object.freeze(['modules', 'modulePageSizes', 'blockOrder', 'syspromptModules']);

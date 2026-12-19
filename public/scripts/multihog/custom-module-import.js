@@ -1,5 +1,5 @@
 import { generateUuid } from './uuid.js';
-import { BLOCK_ORDER, PAGE_SIZE } from '../extensions/multihog/constants.js';
+import { RESERVED_TRACKER_TAGS, PAGE_SIZE } from '../extensions/multihog/constants.js';
 import { readStateComponent, commitCustomModuleValues } from '../extensions/multihog/src/state/sqlite-state-store.js';
 import { captureUtilityEditorContext, assertUtilityEditorContext } from './utility-editor-context.js';
 import { getChatViewSignal } from '../chat-state-client.js';
@@ -16,7 +16,7 @@ export function inspectCustomModuleImport(json, { read = readStateComponent, cap
     const incoming = parsed.modules.map(row => {
         if (!row || typeof row.tag !== 'string') throw new Error('Every imported module must have a tag.');
         const tag = row.tag.trim().toUpperCase();
-        if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(tag) || BLOCK_ORDER.includes(tag) || tags.has(tag)) throw new Error('Imported module tags must be unique and must not replace stock modules.');
+        if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(tag) || RESERVED_TRACKER_TAGS.includes(tag) || tags.has(tag)) throw new Error('Imported module tags must be unique and must not replace stock modules.');
         tags.add(tag);
         for (const key of ['icon', 'label', 'prompt', 'template']) if (row[key] !== undefined && typeof row[key] !== 'string') throw new Error('Module definition values must be text.');
         return { tag, icon: row.icon || '📄', label: row.label || tag, prompt: row.prompt || '',

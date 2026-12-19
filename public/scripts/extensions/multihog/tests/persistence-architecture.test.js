@@ -58,7 +58,7 @@ describe('SQLite-only persistence architecture', () => {
             'rpg_tracker_active_tab', 'rpg_tracker_agent_detached', 'rpg_tracker_benched_expanded',
             'rpg_tracker_adventure_companion_collapsed', 'rpg_tracker_adventure_companion_detached',
             'rpg_tracker_adventure_companion_open', 'rpg_tracker_collapsed', 'rpg_tracker_delta_height',
-            'rpg_tracker_detached', 'rpg_tracker_dungeon_map_detached', 'rpg_tracker_party_compact',
+            'rpg_tracker_detached', 'rpg_tracker_dungeon_map_detached', 'rpg_tracker_party_compact', 'rpg_tracker_combat_compact',
             'rpg_tracker_geometry_adventure_companion', 'rpg_tracker_geometry_debug_viewer',
             'rpg_tracker_geometry_lorebook_agent', 'rpg_tracker_visible',
             'rpg_tracker_deferred_level_ups',

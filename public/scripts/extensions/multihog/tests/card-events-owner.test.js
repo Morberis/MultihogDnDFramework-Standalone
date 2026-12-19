@@ -128,6 +128,30 @@ describe('card event feature owners', () => {
         }
     });
 
+    it('navigates compact COMBAT to the page calculated from the displayed roster', () => {
+        const refresh = vi.fn();
+        let click;
+        const button = {
+            dataset: { tag: 'COMBAT', dir: '1', page: '1' },
+            addEventListener(name, handler) { if (name === 'click') click = handler; },
+        };
+        const root = {
+            querySelector: () => null,
+            querySelectorAll: selector => selector === '.rt-page-btn' ? [button] : [],
+            addEventListener() {},
+        };
+        vi.stubGlobal('document', { addEventListener() {}, removeEventListener() {} });
+        try {
+            bindRenderedCardEvents(root, '', false, refresh);
+            click({ stopPropagation() {} });
+            expect(sectionPages.COMBAT).toBe(1);
+            expect(refresh).toHaveBeenCalledOnce();
+        } finally {
+            delete sectionPages.COMBAT;
+            vi.unstubAllGlobals();
+        }
+    });
+
     it('provides one shared page-state object for rendered-card views', () => {
         sectionPages.testPage = 3;
         expect(sectionPages.testPage).toBe(3);
