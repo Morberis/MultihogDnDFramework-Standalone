@@ -156,6 +156,9 @@ export async function executeNarratorJob({
 }) {
     signal?.throwIfAborted();
     const run = repository.getGenerationRun(job.runId);
+    const isRunAborted = () => (typeof repository.getGenerationRunStatus === 'function'
+        ? repository.getGenerationRunStatus(run.id)
+        : repository.getGenerationRun(run.id).status) === 'aborted';
     if (run.status === 'aborted') return { status: 'aborted' };
     if (!run.promptSnapshot || run.promptSnapshot.status === 'pending' || !run.promptSnapshot.checksum) {
         throw new MultihogStateError('Narrator jobs require a committed prompt snapshot.', 'PROMPT_SNAPSHOT_REQUIRED', 409);
@@ -169,7 +172,7 @@ export async function executeNarratorJob({
 
     let draft = currentDraft(chats, run);
     if (!draft) {
-        if (repository.getGenerationRun(run.id).status === 'aborted') return { status: 'aborted' };
+        if (isRunAborted()) return { status: 'aborted' };
         throw new MultihogStateError('Narrator jobs require a durable stream draft.', 'DRAFT_NOT_FOUND', 404);
     }
     const api = String(run.profile?.provider || '');
@@ -296,6 +299,7 @@ export async function executeNarratorJob({
     let emittedStreamingEvent = false;
     let pendingBytes = 0;
     let lastCheckpointAt = Date.now();
+    let lastEventLoopYieldAt = lastCheckpointAt;
     let hasPreview = false;
     registerPendingDraft?.((includeCheckpointed = false) => pendingBytes || (includeCheckpointed && hasPreview)
         ? { revision: Number(draft.revision), payload } : null);
@@ -325,6 +329,7 @@ export async function executeNarratorJob({
         }
         pendingBytes = 0;
         lastCheckpointAt = Date.now();
+        lastEventLoopYieldAt = lastCheckpointAt;
         // SQLite writes and a provider body can both complete on the same microtask
         // turn. Yield after each durable batch so SSE/polling timers can publish it.
         await new Promise(resolve => setImmediate(resolve));
@@ -333,8 +338,15 @@ export async function executeNarratorJob({
 
     const flushPending = async (force = false) => {
         if (!pendingBytes) return null;
+        const now = Date.now();
         if (!force && pendingBytes < STREAM_CHECKPOINT_MAX_PENDING_BYTES
-            && Date.now() - lastCheckpointAt < STREAM_CHECKPOINT_INTERVAL_MS) return null;
+            && now - lastCheckpointAt < STREAM_CHECKPOINT_INTERVAL_MS) {
+            if (now - lastEventLoopYieldAt >= 16) {
+                lastEventLoopYieldAt = now;
+                await new Promise(resolve => setImmediate(resolve));
+            }
+            return null;
+        }
         return persist(payload);
     };
 
@@ -395,7 +407,7 @@ export async function executeNarratorJob({
         let roundProviderContinuity = null;
         try {
             for await (const event of pending ? [] : provider.dispatch(request)) {
-                if (repository.getGenerationRun(run.id).status === 'aborted') return { status: 'aborted' };
+                if (isRunAborted()) return { status: 'aborted' };
                 if (event.type === 'delta' && event.text) {
                     hasPreview = true;
                     assistantContent += event.text;

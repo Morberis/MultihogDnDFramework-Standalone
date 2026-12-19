@@ -29,3 +29,18 @@ test('extends the visible continuation with new snapshots and cancels frames whe
     expect(render).toHaveBeenCalledTimes(1);
     expect(newer).toHaveBeenCalledTimes(1);
 });
+
+test('renders small live deltas immediately and paces large live bursts across frames', () => {
+    const display = createGenerationDraftDisplay();
+    const render = jest.fn();
+    display.show('run', 'Hello ', '', render, { live: true });
+    expect(render).toHaveBeenLastCalledWith('Hello ');
+    expect(render).toHaveBeenCalledTimes(1);
+
+    const burst = 'Hello ' + 'world! '.repeat(20);
+    display.show('run', burst, '', render, { live: true });
+    expect(render.mock.calls.at(-1)[0].length).toBeGreaterThan('Hello '.length);
+    expect(render.mock.calls.at(-1)[0].length).toBeLessThan(burst.length);
+    jest.runAllTimers();
+    expect(render).toHaveBeenLastCalledWith(burst);
+});

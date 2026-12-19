@@ -1,7 +1,9 @@
 const FRAME_MS = 1000 / 60;
 const REVEAL_MS = 440;
+const LIVE_REVEAL_MS = 180;
+const LIVE_BURST_THRESHOLD = 24;
 
-/** Show live frames or pace checkpoint batches when the live stream is unavailable. */
+/** Show live frames smoothly (pacing large provider bursts) or pace checkpoint batches. */
 export function createGenerationDraftDisplay() {
     let runId = null;
     let visible = '';
@@ -19,14 +21,22 @@ export function createGenerationDraftDisplay() {
             runId = id;
             visible = initialText;
         }
-        if (live || !text.startsWith(visible)) {
+        if (!text.startsWith(visible)) {
             visible = text;
             render(visible);
             return;
         }
 
         const remaining = Array.from(text.slice(visible.length));
-        const step = Math.max(1, Math.ceil(remaining.length / (REVEAL_MS / FRAME_MS)));
+        if (!remaining.length) return;
+        if (live && remaining.length <= LIVE_BURST_THRESHOLD) {
+            visible = text;
+            render(visible);
+            return;
+        }
+
+        const durationMs = live ? LIVE_REVEAL_MS : REVEAL_MS;
+        const step = Math.max(1, Math.ceil(remaining.length / (durationMs / FRAME_MS)));
         let offset = 0;
         function frame() {
             visible += remaining.slice(offset, offset + step).join('');

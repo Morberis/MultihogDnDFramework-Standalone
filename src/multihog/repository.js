@@ -2545,6 +2545,11 @@ export class MultihogRepository {
         return row ? this.getGenerationRun(row.id) : null;
     }
 
+    getGenerationRunStatus(runId) {
+        const row = this.database.prepare('SELECT status FROM multihog_generation_runs WHERE id = ?').get(String(runId || ''));
+        return row ? row.status : null;
+    }
+
     getGenerationRun(runId) {
         const run = this.database.prepare('SELECT * FROM multihog_generation_runs WHERE id = ?').get(String(runId || ''));
         if (!run) throw new MultihogStateError('Generation run not found.', 'GENERATION_RUN_NOT_FOUND', 404);
