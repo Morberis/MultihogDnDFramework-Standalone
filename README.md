@@ -13,9 +13,9 @@ The D&D game part is based on a "Frankenstein" version of D&D where I pull from 
 ---
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/878e437c-e7b4-4140-94b9-f9a14aab1002" width="60%" alt="A basic character sheet" />
+  <img src="https://github.com/user-attachments/assets/9876e90e-ccc4-467e-8d71-0793e3fd15c9" width="60%" alt="A basic character sheet" />
   <br>
-  <em>A basic character sheet</em>
+  <em>The main UI. Player character and one party member.</em>
 </p>
 
 ---
