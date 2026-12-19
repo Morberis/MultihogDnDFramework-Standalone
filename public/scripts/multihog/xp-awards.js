@@ -1,20 +1,34 @@
 import { actorName } from './memo-actor-identity.js';
 
-const tag = /\[XP:([^:|[\]\r\n]+):(\d+)\|([^[\]\r\n]+)\]/gi;
+const tag = /\[XP:(?<target>[^:|[\]\r\n]+):(?<amount>\d+)\|(?<detail>[^[\]\r\n]+)\]|(?<open>\*{1,2}|_{1,2}|)\(\s*(?:Party\s+XP\s*:?\s*\+?(?<p1>\d+)|XP\s*:?\s*\+(?<p2>\d+)|\+(?<p3>\d+)\s+(?:Party\s+)?XP)\s*[:|\-–—]\s*(?<reason>[^()\r\n]+(?:\([^()\r\n]*\)[^()\r\n]*)*)\)\k<open>/gi;
+
+function extractAward(groups) {
+    if (groups.target !== undefined) {
+        return { target: groups.target, amount: groups.amount, reason: groups.detail };
+    }
+    return {
+        target: 'PARTY',
+        amount: groups.p1 ?? groups.p2 ?? groups.p3,
+        reason: groups.reason,
+    };
+}
 
 function validAward(target, amount, reason) {
     return target.trim() && reason.trim() && Number.isSafeInteger(amount) && amount > 0;
 }
 
 export function stripAwards(text) {
-    return String(text).replace(tag, (source, target, amount, reason) =>
-        validAward(target, Number(amount), reason) ? '' : source);
+    return String(text).replace(tag, (source, ...args) => {
+        const { target, amount, reason } = extractAward(args.at(-1));
+        return validAward(target, Number(amount), reason) ? '' : source;
+    });
 }
 
 export function formatAwards(text) {
     // Keep model-supplied names and reasons literal through Markdown and HTML parsing.
     const literal = value => value.trim().replace(/[\p{P}\p{S}]/gu, char => `&#${char.codePointAt(0)};`);
-    return text.replace(tag, (source, target, raw, reason) => {
+    return text.replace(tag, (source, ...args) => {
+        const { target, amount: raw, reason } = extractAward(args.at(-1));
         const amount = Number(raw);
         if (!validAward(target, amount, reason)) return source;
         const recipient = actorName(target) === 'party' ? 'the party' : literal(target);
@@ -30,7 +44,8 @@ export function allocateAwards(text, roster, mode = 'shared', previous = []) {
     const softSplit = mode === 'split' || mode === 'individual';
     const playerOnly = mode === 'player-only';
     const partyRecipients = playerOnly ? eligible.filter(actor => actor.player) : eligible;
-    for (const [, target, raw, detail] of String(text).matchAll(tag)) {
+    for (const match of String(text).matchAll(tag)) {
+        const { target, amount: raw, reason: detail } = extractAward(match.groups);
         const name = actorName(target);
         const reason = detail.trim();
         const amount = Number(raw);

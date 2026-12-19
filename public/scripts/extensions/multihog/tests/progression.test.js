@@ -162,3 +162,28 @@ it('awards only the player in Player-only mode', () => {
     expect(allocateAwards('[XP:Kieran:50|Picked the lock]', roster, 'player-only')[0].grants).toEqual({ player: 50 });
     expect(allocateAwards(namedAward, roster, 'player-only')).toEqual([]);
 });
+
+it.each([
+    ['*(Party XP +50: Goblin medicine chest thief defeated)*', 50, 'Goblin medicine chest thief defeated'],
+    ['(Party XP +50: Goblin medicine chest thief defeated)', 50, 'Goblin medicine chest thief defeated'],
+    ['_(Party XP: +50 — Defeated Klarg (bugbear))_', 50, 'Defeated Klarg (bugbear)'],
+    ['**(Party XP: 50 | Found the vault)**', 50, 'Found the vault'],
+    ['*(+50 Party XP - Cleared the camp)*', 50, 'Cleared the camp'],
+    ['*(XP +50: Saved the merchant)*', 50, 'Saved the merchant'],
+    ['*(+50 XP: Saved the merchant)*', 50, 'Saved the merchant'],
+])('accepts shorthand party XP format %s', (line, amount, reason) => {
+    const awards = allocateAwards(line, roster, 'shared');
+    expect(awards).toHaveLength(1);
+    expect(awards[0]).toMatchObject({ name: 'party', amount, reason, grants: { player: amount, nimue: amount } });
+    expect(stripAwards(`Story.\n\n${line}`)).toBe('Story.\n\n');
+    expect(formatAwards(line)).toBe(`**+${amount.toLocaleString()} XP for the party** — ${reason.replace(/[\p{P}\p{S}]/gu, char => `&#${char.codePointAt(0)};`)}`);
+});
+
+it('does not double-match canonical tags or match plain XP prose', () => {
+    const wrapped = '*(XP: [XP:PARTY:40|Backed the Open Road charter])*';
+    expect(allocateAwards(wrapped, roster, 'shared')).toHaveLength(1);
+    expect(allocateAwards('(XP: 100/300)', roster, 'shared')).toEqual([]);
+    expect(allocateAwards('*(He remembered his XP: +50 from before)*', roster, 'shared')).toEqual([]);
+    expect(allocateAwards('*(Party XP: 0 | No award)*', roster, 'shared')).toEqual([]);
+    expect(formatAwards('*(Party XP: 0 | No award)*')).toBe('*(Party XP: 0 | No award)*');
+});
