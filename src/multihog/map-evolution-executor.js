@@ -39,6 +39,13 @@ import { scopedEvolutionReports, pendingEvolutionReports, stampEvolutionReports,
 import { locationRows } from '../lorebooks/spatial-world.js';
 import { formatCampaignTime } from './campaign-time.js';
 import {
+    MAX_CLASH_TOOL_ROUNDS,
+    RESOLVE_CLASH_TOOL,
+    RESOLVE_CLASH_TOOL_NAME,
+    clashPairKey,
+    executeResolveClash,
+} from '../../public/scripts/extensions/multihog/map-clash-lib.js';
+import {
     appendJourneys,
     applyJourneyArrivalToDocument,
     buildHostedGatewaysForSites,
@@ -161,6 +168,39 @@ async function collectText(provider, request) {
         if (event.type === 'delta' && event.text) output += event.text;
     }
     return output;
+}
+
+async function collectTurn(provider, request) {
+    let text = '';
+    const toolCalls = [];
+    for await (const event of provider.dispatch(request)) {
+        if (event.type === 'delta' && event.text) text += event.text;
+        if (event.type === 'tool_call' && event.name) toolCalls.push(event);
+    }
+    return { text, toolCalls };
+}
+
+function appendToolExchange(messages, assistantText, toolCalls, toolResults) {
+    return [
+        ...messages,
+        {
+            role: 'assistant',
+            content: assistantText || '',
+            tool_calls: toolCalls.map(call => ({
+                id: call.id || call.name,
+                type: 'function',
+                function: {
+                    name: call.name,
+                    arguments: typeof call.arguments === 'string' ? call.arguments : JSON.stringify(call.arguments ?? {}),
+                },
+            })),
+        },
+        ...toolResults.map(({ call, content }) => ({
+            role: 'tool',
+            tool_call_id: call.id || call.name,
+            content,
+        })),
+    ];
 }
 
 function promptFor(site, settings, messages, currentLocation, currentTime, lastLabel, manual, reports, digest, trigger, { outgoingRoutes = '', documentOverride = null } = {}) {
@@ -477,18 +517,82 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
             mappedSiteIds,
             activeJourneyEntityIds,
         };
+        const clashReceipts = [];
+        const clashCache = new Map();
+        const activeDocument = docOverride || site.document;
+        const tools = manual?.instruction ? undefined : [RESOLVE_CLASH_TOOL];
+        const systemContent = selectMapEvolutionSystemPrompt(manual?.instruction,
+            [
+                settings.mapEvolutionSystemPrompt || DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT,
+                settings.mapEvolutionAuthorityContractPrompt === undefined
+                    ? EVOLUTION_AUTHORITY_CONTRACT
+                    : String(settings.mapEvolutionAuthorityContractPrompt || '').trim(),
+            ].filter(Boolean).join('\n\n'));
         for (let attempt = 0; attempt < 3; attempt++) {
             skippedFrozen = [];
-            const raw = await collectText(provider, { ...request, messages: [
-                { role: 'system', content: selectMapEvolutionSystemPrompt(manual?.instruction,
-                    [
-                        settings.mapEvolutionSystemPrompt || DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT,
-                        settings.mapEvolutionAuthorityContractPrompt === undefined
-                            ? EVOLUTION_AUTHORITY_CONTRACT
-                            : String(settings.mapEvolutionAuthorityContractPrompt || '').trim(),
-                    ].filter(Boolean).join('\n\n')) },
+            let loopMessages = [
+                { role: 'system', content: systemContent },
                 { role: 'user', content: userPrompt },
-            ] });
+            ];
+            let raw = '';
+            const maxRounds = tools ? MAX_CLASH_TOOL_ROUNDS : 0;
+            for (let round = 0; round <= maxRounds; round++) {
+                const offerTools = Boolean(tools && round < MAX_CLASH_TOOL_ROUNDS);
+                const turn = await collectTurn(provider, {
+                    ...request,
+                    messages: loopMessages,
+                    ...(offerTools ? { tools } : {}),
+                });
+                if (!turn.toolCalls.length) {
+                    raw = turn.text;
+                    break;
+                }
+                if (!offerTools) {
+                    raw = turn.text;
+                    break;
+                }
+                const toolResults = [];
+                for (const call of turn.toolCalls) {
+                    if (call.name !== RESOLVE_CLASH_TOOL_NAME) {
+                        toolResults.push({
+                            call,
+                            content: JSON.stringify({ error: `Unsupported tool "${call.name}". Use "${RESOLVE_CLASH_TOOL_NAME}" or emit final JSON.` }),
+                        });
+                        continue;
+                    }
+                    let parsedArgs;
+                    try {
+                        parsedArgs = typeof call.arguments === 'string' ? JSON.parse(call.arguments || '{}') : call.arguments;
+                    } catch {
+                        toolResults.push({
+                            call,
+                            content: JSON.stringify({ error: 'Invalid JSON arguments for ResolveClash.' }),
+                        });
+                        continue;
+                    }
+                    const pairKey = clashPairKey(parsedArgs?.attacker_ids, parsedArgs?.defender_ids);
+                    if (pairKey !== '::' && clashCache.has(pairKey)) {
+                        toolResults.push({
+                            call,
+                            content: JSON.stringify({ cached: true, ...clashCache.get(pairKey) }),
+                        });
+                        continue;
+                    }
+                    const resolved = executeResolveClash(parsedArgs, activeDocument, {
+                        frozenAreaIds: prompt.bubble.frozenAreaIds,
+                        clashId: `clash-${clashReceipts.length + 1}`,
+                    });
+                    if (!resolved.ok) {
+                        toolResults.push({ call, content: JSON.stringify({ error: resolved.error }) });
+                        continue;
+                    }
+                    clashCache.set(pairKey, resolved.receipt);
+                    clashReceipts.push(resolved.receipt);
+                    toolResults.push({ call, content: JSON.stringify(resolved.receipt) });
+                }
+                loopMessages = appendToolExchange(loopMessages, turn.text, turn.toolCalls, toolResults);
+                repository.renewJobLease({ jobId: job.id, leaseToken: job.leaseToken, leaseMs: MAP_EVOLUTION_LEASE_MS });
+            }
             const parsed = parseMapArchitectResponse(raw);
             transaction = parsed.value ? { ...parsed.value } : null;
             rawOutcomes = transaction?.report_outcomes;
@@ -536,7 +640,7 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
             });
             if (exhausted) throw new MultihogStateError(error?.hint || 'Map Evolution transaction was rejected.',
                 error?.code || 'MAP_EVOLUTION_COMMIT_FAILED', 502, committed.errors);
-            userPrompt = correctionPrompt({ ...prompt.options, priorOutput: raw, errors: committed.errors, attempt: attempt + 1 });
+            userPrompt = correctionPrompt({ ...prompt.options, priorOutput: raw, errors: committed.errors, attempt: attempt + 1, clashReceipts });
             repository.renewJobLease({ jobId: job.id, leaseToken: job.leaseToken, leaseMs: MAP_EVOLUTION_LEASE_MS });
         }
         if (committed.document) {
@@ -610,6 +714,14 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
             departed: Array.isArray(committed.departures) ? committed.departures.length : 0,
             ...(compressed?.compactedAssetIds?.length ? { compactedAssets: compressed.compactedAssetIds.length } : {}),
             ...(compressed?.prunedAssetIds?.length ? { prunedAssets: compressed.prunedAssetIds.length } : {}),
+            ...(clashReceipts.length ? { clashes: clashReceipts.map(({ clash_id, objective, outcome, attacker, defender, rolls }) => ({
+                clash_id,
+                objective,
+                outcome,
+                margin: rolls.margin,
+                attackerKilled: attacker.killed,
+                defenderKilled: defender.killed,
+            })) } : {}),
             ...(skippedFrozen.length ? { skippedFrozen } : {}) });
     };
     try {

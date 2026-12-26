@@ -303,7 +303,12 @@ function makeLiveProvider({ base, model, headers }, trace, stageRef) {
         const res = await fetch(`${base}/chat/completions`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...headers },
-            body: JSON.stringify({ model, messages: req.messages, stream: false }),
+            body: JSON.stringify({
+                model,
+                messages: req.messages,
+                ...(Array.isArray(req.tools) && req.tools.length ? { tools: req.tools } : {}),
+                stream: false,
+            }),
         });
         const latencyMs = Date.now() - startedAt;
         if (!res.ok) throw new Error(`Chat completion failed: ${res.status} ${await res.text()}`);
@@ -312,6 +317,7 @@ function makeLiveProvider({ base, model, headers }, trace, stageRef) {
         const usage = data?.usage || {};
         const reasoning = String(msg.reasoning_content || '');
         const content = String(msg.content || '');
+        const toolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
         trace.push({
             stage: stageRef.current,
             purpose: req.purpose,
@@ -322,13 +328,26 @@ function makeLiveProvider({ base, model, headers }, trace, stageRef) {
             reasoningChars: reasoning.length,
             reasoning: args.save || args.cot ? reasoning : '',
             content,
+            toolCalls: toolCalls.map(tc => ({
+                id: tc.id,
+                name: tc.function?.name || '',
+                arguments: tc.function?.arguments || '',
+            })),
             wasCorrectionRetry,
             correctionExcerpt: wasCorrectionRetry ? extractCorrectionExcerpt(userText) : '',
         });
         if (args.cot && reasoning) {
             console.log(`--- COT (${stageRef.current} / ${req.purpose} #${attemptIndex}) ---\n${reasoning}\n---`);
         }
-        yield { type: 'delta', text: content };
+        for (const tc of toolCalls) {
+            yield {
+                type: 'tool_call',
+                id: tc.id,
+                name: tc.function?.name || '',
+                arguments: tc.function?.arguments || '{}',
+            };
+        }
+        if (content) yield { type: 'delta', text: content };
     };
 }
 
@@ -336,12 +355,20 @@ function summarizeStage(stageName, run, trace) {
     const entries = trace.filter(entry => entry.stage === stageName && entry.purpose === 'map-evolution');
     const compressionEntries = trace.filter(entry => entry.stage === stageName && entry.purpose === 'map-evolution-compress');
     const firstRetry = entries.find(entry => entry.wasCorrectionRetry);
+    const evoJob = Array.isArray(run?.jobs) ? run.jobs.find(j => j.kind === 'map-evolution') : null;
+    const clashes = Array.isArray(evoJob?.output?.sites)
+        ? evoJob.output.sites.flatMap(site => Array.isArray(site?.clashes) ? site.clashes : [])
+        : [];
+    const finalJsonCalls = entries.filter(entry => !(Array.isArray(entry.toolCalls) && entry.toolCalls.length));
     return {
         stage: stageName,
         runStatus: run?.status || 'unknown',
-        attempts: entries.length,
+        attempts: Math.max(1, finalJsonCalls.length),
+        toolCallRounds: entries.filter(entry => Array.isArray(entry.toolCalls) && entry.toolCalls.length).length,
+        clashCount: clashes.length,
+        clashes,
         compressionCalls: compressionEntries.length,
-        firstShot: entries.length === 1 && run?.status === 'finalized',
+        firstShot: finalJsonCalls.length === 1 && !firstRetry && run?.status === 'finalized',
         attempt1Rejection: firstRetry?.correctionExcerpt || '',
         latencyMs: [...entries, ...compressionEntries].reduce((sum, entry) => sum + (entry.latencyMs || 0), 0),
         promptTokens: [...entries, ...compressionEntries].reduce((sum, entry) => sum + (entry.promptTokens || 0), 0),

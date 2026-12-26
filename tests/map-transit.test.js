@@ -976,3 +976,144 @@ describe('Step 3 combined threats — simultaneous overland + gateway arrivals',
         }
     });
 });
+
+describe('Map Evolution ResolveClash autoresolve tool', () => {
+    test('executes ResolveClash round-trip, pins receipt on validation retry, and prevents rerolling the same clash', async () => {
+        const localRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'map-clash-exec-'));
+        const localDirs = {
+            root: localRoot,
+            chats: path.join(localRoot, 'chats'),
+            groupChats: path.join(localRoot, 'group chats'),
+            groups: path.join(localRoot, 'groups'),
+            worlds: path.join(localRoot, 'worlds'),
+        };
+        for (const dir of Object.values(localDirs)) fs.mkdirSync(dir, { recursive: true });
+        const lApp = new AppStateRepository(localRoot);
+        const lLore = new LorebookRepository(localRoot);
+        const lChats = new ChatStateRepository(localDirs, { reconcileProjections: false });
+        const lState = new MultihogRepository(localRoot);
+        try {
+            const lChat = lChats.createChat({
+                kind: 'character', ownerKey: 'fixture', name: 'Clash Test', mutationId: 'clash-chat',
+                messages: [{ is_user: false, mes: 'Away. (Location: Weald March)' }],
+            });
+            const lProfile = lState.saveGenerationProfile({
+                name: 'Evo', provider: 'openai', config: { model: 'scripted' },
+                secretRefs: { apiKey: 'api_key_openai' }, mutationId: 'clash-prof', expectedRevision: 0,
+            });
+            const setL = (comp, k, v) => {
+                const sc = comp === 'global-config' ? 'global' : 'campaign';
+                const sid = sc === 'global' ? 'current' : lChat.chatId;
+                lState.commitComponent({
+                    scope: sc, scopeId: sid, component: comp, mutationId: crypto.randomUUID(),
+                    expectedRevision: lState.getComponent(sc, sid, comp).revision,
+                    operations: [{ type: 'set', path: k, value: v }],
+                });
+            };
+            setL('global-config', 'mapEvolutionEnabled', false);
+            setL('scheduler', 'use24hTime', true);
+            setL('tracker', 'currentMemo', `[TIME]\nCurrent Time: ${formatCampaignTime(lState.database, lChat.chatId, 16 * 60)}\n[/TIME]`);
+
+            const created = lLore.commitEntries({
+                scopeId: lChat.chatId, mutationId: 'clash-seed',
+                operations: [{
+                    op: 'create', book: 'Clash', category: 'LOC', label: 'Millbrook', keys: ['Millbrook'],
+                    fields: { Overview: 'Village.' },
+                    map: { document: {
+                        version: 3, site: 'Millbrook', kind: 'SETTLEMENT',
+                        areas: [{ id: 'gate', name: 'North Gate', knowledge: 'KNOWN', geometry: ['Gate.'], connections: [] }],
+                        assets: [
+                            { id: 'raiders', kind: 'GROUP', name: 'Goblin raiders', location: 'gate', state: 'ACTIVE', knowledge: 'UNREVEALED', count: 8, detail: 'Attacking.' },
+                            { id: 'militia', kind: 'GROUP', name: 'Village militia', location: 'gate', state: 'ALERT', knowledge: 'KNOWN', count: 6, detail: 'Defending.' },
+                        ],
+                    } },
+                }],
+            });
+            const siteId = created.created[0].id;
+            const queued = lChats.queueEvolutionTask({
+                chatId: lChat.chatId, expectedRevision: lChat.revision, loadToken: lChat.loadToken,
+                profileId: lProfile.id, expectedProfileRevision: lProfile.revision,
+                mutationId: 'clash-q', options: { siteIds: [siteId] },
+            });
+
+            let step = 0;
+            let firstReceipt = null;
+            let secondToolResponse = null;
+            let retryPrompt = '';
+            const coord = new GenerationCoordinator(lState, {
+                chats: lChats, lore: lLore, directories: localDirs, readSecret: () => 'x',
+                provider: { async *dispatch(req) {
+                    step++;
+                    if (step === 1) {
+                        expect(req.tools?.[0]?.function?.name).toBe('ResolveClash');
+                        yield {
+                            type: 'tool_call', id: 'call-1', name: 'ResolveClash',
+                            arguments: JSON.stringify({
+                                attacker_ids: ['raiders'], defender_ids: ['militia'],
+                                attacker_quality: 'irregular', defender_quality: 'trained',
+                                fortification: 'barricaded', engagement: 'assault',
+                                objective: 'storm north gate',
+                            }),
+                        };
+                        return;
+                    }
+                    if (step === 2) {
+                        const toolMsg = req.messages.find(m => m.role === 'tool');
+                        firstReceipt = JSON.parse(toolMsg.content);
+                        expect(firstReceipt.clash_id).toBe('clash-1');
+                        // Deliberately return invalid operation (missing actor on DEAD) to force validation retry.
+                        yield { type: 'delta', text: JSON.stringify({
+                            operation_id: 'evo-clash-1',
+                            operations: [{ op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'raiders', state: 'DEAD', cause: 'Wiped out.' }],
+                        }) };
+                        return;
+                    }
+                    if (step === 3) {
+                        retryPrompt = req.messages[1].content;
+                        // Try to reroll the exact same pair — executor must return cached receipt!
+                        yield {
+                            type: 'tool_call', id: 'call-2', name: 'ResolveClash',
+                            arguments: JSON.stringify({
+                                attacker_ids: ['raiders'], defender_ids: ['militia'],
+                                attacker_quality: 'elite', defender_quality: 'rabble',
+                                fortification: 'none', engagement: 'desperate',
+                                objective: 'attempting to reroll',
+                            }),
+                        };
+                        return;
+                    }
+                    const toolMsg2 = req.messages.find(m => m.role === 'tool');
+                    secondToolResponse = JSON.parse(toolMsg2.content);
+                    const attSurv = firstReceipt.attacker.surviving_count;
+                    const defSurv = firstReceipt.defender.surviving_count;
+                    yield { type: 'delta', text: JSON.stringify({
+                        operation_id: 'evo-clash-1',
+                        operations: [
+                            attSurv > 0
+                                ? { op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'raiders', count: attSurv, cause: `Outcome: ${firstReceipt.outcome}.` }
+                                : { op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'raiders', state: 'DEAD', actor: 'militia', cause: `Outcome: ${firstReceipt.outcome}.` },
+                            defSurv > 0
+                                ? { op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'militia', count: defSurv, cause: `Outcome: ${firstReceipt.outcome}.` }
+                                : { op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'militia', state: 'DEAD', actor: 'raiders', cause: `Outcome: ${firstReceipt.outcome}.` },
+                        ],
+                    }) };
+                } },
+            });
+            await coord.waitForIdle();
+
+            expect(retryPrompt).toContain('RESOLVED CLASHES (BINDING');
+            expect(secondToolResponse.cached).toBe(true);
+            expect(secondToolResponse.rolls).toEqual(firstReceipt.rolls);
+            expect(secondToolResponse.attacker).toEqual(firstReceipt.attacker);
+            expect(secondToolResponse.defender).toEqual(firstReceipt.defender);
+
+            const run = lState.getGenerationRun(queued.runId);
+            const evoJob = run.jobs.find(j => j.kind === 'map-evolution');
+            expect(evoJob.output.sites[0].clashes).toHaveLength(1);
+            expect(evoJob.output.sites[0].clashes[0].outcome).toBe(firstReceipt.outcome);
+        } finally {
+            lState.close(); lChats.close(); lLore.close(); lApp.close();
+            fs.rmSync(localRoot, { recursive: true, force: true });
+        }
+    });
+});

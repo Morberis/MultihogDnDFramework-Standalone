@@ -1,5 +1,6 @@
 /** Pure Map Evolution prompt composition shared by server-owned jobs. */
 import { formatDungeonMapForEvolution, normalizeMapSiteKind } from './dungeon-reality.js';
+import { formatClashReceiptsForCorrection } from './map-clash-lib.js';
 import { evolutionAttentionHint, evolutionClockLandmarks, formatEvolutionThreadLine, formatEvolutionElapsedMinutes, stripEvolutionDigestSitePrefix } from './map-evolution-lib.js';
 
 export const EVOLUTION_AUTHORITY_CONTRACT = `AUTONOMOUS EVOLUTION RULES
@@ -229,8 +230,9 @@ ${initiative}
 Output only the required JSON object. Include report_outcomes when World Report pressures are supplied: [{"report_id":"exact supplied id","status":"materialized|already_realized_by_play|considered"}]. Use {"noop":true} only if no valid change or closure fits. When in doubt between stasis and a plausible change, choose change.`;
 }
 
-export function correctionPrompt({ site, priorOutput, errors, attempt, ...options }) {
+export function correctionPrompt({ site, priorOutput, errors, attempt, clashReceipts = [], ...options }) {
     const frozen = errors?.filter(error => error.code === 'PLAYER_BUBBLE_FROZEN') || [];
+    const clashBlock = formatClashReceiptsForCorrection(clashReceipts);
     const reminder = frozen.length ? `
 
 FROZEN AREA CORRECTION
@@ -244,7 +246,7 @@ Requested site: ${site.siteRoot}
 VALIDATION ERRORS
 ${formatFailure(errors)}
 
-Field reminder: Every operation needs a short cause (one brief sentence, ~25 words). Use "thread_status" (never "thread"). DEAD/DESTROYED also needs actor ("party", an asset id, or a short off-map name). Packs are one GROUP with count (2-99), not many singleton CREATUREs. SET_ASSET count for attrition. MOVE_ASSET uses "to" and optional "from", never "location". SET_CONNECTION uses "from", "to", "state", and "detail" (never "asset_id", "connection_id", or "direction"). SET_AREA uses "area_id" (never "asset_id") and "geometry_append" (array of strings). On SUBDUNGEON/SUBINTERIOR gateways, only "detail" (and "knowledge") may change — never "state". ADD_ASSET uses "location" for the destination area. DEPART_ASSET uses "asset_id", "route_id", "to_site", "travel_minutes" (integer 1-525600 for overland routes; 0-525600 for HOSTED GATEWAY), "purpose", and "cause" (no "state" or "detail").
+Field reminder: Every operation needs a short cause (one brief sentence, ~25 words). Use "thread_status" (never "thread"). DEAD/DESTROYED also needs actor ("party", an asset id, or a short off-map name). Packs are one GROUP with count (2-99), not many singleton CREATUREs. SET_ASSET count for attrition. MOVE_ASSET uses "to" and optional "from", never "location". SET_CONNECTION uses "from", "to", "state", and "detail" (never "asset_id", "connection_id", or "direction"). SET_AREA uses "area_id" (never "asset_id") and "geometry_append" (array of strings). On SUBDUNGEON/SUBINTERIOR gateways, only "detail" (and "knowledge") may change — never "state". ADD_ASSET uses "location" for the destination area. DEPART_ASSET uses "asset_id", "route_id", "to_site", "travel_minutes" (integer 1-525600 for overland routes; 0-525600 for HOSTED GATEWAY), "purpose", and "cause" (no "state" or "detail").${clashBlock}
 
 PREVIOUS OUTPUT EXCERPT (up to 1000 characters)
 ${String(priorOutput || '').slice(0, 1000)}
