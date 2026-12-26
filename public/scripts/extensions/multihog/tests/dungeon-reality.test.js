@@ -18,6 +18,7 @@ import {
     extractHiddenDungeonDeltaBlocks,
     extractHiddenDungeonMapBlocks,
     findLatestDungeonLocation,
+    findStaleAreaPhraseInDetail,
     formatDungeonMapForNarrator,
     formatDungeonMapForPlayer,
     formatDungeonMapForUpdater,
@@ -2543,5 +2544,94 @@ The last guard falls and a loose stone reveals a niche.
         };
         const byContainment = resolveCurrentMapPlacement(renamedIdMap, 'Saltmir Coast, Gullharrow, Ice-House Wharf, Ice-House Roof');
         expect(byContainment.area?.id).toBe('roof-deck');
+    });
+
+    it('rejects EVOLVED MOVE_ASSET with stale location wording in detail (Schrodinger cart) and accepts clean updates', () => {
+        const millbrook = normalizeDungeonMapDocument({
+            version: 3,
+            site: 'Millbrook Village',
+            kind: 'SETTLEMENT',
+            areas: [
+                { id: 'village-green', name: 'Village Green', knowledge: 'DISCOVERED', geometry: [], connections: [{ to: 'granary', state: 'OPEN', detail: '' }] },
+                { id: 'granary', name: 'Tithe Granary', knowledge: 'DISCOVERED', geometry: [], connections: [{ to: 'village-green', state: 'OPEN', detail: '' }] },
+                { id: 'north-gate', name: 'North Gate', knowledge: 'DISCOVERED', geometry: [], connections: [{ to: 'south-gate', state: 'OPEN', detail: '' }] },
+                { id: 'south-gate', name: 'South Gate', knowledge: 'DISCOVERED', geometry: [], connections: [{ to: 'north-gate', state: 'OPEN', detail: '' }] },
+            ],
+            assets: [
+                {
+                    id: 'reeve-s-tithe-wagon', kind: 'OBJECT', name: "Reeve's tithe wagon",
+                    location: 'village-green', state: 'INTACT', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION',
+                    detail: "The reeve's one cart stands loaded on the green with the recovered rye sack.",
+                },
+                {
+                    id: 'writ-courier', kind: 'CREATURE', name: 'Writ courier',
+                    location: 'village-green', state: 'ACTIVE', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION',
+                    detail: 'Carrying a green-wax writ after fleeing from the green.',
+                },
+                {
+                    id: 'gate-guard', kind: 'CREATURE', name: 'Gate guard',
+                    location: 'north-gate', state: 'ACTIVE', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION',
+                    detail: 'Leaning on a spear at the gate.',
+                },
+                {
+                    id: 'secret-crate', kind: 'OBJECT', name: 'Secret crate',
+                    location: 'village-green', state: 'INTACT', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION',
+                    detail: 'Bound with iron hoops. [PRIVATE: previously hidden on the green]',
+                },
+            ],
+        });
+
+        // Exact reproduction: moving cart from Village Green -> Tithe Granary without rewriting "on the green".
+        const rejected = applyDungeonMapTransaction(millbrook, {
+            operation_id: 'shelter-cart-stale',
+            operations: [{
+                op: 'MOVE_ASSET', evidence: 'EVOLVED', asset_id: 'reeve-s-tithe-wagon',
+                to: 'granary', cause: 'Garrick sheltered the cart under the granary roof.',
+            }],
+        });
+        expect(rejected.ok).toBe(false);
+        expect(rejected.errors.some(e => e.code === 'STALE_LOCATION_IN_DETAIL')).toBe(true);
+        expect(rejected.errors.find(e => e.code === 'STALE_LOCATION_IN_DETAIL')?.received).toBe('on the green');
+
+        // Accepted when detail is rewritten on MOVE_ASSET itself.
+        const fixedOnMove = applyDungeonMapTransaction(millbrook, {
+            operation_id: 'shelter-cart-fixed',
+            operations: [{
+                op: 'MOVE_ASSET', evidence: 'EVOLVED', asset_id: 'reeve-s-tithe-wagon',
+                to: 'granary', detail: "The reeve's loaded cart sits sheltered beneath the granary roof.",
+                cause: 'Garrick sheltered the cart under the granary roof.',
+            }],
+        });
+        expect(fixedOnMove.ok).toBe(true);
+        expect(fixedOnMove.document.assets.find(a => a.id === 'reeve-s-tithe-wagon')?.detail).toContain('granary roof');
+
+        // Accepted when a companion SET_ASSET updates detail in the same transaction.
+        const fixedViaSet = applyDungeonMapTransaction(millbrook, {
+            operation_id: 'shelter-cart-set',
+            operations: [
+                { op: 'MOVE_ASSET', evidence: 'EVOLVED', asset_id: 'reeve-s-tithe-wagon', to: 'granary', cause: 'Moved inside.' },
+                { op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'reeve-s-tithe-wagon', detail: 'Loaded cart sheltered inside the granary.', cause: 'Updated placement.' },
+            ],
+        });
+        expect(fixedViaSet.ok).toBe(true);
+
+        // Zero false positives: "green-wax writ", "from the green", shared noun "gate", and [PRIVATE] text.
+        const noFalsePositives = applyDungeonMapTransaction(millbrook, {
+            operation_id: 'clean-moves',
+            operations: [
+                { op: 'MOVE_ASSET', evidence: 'EVOLVED', asset_id: 'writ-courier', to: 'granary', cause: 'Stepped inside.' },
+                { op: 'MOVE_ASSET', evidence: 'EVOLVED', asset_id: 'gate-guard', to: 'south-gate', cause: 'Rotated watch.' },
+                { op: 'MOVE_ASSET', evidence: 'EVOLVED', asset_id: 'secret-crate', to: 'granary', cause: 'Carried inside.' },
+            ],
+        });
+        expect(noFalsePositives.ok).toBe(true);
+
+        // Direct helper check for exact area-name detection vs directional exclusion.
+        expect(findStaleAreaPhraseInDetail('Stacked inside the Village Green well.', { id: 'village-green', name: 'Village Green' }, { id: 'granary', name: 'Tithe Granary' })?.phrase).toBe('Village Green');
+        expect(findStaleAreaPhraseInDetail('Fled from Village Green before dusk.', { id: 'village-green', name: 'Village Green' }, { id: 'granary', name: 'Tithe Granary' })).toBeNull();
+
+        // Narrator injection includes explicit Area heading precedence.
+        const injection = buildDungeonRealityInjection({ siteRoot: 'Millbrook Village', document: millbrook }, 'Weald March, Millbrook Village, Village Green');
+        expect(injection).toContain('Area headings override stale location wording in detail.');
     });
 });

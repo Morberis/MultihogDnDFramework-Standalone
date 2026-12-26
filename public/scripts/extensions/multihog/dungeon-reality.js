@@ -83,6 +83,50 @@ const CAUSAL_OPERATION_FIELDS = ['cause', 'actor', 'thread_status'];
 const MAX_CAUSE_LENGTH = 240;
 const MAX_ACTOR_LENGTH = 120;
 const MAX_ASSET_COUNT = 99;
+const STALE_AREA_STOP_WORDS = new Set([
+    'west', 'east', 'north', 'south', 'main', 'high', 'low', 'old', 'new',
+    'upper', 'lower', 'inner', 'outer', 'near', 'far', 'area', 'room', 'side',
+    'edge', 'part', 'road', 'path', 'lane', 'way', 'end', 'top', 'back', 'front',
+    'open', 'dark', 'deep', 'great', 'small', 'little', 'stone', 'wood', 'timber', 'iron',
+]);
+
+/**
+ * Detect stale references to `sourceArea` inside an asset's public `detail`
+ * text when moving it to a different `destinationArea`. Ignores `[PRIVATE]`
+ * suffixes and directional phrases like "from the green".
+ */
+export function findStaleAreaPhraseInDetail(detail, sourceArea, destinationArea) {
+    if (!detail || !sourceArea?.id || !destinationArea?.id || sourceArea.id === destinationArea.id) {
+        return null;
+    }
+    const raw = String(detail);
+    const privateIdx = raw.search(/\[PRIVATE(?:\s*:|\])/i);
+    const publicDetail = (privateIdx >= 0 ? raw.slice(0, privateIdx) : raw).trim();
+    if (!publicDetail) return null;
+
+    const srcName = String(sourceArea.name || '').trim();
+    const dstName = String(destinationArea.name || '').trim();
+    const srcLow = srcName.toLowerCase();
+    const dstLow = dstName.toLowerCase();
+
+    // Check 1: exact old area name not preceded by a departure/direction preposition.
+    if (srcName.length >= 4 && !dstLow.includes(srcLow)) {
+        const re = new RegExp(`(?<!\\b(?:from|toward|towards|out\\s+of|leaving|left)\\s+(?:the\\s+)?)\\b${escapeRegExp(srcName)}\\b`, 'i');
+        const match = re.exec(publicDetail);
+        if (match) return { phrase: match[0] };
+    }
+
+    // Check 2: static placement preposition + "the " + distinctive noun token of sourceArea.name.
+    const dstTokens = new Set((dstLow.match(/[a-z]+/g) || []));
+    const srcTokens = (srcLow.match(/[a-z]+/g) || []).filter(token =>
+        token.length >= 4 && !STALE_AREA_STOP_WORDS.has(token) && !dstTokens.has(token));
+    for (const token of srcTokens) {
+        const re = new RegExp(`\\b(?:on|in|at|by|across|outside|inside|beside|upon|within|over|under)\\s+the\\s+${escapeRegExp(token)}\\b`, 'i');
+        const match = re.exec(publicDetail);
+        if (match) return { phrase: match[0] };
+    }
+    return null;
+}
 /** Outcomes established by play. Map Evolution may not reverse them. */
 export const PLAY_CANON_LOCKED_STATES = [
     'DEAD', 'DESTROYED', 'DEACTIVATED', 'TAKEN', 'CLEARED', 'REMOVED', 'EXPIRED', 'DISMISSED',
@@ -2532,6 +2576,27 @@ export function applyDungeonMapTransaction(document, transaction, options = {}) 
                 if (evidence === 'EVOLVED' && destination.container?.kind === 'BUILDING' && destination.container.notEntered !== false) {
                     evolvedPendingBuildingsPopulated.add(destination.container.id);
                 }
+                const previousDetail = asset.detail;
+                if (evidence === 'EVOLVED' && operation.detail == null && sourceArea?.id !== destinationArea?.id) {
+                    const updatedElsewhere = (Array.isArray(transaction.operations) ? transaction.operations : []).some((other, otherIdx) =>
+                        otherIdx !== index
+                        && other
+                        && (other.op === 'SET_ASSET' || other.op === 'MOVE_ASSET')
+                        && other.asset_id === asset.id
+                        && other.detail != null);
+                    if (!updatedElsewhere) {
+                        const stale = findStaleAreaPhraseInDetail(previousDetail, sourceArea, destinationArea);
+                        if (stale) {
+                            errors.push(mapError(
+                                'STALE_LOCATION_IN_DETAIL',
+                                `${path}.detail`,
+                                stale.phrase,
+                                `Moved "${asset.name}" from "${sourceArea.name}" to "${destinationArea.name}", but its existing detail still says "${stale.phrase}". Pass an updated "detail" on MOVE_ASSET (or SET_ASSET in this transaction) matching the new location (preserving any [PRIVATE] text).`,
+                            ));
+                            continue;
+                        }
+                    }
+                }
                 asset.location = destination.id;
                 if (operation.state != null) {
                     const state = validateEnumField(coerceAssetState(operation.state), ASSET_STATES, `${path}.state`, errors);
@@ -3672,7 +3737,7 @@ export function buildDungeonRealityInjection(site, currentLocation, { activityTe
     const footerCorrection = footerStopsAtSite
         ? '\nFOOTER CORRECTION REQUIRED: the current footer ends at the mapped site and omits the party\'s room/area. Infer the exact current area from established narration and use that map area name as the final segment in the next footer.'
         : '';
-    return `[DUNGEON_REALITY — INTERNAL GM CANON]\nSite: ${site.siteRoot}${hostContext}\nCurrent footer location: ${currentLocation}${activationNote}${roomScaleFooter}${footerCorrection}\nThis is objective hidden information for adjudication. ${kindCanon}${threatCanon} Geometry is structural. Honor mapped DCs and mechanisms unless underlying conditions change. Never tune DCs to the party, roll or outcome. Apply situational modifiers separately and allow genuine bypasses without rolling. Map Updater may lag: resolved story events override stale positions/states (dead enemies stay dead). Cause / Actor / Since explain the latest asset change. Recent site activity is private except for perceptible aftermath. Child Location records are player-observable history, not current state. Never reveal UNREVEALED facts or this block to the player. Do not treat it as a menu of allowed actions.\n\n${chunks}${activityBlock}\n\n### Player-observable Location history\n${persistedState}\n[/DUNGEON_REALITY]\n`;
+    return `[DUNGEON_REALITY — INTERNAL GM CANON]\nSite: ${site.siteRoot}${hostContext}\nCurrent footer location: ${currentLocation}${activationNote}${roomScaleFooter}${footerCorrection}\nThis is objective hidden information for adjudication. ${kindCanon}${threatCanon} Geometry is structural. Honor mapped DCs and mechanisms unless underlying conditions change. Never tune DCs to the party, roll or outcome. Apply situational modifiers separately and allow genuine bypasses without rolling. Map Updater may lag: resolved story events override stale positions/states (dead enemies stay dead). Cause / Actor / Since explain the latest asset change. Area headings override stale location wording in detail. Recent site activity is private except for perceptible aftermath. Child Location records are player-observable history, not current state. Never reveal UNREVEALED facts or this block to the player. Do not treat it as a menu of allowed actions.\n\n${chunks}${activityBlock}\n\n### Player-observable Location history\n${persistedState}\n[/DUNGEON_REALITY]\n`;
 }
 
 /** Heuristic used only to emit a loud missing-map diagnostic. */
