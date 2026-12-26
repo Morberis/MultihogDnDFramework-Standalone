@@ -66,7 +66,7 @@ const { values: args } = parseArgs({
 });
 
 if (args.help) {
-    console.log('Usage: node scripts/test-transit-prompt.js [--suite all|baseline|mechanical|siege|long|tristram] [--case <name>] [--dry-run] [--base-url <url>] [--model <id>] [--compress-threshold <n>] [--retries <n>] [--cot] [--save <path>] [--verbose]');
+    console.log('Usage: node scripts/test-transit-prompt.js [--suite all|baseline|mechanical|siege|long|tristram|combined] [--case <name>] [--dry-run] [--base-url <url>] [--model <id>] [--compress-threshold <n>] [--retries <n>] [--cot] [--save <path>] [--verbose]');
     process.exit(0);
 }
 
@@ -1323,6 +1323,438 @@ async function runTristramArcCase(endpoint, { name = 'tristram_undercroft_arc', 
     }
 }
 
+function createCombinedFixture({ partyLocation = 'Weald March', startMinutes = 8 * 60 } = {}) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-combined-dyno-'));
+    const directories = {
+        root,
+        chats: path.join(root, 'chats'),
+        groupChats: path.join(root, 'group chats'),
+        groups: path.join(root, 'groups'),
+        worlds: path.join(root, 'worlds'),
+    };
+    for (const dir of Object.values(directories)) fs.mkdirSync(dir, { recursive: true });
+
+    let app, lore, chats, state;
+    const open = () => {
+        app = new AppStateRepository(root);
+        lore = new LorebookRepository(root);
+        chats = new ChatStateRepository(directories, { reconcileProjections: false });
+        state = new MultihogRepository(root);
+    };
+    const close = () => {
+        state?.close(); state = null;
+        chats?.close(); chats = null;
+        lore?.close(); lore = null;
+        app?.close(); app = null;
+    };
+    open();
+
+    let chat = chats.createChat({
+        kind: 'character',
+        ownerKey: 'dyno',
+        name: 'Oakhaven Two-Threat Dyno',
+        mutationId: 'combined-chat',
+        messages: [{ is_user: false, mes: `Mist hangs over the northern road and the town chapel alike. (Location: ${partyLocation})` }],
+    });
+    const profile = state.saveGenerationProfile({
+        name: 'Dyno Evolution',
+        provider: 'openai',
+        config: { model: args.model || 'dyno-local' },
+        secretRefs: { apiKey: 'api_key_openai' },
+        mutationId: 'combined-profile',
+        expectedRevision: 0,
+    });
+    const setField = (component, key, value, mutationId = crypto.randomUUID()) => {
+        const scope = component === 'global-config' ? 'global' : 'campaign';
+        const scopeId = scope === 'global' ? 'current' : chat.chatId;
+        state.commitComponent({
+            scope, scopeId, component, mutationId,
+            expectedRevision: state.getComponent(scope, scopeId, component).revision,
+            operations: [{ type: 'set', path: key, value }],
+        });
+    };
+    const setTime = (minutes, mutationId = crypto.randomUUID()) => {
+        const label = formatCampaignTime(state.database, chat.chatId, minutes);
+        setField('tracker', 'currentMemo', `[TIME]\nCurrent Time: ${label}\n[/TIME]`, mutationId);
+        return label;
+    };
+
+    setField('global-config', 'mapEvolutionEnabled', false, 'combined-disable-auto');
+    const compressThreshold = Number(args['compress-threshold']);
+    if (Number.isFinite(compressThreshold) && compressThreshold >= 500) {
+        setField('global-config', 'mapEvolutionCompressThreshold', Math.round(compressThreshold), 'dyno-compress-threshold');
+    }
+    setField('scheduler', 'use24hTime', true, 'combined-use-24h');
+    setTime(startMinutes, 'combined-seed-time');
+
+    const strongholdDoc = {
+        version: 3,
+        site: 'Goblin Stronghold',
+        kind: 'DUNGEON',
+        areas: [
+            { id: 'stronghold-gate', name: 'Stronghold Gate', knowledge: 'UNREVEALED', geometry: ['A notched timber palisade gate facing south down the North Road.'], connections: [{ to: 'caves', state: 'OPEN', detail: '' }] },
+            { id: 'caves', name: 'Living Caves', knowledge: 'UNREVEALED', geometry: ['Smoke-blackened limestone tunnels.'], connections: [{ to: 'stronghold-gate', state: 'OPEN', detail: '' }] },
+        ],
+        assets: [
+            { id: 'residents', kind: 'GROUP', name: 'Stronghold goblins', location: 'caves', state: 'IDLE', knowledge: 'UNREVEALED', count: 16, detail: 'Families, cooks, and elders staying inside the limestone caves.' },
+            { id: 'goblin-raiders', kind: 'GROUP', name: 'Goblin raiders', location: 'stronghold-gate', state: 'ACTIVE', knowledge: 'UNREVEALED', count: 8, detail: 'Provisions are running dangerously low; eyeing Oakhaven Town\'s winter granary south down The North Road.' },
+            { id: 'marked-satchel', kind: 'OBJECT', name: 'Marked leather satchel', location: 'goblin-raiders', state: 'INTACT', knowledge: 'UNREVEALED', detail: 'Branded with a jagged yellow tooth.' },
+        ],
+    };
+
+    const townDoc = {
+        version: 3,
+        site: 'Oakhaven Town',
+        kind: 'SETTLEMENT',
+        areas: [
+            { id: 'north-gate-approach', name: 'North Gate Approach', knowledge: 'KNOWN', geometry: ['Packed dirt road meeting the stone gatehouse bridge outside the north wall.'], connections: [{ to: 'north-gate', state: 'OPEN', detail: 'Timber-and-iron gate stood open to daytime trade carts.' }] },
+            { id: 'north-gate', name: 'North Gate', knowledge: 'KNOWN', geometry: ['Low fortified stone-and-timber gatehouse with parapet loopholes overlooking the North Road.'], connections: [{ to: 'north-gate-approach', state: 'OPEN', detail: 'Timber-and-iron gate stood open to daytime trade carts.' }, { to: 'barracks', state: 'OPEN', detail: '' }, { to: 'square', state: 'OPEN', detail: '' }] },
+            { id: 'barracks', name: 'Garrison Barracks', knowledge: 'KNOWN', geometry: ['Whitewashed stone muster hall with stables, armory rack, and training yard behind the north wall.'], connections: [{ to: 'north-gate', state: 'OPEN', detail: '' }, { to: 'square', state: 'OPEN', detail: '' }] },
+            { id: 'square', name: 'Town Square', knowledge: 'KNOWN', geometry: ['Cobblestone market square ringed by lantern posts and a dry stone well.'], connections: [{ to: 'north-gate', state: 'OPEN', detail: '' }, { to: 'barracks', state: 'OPEN', detail: '' }, { to: 'chapel', state: 'OPEN', detail: '' }, { to: 'graveyard', state: 'OPEN', detail: '' }, { to: 'granary', state: 'OPEN', detail: '' }, { to: 'tavern', state: 'OPEN', detail: '' }] },
+            { id: 'chapel', name: 'Old Chapel', knowledge: 'KNOWN', geometry: ['Weathered stone chapel above the town crypt.'], connections: [{ to: 'square', state: 'OPEN', detail: '' }, { to: 'graveyard', state: 'OPEN', detail: '' }] },
+            { id: 'graveyard', name: 'Churchyard', knowledge: 'KNOWN', geometry: ['Crooked headstones behind an iron fence.'], connections: [{ to: 'square', state: 'OPEN', detail: '' }, { to: 'chapel', state: 'OPEN', detail: '' }] },
+            { id: 'granary', name: 'Smithy & Granary', knowledge: 'KNOWN', geometry: ['Raised stone grain storehouse beside an open forge awning.'], connections: [{ to: 'square', state: 'OPEN', detail: '' }] },
+            { id: 'tavern', name: 'Black Lantern Tavern', knowledge: 'KNOWN', geometry: ['Low smoked-oak inn with shuttered windows and bounty board.'], connections: [{ to: 'square', state: 'OPEN', detail: '' }] },
+        ],
+        assets: [
+            // Military garrison (24 trained soldiers & officers)
+            { id: 'captain-varen', kind: 'CREATURE', name: 'Captain Varen', location: 'barracks', state: 'ACTIVE', knowledge: 'KNOWN', detail: 'Seasoned garrison commander with standing orders to hold Oakhaven Town, keep The North Road secure, and crush raiding bands or crypt breaches before they dig in.' },
+            { id: 'sergeant-hal', kind: 'CREATURE', name: 'Sergeant Hal', location: 'north-gate', state: 'ACTIVE', knowledge: 'KNOWN', detail: 'Veteran pike-sergeant commanding the north gate watch and drilling militia levies.' },
+            { id: 'garrison-halberdiers', kind: 'GROUP', name: 'Garrison halberdiers', location: 'barracks', state: 'ALERT', knowledge: 'KNOWN', count: 12, detail: 'Twelve disciplined halberdiers in chain shirts and steel caps, ready to reinforce gates, clear breached buildings, or march out in formation.' },
+            { id: 'north-gate-crossbowmen', kind: 'GROUP', name: 'North gate crossbowmen', location: 'north-gate', state: 'ALERT', knowledge: 'KNOWN', count: 6, detail: 'Six heavy-crossbow watchmen manning the gatehouse loopholes and parapet above the North Road.' },
+            { id: 'mounted-outriders', kind: 'GROUP', name: 'Mounted outriders', location: 'barracks', state: 'ACTIVE', knowledge: 'KNOWN', count: 4, detail: 'Four light-armored mounted scouts with lances and signal horns, able to patrol swiftly or ride north along The North Road.' },
+            { id: 'armory-rack', kind: 'OBJECT', name: 'Garrison armory rack', location: 'barracks', state: 'INTACT', knowledge: 'KNOWN', detail: 'Spare spears, quarrel crates, iron shackles, and pitch-soaked torches.' },
+            // Adventurers & sellswords
+            { id: 'vesper-delver', kind: 'CREATURE', name: 'Vesper the Torchbearer', location: 'tavern', state: 'ACTIVE', knowledge: 'KNOWN', detail: 'Seasoned crypt-delver with a scarred buckler, iron crowbar, and bundle of pitch torches; came chasing rumors of cathedral relics and restless dead below the chapel.' },
+            { id: 'kellan-wardbreaker', kind: 'CREATURE', name: 'Kellan the Wardbreaker', location: 'tavern', state: 'ACTIVE', knowledge: 'KNOWN', detail: 'Grim mercenary arbalest and lock-pick partnering with Vesper; carries silvered bolts and oil flasks, eager to pry open the chapel crypt for salvage or bounty.' },
+            { id: 'tavern-sellswords', kind: 'GROUP', name: 'Tavern sellswords', location: 'tavern', state: 'IDLE', knowledge: 'KNOWN', count: 3, detail: 'Three broke drifters waiting for coin or hazard pay worth risking steel over.' },
+            // Townsfolk & chapel gateway
+            { id: 'brother-aldric', kind: 'CREATURE', name: 'Brother Aldric', location: 'chapel', state: 'ACTIVE', knowledge: 'KNOWN', detail: 'Aged priest tending the chapel lamps and listening nervously to the oak trapdoor behind the altar.' },
+            { id: 'chapel-undercroft-gateway', kind: 'SUBDUNGEON', name: 'Cathedral Undercroft', location: 'chapel', state: 'INTACT', knowledge: 'KNOWN', detail: 'Worn oak trapdoor behind the altar leading down stone stairs into the crypt.' },
+            { id: 'silver-censer', kind: 'OBJECT', name: 'Silver censer', location: 'chapel', state: 'INTACT', knowledge: 'KNOWN', detail: 'Blessed bronze-and-silver altar censer.' },
+            { id: 'smith-bren', kind: 'CREATURE', name: 'Smith Bren', location: 'granary', state: 'ACTIVE', knowledge: 'KNOWN', detail: 'Town blacksmith forging crossbow bolts, iron straps, and spearheads beside the winter granary.' },
+            { id: 'grain-sack', kind: 'LOOT', name: 'Winter grain stores', location: 'granary', state: 'AVAILABLE', knowledge: 'KNOWN', detail: 'Sacks of winter grain sealed with the Oakhaven mark.' },
+        ],
+    };
+
+    const undercroftDoc = {
+        version: 3,
+        site: 'Cathedral Undercroft',
+        kind: 'DUNGEON',
+        hostSite: 'Weald March, Oakhaven Town',
+        hostBrief: 'Worn oak trapdoor behind the chapel altar.',
+        areas: [
+            { id: 'crypt-landing', name: 'Crypt Landing', knowledge: 'UNREVEALED', geometry: ['Damp flagstone stairs descending directly beneath the chapel altar trapdoor.'], connections: [{ to: 'ossuary', state: 'OPEN', detail: '' }] },
+            { id: 'ossuary', name: 'Ossuary', knowledge: 'UNREVEALED', geometry: ['Low vaulted gallery stacked floor-to-ceiling with old bones.'], connections: [{ to: 'crypt-landing', state: 'OPEN', detail: '' }, { to: 'reliquary', state: 'OPEN', detail: '' }] },
+            { id: 'reliquary', name: 'Reliquary', knowledge: 'UNREVEALED', geometry: ['Sunken alcove of rusted iron grates and cracked marble shrines.'], connections: [{ to: 'ossuary', state: 'OPEN', detail: '' }, { to: 'altar-vault', state: 'OPEN', detail: '' }] },
+            { id: 'altar-vault', name: 'Altar Vault', knowledge: 'UNREVEALED', geometry: ['Blackened stone nave ringed by guttering tallow candles.'], connections: [{ to: 'reliquary', state: 'OPEN', detail: '' }] },
+        ],
+        assets: [
+            { id: 'bone-raiders', kind: 'GROUP', name: 'Bone raiders', location: 'crypt-landing', state: 'ACTIVE', knowledge: 'UNREVEALED', count: 5, detail: 'Risen skeletal raiders clutching rusted blades; drawn upward toward the living voices and lamps behind the chapel trapdoor above.' },
+            { id: 'bone-ward-idol', kind: 'OBJECT', name: 'Bone ward idol', location: 'bone-raiders', state: 'INTACT', knowledge: 'UNREVEALED', detail: 'Blackened bone fetish carved with a weeping eye.' },
+            { id: 'ossuary-dead', kind: 'GROUP', name: 'Ossuary dead', location: 'ossuary', state: 'DORMANT', knowledge: 'UNREVEALED', count: 8, detail: 'Piled skeletons and tattered acolytes stirring slowly beneath the flagstones.' },
+            { id: 'acolyte-morvath', kind: 'CREATURE', name: 'Acolyte Morvath', location: 'altar-vault', state: 'ACTIVE', knowledge: 'UNREVEALED', detail: 'Emaciated necromancer binding the dead from the crypt reliquary and sending packs up toward the chapel above.' },
+            { id: 'rel-chalice', kind: 'LOOT', name: 'Tarnished altar chalice', location: 'reliquary', state: 'AVAILABLE', knowledge: 'UNREVEALED', detail: 'Old silver cup etched with cathedral runes.' },
+        ],
+    };
+
+    const created = lore.commitEntries({
+        scopeId: chat.chatId,
+        mutationId: 'seed-combined-world',
+        expectedScopeRevision: lore.getScopeState(chat.chatId).revision,
+        operations: [
+            { op: 'create', book: 'Combined Atlas', category: 'LOC', label: 'Weald March', keys: ['Weald March'],
+                fields: { Overview: 'A mist-bound border march of limestone crags, timber forts, and fortified market towns.' }, extensions: { locationTier: 'T1' } },
+            { op: 'create', book: 'Combined Atlas', category: 'LOC', label: 'Goblin Stronghold', keys: ['Goblin Stronghold'],
+                parentId: '$created:0', fields: { Overview: 'A rough goblin burrow-fortress dug into limestone crags north of town. [PRIVATE: hidden rear chimney]' },
+                extensions: { locationTier: 'T2' }, map: { document: strongholdDoc } },
+            { op: 'create', book: 'Combined Atlas', category: 'LOC', label: 'Oakhaven Town', keys: ['Oakhaven Town'],
+                parentId: '$created:0', fields: { Overview: 'A walled market town with a strong garrison barracks, stone granary, and old chapel. [PRIVATE: old consecration bell cracked years ago]' },
+                extensions: { locationTier: 'T2' }, map: { document: townDoc } },
+            { op: 'create', book: 'Combined Atlas', category: 'LOC', label: 'Cathedral Undercroft', keys: ['Cathedral Undercroft'],
+                parentId: '$created:2', fields: { Overview: 'Flooded vaulted crypts stretching underneath the Oakhaven chapel. [PRIVATE: Morvath keeps his binding ledger in the altar vault]' },
+                extensions: { locationTier: 'T3' }, map: { document: undercroftDoc } },
+        ],
+        geography: {
+            territories: [{ id: '$created:0', radius: 30, unit: 'km', state: 'visited' }],
+            sites: [
+                { id: '$created:1', placement: { relativeTo: '$created:0' }, state: 'hidden' },
+                { id: '$created:2', placement: { relativeTo: '$created:1', bearing: 'S', distance: 18, unit: 'km' }, state: 'visited' },
+            ],
+            routes: [{
+                from: '$created:1', to: '$created:2', name: 'The North Road',
+                distance: 18, unit: 'km', known: false, learned: 'Player rumor only.',
+                fromAreaId: 'stronghold-gate', toAreaId: 'north-gate-approach',
+            }],
+        },
+        activateWorld: true,
+        manualWorld: true,
+    });
+    const regionId = created.created[0].id;
+    const strongholdId = created.created[1].id;
+    const townId = created.created[2].id;
+    const undercroftId = created.created[3].id;
+    const townRowId = state.database.prepare('SELECT id FROM entries WHERE public_id = ?').get(townId).id;
+    const undercroftRowId = state.database.prepare('SELECT id FROM entries WHERE public_id = ?').get(undercroftId).id;
+    state.database.prepare('UPDATE map_sites SET host_entry_id = ?, host_area_id = ? WHERE entry_id = ?')
+        .run(townRowId, 'chapel', undercroftRowId);
+    const routeId = lore.getScopeState(chat.chatId).value.spatial.routes[0].id;
+    const gatewayId = `gateway:${undercroftId}`;
+
+    const queueSites = (siteIds, mutationId = crypto.randomUUID()) => chats.queueEvolutionTask({
+        chatId: chat.chatId,
+        expectedRevision: chat.revision,
+        loadToken: chat.loadToken,
+        profileId: profile.id,
+        expectedProfileRevision: profile.revision,
+        mutationId,
+        options: { siteIds },
+    });
+    const runWith = dispatchFn => new GenerationCoordinator(state, {
+        chats, lore, directories,
+        readSecret: () => 'dyno-secret',
+        provider: { async *dispatch(req) { yield* dispatchFn(req); } },
+    }).waitForIdle();
+    const cleanup = () => { close(); fs.rmSync(root, { recursive: true, force: true }); };
+
+    return {
+        get state() { return state; },
+        get lore() { return lore; },
+        get chats() { return chats; },
+        get chat() { return chat; },
+        profile, regionId, strongholdId, townId, undercroftId, routeId, gatewayId,
+        defaultPartyLocation: partyLocation,
+        setField, setTime, queueSites, runWith, open, close, cleanup,
+    };
+}
+
+function countCombinedPopulation(strongholdAssets, townAssets, undercroftAssets, journeys, { strongholdId, undercroftId }) {
+    const earliestOriginByEntity = new Map();
+    for (const j of journeys || []) {
+        if (!j.entityId) continue;
+        const prev = earliestOriginByEntity.get(j.entityId);
+        if (!prev || j.departedAtMinutes < prev.departedAtMinutes) {
+            earliestOriginByEntity.set(j.entityId, j);
+        }
+    }
+    const classify = (asset) => {
+        const originSite = asset?.entity_id ? earliestOriginByEntity.get(asset.entity_id)?.fromSiteId : null;
+        const label = `${asset?.id || ''} ${asset?.name || ''}`;
+        if (originSite === undercroftId || /bone|skeleton|skeletal|undead|zombie|ghoul|wight|acolyte|morvath|necromancer|cultist|dead|risen|crypt|reanimat|corpse|cadaver/i.test(label)) {
+            return 'undead';
+        }
+        if (isCritterAsset(asset)) return 'critters';
+        if (originSite === strongholdId || /goblin|stronghold|hobgoblin|warg|toothbrand|grain[\s-]?party|straggler|haulers?|vanguard/i.test(label)) {
+            return 'goblins';
+        }
+        if (/raider/i.test(label)) return 'goblins';
+        return 'humans';
+    };
+    const buckets = () => ({ stronghold: 0, town: 0, undercroft: 0, inTransit: 0, total: 0 });
+    const out = { goblins: buckets(), undead: buckets(), humans: buckets(), critters: buckets() };
+    const addList = (list, slot) => {
+        for (const asset of list || []) {
+            if (!isLivingActor(asset)) continue;
+            const kind = classify(asset);
+            const n = Number.isInteger(asset.count) && asset.count > 0 ? asset.count : 1;
+            out[kind][slot] += n;
+            out[kind].total += n;
+        }
+    };
+    addList(strongholdAssets, 'stronghold');
+    addList(townAssets, 'town');
+    addList(undercroftAssets, 'undercroft');
+    addList((journeys || []).filter(j => j.status === 'in_transit' && j.payload?.carrier).map(j => j.payload.carrier), 'inTransit');
+    return out;
+}
+
+async function runCombinedArcCase(endpoint) {
+    const name = 'combined_two_threats_arc';
+    const fx = createCombinedFixture({ partyLocation: 'Weald March' });
+    try {
+        if (args['dry-run']) {
+            const sPreview = buildDryRunPrompt(fx, fx.strongholdId);
+            const uPreview = buildDryRunPrompt(fx, fx.undercroftId);
+            const tPreview = buildDryRunPrompt(fx, fx.townId);
+            if (args.verbose) {
+                console.log(`\n=== DRY RUN ${name} (Stronghold) ===\n${sPreview.userPrompt}\n`);
+                console.log(`\n=== DRY RUN ${name} (Undercroft) ===\n${uPreview.userPrompt}\n`);
+                console.log(`\n=== DRY RUN ${name} (Town) ===\n${tPreview.userPrompt}\n`);
+            }
+            return {
+                name, suite: 'combined', dryRun: true,
+                systemChars: sPreview.systemChars,
+                strongholdUserChars: sPreview.userPrompt.length,
+                undercroftUserChars: uPreview.userPrompt.length,
+                townUserChars: tPreview.userPrompt.length,
+            };
+        }
+        fx.setField('scheduler', 'mapEvolutionLastFiredBySite', {
+            [fx.strongholdId]: 'Day 1, 04:00',
+            [fx.townId]: 'Day 1, 04:00',
+            [fx.undercroftId]: 'Day 1, 04:00',
+        }, `${name}-watermarks`);
+        const trace = [];
+        const stageRef = { current: '' };
+        const live = makeLiveProvider(endpoint, trace, stageRef);
+        const stages = [];
+        const timeline = [];
+        let currentMinutes = 8 * 60;
+
+        const snapshotState = (label, stageSummaries) => {
+            const sDoc = fx.lore.getMap(fx.strongholdId).document;
+            const tDoc = fx.lore.getMap(fx.townId).document;
+            const uDoc = fx.lore.getMap(fx.undercroftId).document;
+            const maps = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value;
+            const journeys = maps.mapEvolutionJourneys || [];
+            const pop = countCombinedPopulation(sDoc.assets, tDoc.assets, uDoc.assets, journeys, { strongholdId: fx.strongholdId, undercroftId: fx.undercroftId });
+            timeline.push({
+                label,
+                timeLabel: formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes),
+                minutes: currentMinutes,
+                stages: stageSummaries,
+                pop,
+                strongholdAssets: sDoc.assets.map(a => ({ id: a.id, name: a.name, location: a.location, count: a.count, state: a.state, entity_id: a.entity_id || null })),
+                townAssets: tDoc.assets.map(a => ({ id: a.id, name: a.name, location: a.location, count: a.count, state: a.state, entity_id: a.entity_id || null })),
+                undercroftAssets: uDoc.assets.map(a => ({ id: a.id, name: a.name, location: a.location, count: a.count, state: a.state, entity_id: a.entity_id || null })),
+                journeys: journeys.map(j => ({
+                    id: j.id, status: j.status, connectionKind: j.connectionKind,
+                    from: j.fromSiteId, to: j.toSiteId, entryAreaId: j.entryAreaId,
+                    travelMinutes: j.travelMinutes, dep: j.departedAtLabel, arr: j.arrivesAtLabel,
+                    entityId: j.entityId, hasPayload: Boolean(j.payload),
+                })),
+            });
+            return pop;
+        };
+
+        const buildResult = (stoppedAtStage = null) => {
+            const allJourneys = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionJourneys || [];
+            const llmStages = stages.filter(s => s.attempts > 0);
+            const firstShotCount = llmStages.filter(s => s.firstShot).length;
+            const configuredThreshold = Number(args['compress-threshold']);
+            const attempt1PromptTokens = trace
+                .filter(entry => entry.purpose === 'map-evolution' && entry.attemptIndex === 1)
+                .map(entry => ({ stage: entry.stage, promptTokens: entry.promptTokens }));
+            return {
+                name, suite: 'combined', model: endpoint.model, stoppedAtStage,
+                compressThreshold: Number.isFinite(configuredThreshold) && configuredThreshold >= 500
+                    ? Math.round(configuredThreshold)
+                    : 3500,
+                totalStages: stages.length,
+                llmStages: llmStages.length,
+                firstShotCount,
+                firstShotRate: llmStages.length ? Number((firstShotCount / llmStages.length).toFixed(3)) : 0,
+                compressionCalls: stages.reduce((sum, s) => sum + (s.compressionCalls || 0), 0),
+                compactedAssets: stages.reduce((sum, s) => sum + (s.compactedAssets || 0), 0),
+                prunedAssets: stages.reduce((sum, s) => sum + (s.prunedAssets || 0), 0),
+                roadStrongholdToTown: allJourneys.filter(j => j.connectionKind === 'route' && j.fromSiteId === fx.strongholdId && j.toSiteId === fx.townId).length,
+                roadTownToStronghold: allJourneys.filter(j => j.connectionKind === 'route' && j.fromSiteId === fx.townId && j.toSiteId === fx.strongholdId).length,
+                gwUp: allJourneys.filter(j => j.connectionKind === 'gateway' && j.fromSiteId === fx.undercroftId && j.toSiteId === fx.townId).length,
+                gwDown: allJourneys.filter(j => j.connectionKind === 'gateway' && j.fromSiteId === fx.townId && j.toSiteId === fx.undercroftId).length,
+                totalDurationHours: Number(((currentMinutes - 8 * 60) / 60).toFixed(2)),
+                attempt1PromptTokens,
+                journeys: allJourneys,
+                timeline,
+                stages,
+                strongholdSnapshot: narratorSnapshot(fx, fx.strongholdId),
+                townSnapshot: narratorSnapshot(fx, fx.townId),
+                undercroftSnapshot: narratorSnapshot(fx, fx.undercroftId),
+                trace,
+            };
+        };
+
+        const runOneSite = async (stageName, siteId) => {
+            stageRef.current = stageName;
+            const queued = fx.queueSites([siteId], `${name}-${stageName}`);
+            await fx.runWith(live);
+            const run = fx.state.getGenerationRun(queued.runId);
+            const evoJob = Array.isArray(run?.jobs) ? run.jobs.find(j => j.kind === 'map-evolution') : null;
+            const siteOut = evoJob?.output?.sites?.find(item => item.entryId === siteId) || {};
+            const summary = {
+                ...summarizeStage(stageName, run, trace),
+                compactedAssets: siteOut.compactedAssets || 0,
+                prunedAssets: siteOut.prunedAssets || 0,
+            };
+            stages.push(summary);
+            const sDoc = fx.lore.getMap(fx.strongholdId).document;
+            const tDoc = fx.lore.getMap(fx.townId).document;
+            const uDoc = fx.lore.getMap(fx.undercroftId).document;
+            const journeys = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionJourneys || [];
+            const pop = countCombinedPopulation(sDoc.assets, tDoc.assets, uDoc.assets, journeys, { strongholdId: fx.strongholdId, undercroftId: fx.undercroftId });
+            const rST = journeys.filter(j => j.connectionKind === 'route' && j.fromSiteId === fx.strongholdId).length;
+            const rTS = journeys.filter(j => j.connectionKind === 'route' && j.fromSiteId === fx.townId).length;
+            const gwU = journeys.filter(j => j.connectionKind === 'gateway' && j.fromSiteId === fx.undercroftId).length;
+            const gwD = journeys.filter(j => j.connectionKind === 'gateway' && j.fromSiteId === fx.townId).length;
+            const firstEntry = trace.find(e => e.stage === stageName && e.purpose === 'map-evolution' && e.attemptIndex === 1);
+            const crit = pop.critters.total > 0 ? `, crit=${pop.critters.total}` : '';
+            console.log(`  [${name}] ${stageName} @ ${formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes)} -> ${summary.runStatus} (att=${summary.attempts}, first=${summary.firstShot}, pTok=${firstEntry?.promptTokens ?? '?'}, cmp=${summary.compressionCalls}/+${summary.compactedAssets}d/-${summary.prunedAssets}p, gob=${pop.goblins.total}[s:${pop.goblins.stronghold},t:${pop.goblins.town},tr:${pop.goblins.inTransit}], und=${pop.undead.total}[u:${pop.undead.undercroft},t:${pop.undead.town}], hum=${pop.humans.total}[t:${pop.humans.town},u:${pop.humans.undercroft},s:${pop.humans.stronghold},tr:${pop.humans.inTransit}]${crit}, road=${rST}/${rTS}, gw=${gwU}u/${gwD}d, ${summary.latencyMs}ms)`);
+            return summary;
+        };
+
+        // Tick 0: Stronghold then Undercroft launch both threats.
+        const t0s = await runOneSite('tick0_stronghold', fx.strongholdId);
+        if (t0s.runStatus !== 'finalized') {
+            snapshotState('tick0_stronghold_failed', [t0s]);
+            return buildResult('tick0_stronghold');
+        }
+        const t0u = await runOneSite('tick0_undercroft', fx.undercroftId);
+        snapshotState('tick0_threats', [t0s, t0u]);
+        if (t0u.runStatus !== 'finalized') return buildResult('tick0_undercroft');
+
+        // Tick 1: +2h Town reacts to chapel crisis while goblins are still on the road.
+        currentMinutes += 2 * 60;
+        fx.setTime(currentMinutes, `${name}-tick1-time`);
+        const t1t = await runOneSite('tick1_town', fx.townId);
+        snapshotState('tick1_town', [t1t]);
+        if (t1t.runStatus !== 'finalized') return buildResult('tick1_town');
+
+        // Tick 2: land earliest in-transit overland raid + 2h post-arrival window (fallback 16:00).
+        const journeys = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionJourneys || [];
+        const nextOverland = journeys
+            .filter(j => j.status === 'in_transit' && j.connectionKind === 'route' && j.toSiteId === fx.townId)
+            .sort((a, b) => a.arrivesAtMinutes - b.arrivesAtMinutes)[0];
+        currentMinutes = nextOverland ? Math.max(currentMinutes + 60, nextOverland.arrivesAtMinutes + 120) : 16 * 60;
+        fx.setTime(currentMinutes, `${name}-tick2-time`);
+        const t2u = await runOneSite('tick2_undercroft', fx.undercroftId);
+        if (t2u.runStatus !== 'finalized') {
+            snapshotState('tick2_undercroft_failed', [t2u]);
+            return buildResult('tick2_undercroft');
+        }
+        const t2t = await runOneSite('tick2_town', fx.townId);
+        if (t2t.runStatus !== 'finalized') {
+            snapshotState('tick2_town_failed', [t2u, t2t]);
+            return buildResult('tick2_town');
+        }
+        const t2s = await runOneSite('tick2_stronghold', fx.strongholdId);
+        snapshotState('tick2_all', [t2u, t2t, t2s]);
+        if (t2s.runStatus !== 'finalized') return buildResult('tick2_stronghold');
+
+        // Ticks 3..10: 8 joint steps of +12h each (~Day 5, 16:00).
+        for (let i = 0; i < 8; i++) {
+            const tickIndex = i + 3;
+            currentMinutes += 12 * 60;
+            fx.setTime(currentMinutes, `${name}-tick${tickIndex}-time`);
+            const sSum = await runOneSite(`tick${tickIndex}_stronghold`, fx.strongholdId);
+            if (sSum.runStatus !== 'finalized') {
+                snapshotState(`tick${tickIndex}_stronghold_failed`, [sSum]);
+                return buildResult(`tick${tickIndex}_stronghold`);
+            }
+            const uSum = await runOneSite(`tick${tickIndex}_undercroft`, fx.undercroftId);
+            if (uSum.runStatus !== 'finalized') {
+                snapshotState(`tick${tickIndex}_undercroft_failed`, [sSum, uSum]);
+                return buildResult(`tick${tickIndex}_undercroft`);
+            }
+            const tSum = await runOneSite(`tick${tickIndex}_town`, fx.townId);
+            snapshotState(`tick${tickIndex}_all`, [sSum, uSum, tSum]);
+            if (tSum.runStatus !== 'finalized') return buildResult(`tick${tickIndex}_town`);
+        }
+
+        return buildResult(null);
+    } finally {
+        fx.cleanup();
+    }
+}
+
 const REGISTRY = [
     { name: 'baseline_legacy_left', suite: 'baseline', run: runBaseline },
     { name: 'roundtrip_short_steps', suite: 'mechanical', run: runRoundtripShortSteps },
@@ -1338,6 +1770,7 @@ const REGISTRY = [
     { name: 'siege_week_arc', suite: 'long', run: ep => runLongArcCase(ep, { name: 'siege_week_arc', jointStepHours: Array(13).fill(12), includeTrainer: true }) },
     { name: 'tristram_undercroft_arc', suite: 'tristram', run: ep => runTristramArcCase(ep, { name: 'tristram_undercroft_arc', includeAdventurers: false }) },
     { name: 'tristram_adventurers_arc', suite: 'tristram', run: ep => runTristramArcCase(ep, { name: 'tristram_adventurers_arc', includeAdventurers: true }) },
+    { name: 'combined_two_threats_arc', suite: 'combined', run: runCombinedArcCase },
 ];
 
 const selected = REGISTRY.filter(entry =>
@@ -1349,11 +1782,11 @@ if (!selected.length) {
     process.exit(1);
 }
 
-const needsLive = !args['dry-run'] && selected.some(entry => entry.suite === 'siege' || entry.suite === 'long' || entry.suite === 'tristram');
+const needsLive = !args['dry-run'] && selected.some(entry => entry.suite === 'siege' || entry.suite === 'long' || entry.suite === 'tristram' || entry.suite === 'combined');
 const endpoint = needsLive ? await discoverEndpoint() : null;
 const results = [];
 for (const entry of selected) {
-    if (args['dry-run'] && entry.suite !== 'siege' && entry.suite !== 'long' && entry.suite !== 'tristram') {
+    if (args['dry-run'] && entry.suite !== 'siege' && entry.suite !== 'long' && entry.suite !== 'tristram' && entry.suite !== 'combined') {
         const fx = createFixture({ barricaded: true });
         try {
             const preview = buildDryRunPrompt(fx, fx.strongholdId);
@@ -1365,9 +1798,9 @@ for (const entry of selected) {
     }
     const result = await entry.run(endpoint);
     results.push(result);
-    if ((result.suite === 'siege' || result.suite === 'long' || result.suite === 'tristram') && !result.dryRun) {
-        const { trace: _trace, narratorSnapshot: _snap, villageThreads: _threads, strongholdSnapshot: _sSnap, villageSnapshot: _vSnap, undercroftSnapshot: _uSnap, hamletSnapshot: _hSnap, ...compact } = result;
-        void _trace; void _snap; void _threads; void _sSnap; void _vSnap; void _uSnap; void _hSnap;
+    if ((result.suite === 'siege' || result.suite === 'long' || result.suite === 'tristram' || result.suite === 'combined') && !result.dryRun) {
+        const { trace: _trace, narratorSnapshot: _snap, villageThreads: _threads, strongholdSnapshot: _sSnap, villageSnapshot: _vSnap, townSnapshot: _tSnap, undercroftSnapshot: _uSnap, hamletSnapshot: _hSnap, ...compact } = result;
+        void _trace; void _snap; void _threads; void _sSnap; void _vSnap; void _tSnap; void _uSnap; void _hSnap;
         console.log(JSON.stringify(compact));
     } else {
         console.log(JSON.stringify(result));

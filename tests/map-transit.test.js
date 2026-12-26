@@ -813,3 +813,166 @@ describe('Step 3 hosted gateway transit (Chapel <-> Undercroft)', () => {
         expect(a.lastFired[a.cId]).toBe(b.lastFired[b.cId]);
     });
 });
+
+describe('Step 3 combined threats — simultaneous overland + gateway arrivals', () => {
+    test('reversed processing order lands both overland and gateway arrivals without overwriting or granting extra time', async () => {
+        const runScenario = async (order) => {
+            const localRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'map-combined-'));
+            const localDirs = {
+                root: localRoot,
+                chats: path.join(localRoot, 'chats'),
+                groupChats: path.join(localRoot, 'group chats'),
+                groups: path.join(localRoot, 'groups'),
+                worlds: path.join(localRoot, 'worlds'),
+            };
+            for (const dir of Object.values(localDirs)) fs.mkdirSync(dir, { recursive: true });
+            const lApp = new AppStateRepository(localRoot);
+            const lLore = new LorebookRepository(localRoot);
+            const lChats = new ChatStateRepository(localDirs, { reconcileProjections: false });
+            const lState = new MultihogRepository(localRoot);
+            try {
+                const lChat = lChats.createChat({
+                    kind: 'character', ownerKey: 'fixture', name: 'Combined Test', mutationId: 'comb-chat',
+                    messages: [{ is_user: false, mes: 'The march is quiet. (Location: Weald March)' }],
+                });
+                const lProfile = lState.saveGenerationProfile({
+                    name: 'Evo', provider: 'openai', config: { model: 'scripted' },
+                    secretRefs: { apiKey: 'api_key_openai' }, mutationId: 'comb-prof', expectedRevision: 0,
+                });
+                const setL = (comp, k, v) => {
+                    const sc = comp === 'global-config' ? 'global' : 'campaign';
+                    const sid = sc === 'global' ? 'current' : lChat.chatId;
+                    lState.commitComponent({
+                        scope: sc, scopeId: sid, component: comp, mutationId: crypto.randomUUID(),
+                        expectedRevision: lState.getComponent(sc, sid, comp).revision,
+                        operations: [{ type: 'set', path: k, value: v }],
+                    });
+                };
+                setL('global-config', 'mapEvolutionEnabled', false);
+                setL('scheduler', 'use24hTime', true);
+                setL('tracker', 'currentMemo', `[TIME]\nCurrent Time: ${formatCampaignTime(lState.database, lChat.chatId, 16 * 60)}\n[/TIME]`);
+
+                const created = lLore.commitEntries({
+                    scopeId: lChat.chatId, mutationId: 'comb-seed', expectedScopeRevision: lLore.getScopeState(lChat.chatId).revision,
+                    operations: [
+                        { op: 'create', book: 'Comb', category: 'LOC', label: 'Weald March', keys: ['Weald March'],
+                            fields: { Overview: 'Region.' }, extensions: { locationTier: 'T1' } },
+                        { op: 'create', book: 'Comb', category: 'LOC', label: 'Goblin Stronghold', keys: ['Goblin Stronghold'], parentId: '$created:0',
+                            fields: { Overview: 'Stronghold.' }, extensions: { locationTier: 'T2' }, map: { document: {
+                                version: 3, site: 'Goblin Stronghold', kind: 'DUNGEON',
+                                areas: [{ id: 'stronghold-gate', name: 'Gate', knowledge: 'UNREVEALED', geometry: [], connections: [] }],
+                                assets: [{ id: 'residents', kind: 'GROUP', name: 'Residents', location: 'stronghold-gate', state: 'IDLE', knowledge: 'UNREVEALED', count: 16, detail: 'Home.' }],
+                            } } },
+                        { op: 'create', book: 'Comb', category: 'LOC', label: 'Oakhaven Town', keys: ['Oakhaven Town'], parentId: '$created:0',
+                            fields: { Overview: 'Town.' }, extensions: { locationTier: 'T2' }, map: { document: {
+                                version: 3, site: 'Oakhaven Town', kind: 'SETTLEMENT',
+                                areas: [
+                                    { id: 'north-gate-approach', name: 'North Gate Approach', knowledge: 'KNOWN', geometry: [], connections: [{ to: 'north-gate', state: 'OPEN', detail: '' }] },
+                                    { id: 'north-gate', name: 'North Gate', knowledge: 'KNOWN', geometry: [], connections: [{ to: 'north-gate-approach', state: 'OPEN', detail: '' }, { to: 'chapel', state: 'OPEN', detail: '' }] },
+                                    { id: 'chapel', name: 'Old Chapel', knowledge: 'KNOWN', geometry: [], connections: [{ to: 'north-gate', state: 'OPEN', detail: '' }] },
+                                ],
+                                assets: [
+                                    { id: 'chapel-gw', kind: 'SUBDUNGEON', name: 'Cathedral Undercroft', location: 'chapel', state: 'INTACT', knowledge: 'KNOWN', detail: 'Trapdoor.' },
+                                    { id: 'garrison', kind: 'GROUP', name: 'Town Garrison', location: 'north-gate', state: 'ALERT', knowledge: 'KNOWN', count: 12, detail: 'Holding.' },
+                                ],
+                            } } },
+                        { op: 'create', book: 'Comb', category: 'LOC', label: 'Cathedral Undercroft', keys: ['Cathedral Undercroft'], parentId: '$created:2',
+                            fields: { Overview: 'Crypt.' }, extensions: { locationTier: 'T3' }, map: {
+                                document: {
+                                    version: 3, site: 'Cathedral Undercroft', kind: 'DUNGEON', hostSite: 'Oakhaven Town', hostBrief: 'Trapdoor.',
+                                    areas: [{ id: 'crypt-landing', name: 'Crypt Landing', knowledge: 'UNREVEALED', geometry: [], connections: [] }],
+                                    assets: [{ id: 'bone-raiders', kind: 'GROUP', name: 'Bone raiders', location: 'crypt-landing', state: 'ACTIVE', knowledge: 'UNREVEALED', count: 5, detail: 'Ascending.' },
+                                        { id: 'bone-ward-idol', kind: 'OBJECT', name: 'Bone ward idol', location: 'bone-raiders', state: 'INTACT', knowledge: 'UNREVEALED', detail: 'Idol.' }],
+                                },
+                                hosting: { hostEntryId: '$created:2', hostAreaId: 'chapel' },
+                            } },
+                    ],
+                    geography: {
+                        territories: [{ id: '$created:0', radius: 30, unit: 'km', state: 'visited' }],
+                        sites: [
+                            { id: '$created:1', placement: { relativeTo: '$created:0' }, state: 'hidden' },
+                            { id: '$created:2', placement: { relativeTo: '$created:1', bearing: 'S', distance: 18, unit: 'km' }, state: 'visited' },
+                        ],
+                        routes: [{ from: '$created:1', to: '$created:2', name: 'The North Road', distance: 18, unit: 'km', known: false, fromAreaId: 'stronghold-gate', toAreaId: 'north-gate-approach' }],
+                    },
+                    activateWorld: true,
+                    manualWorld: true,
+                });
+                const sId = created.created[1].id;
+                const tId = created.created[2].id;
+                const uId = created.created[3].id;
+                const rId = lLore.getScopeState(lChat.chatId).value.spatial.routes[0].id;
+                const gwId = `gateway:${uId}`;
+
+                const goblinJourney = {
+                    id: 'j-goblin-1400', status: 'in_transit', departureOperationId: 'dep-gob', arrivalOperationId: '',
+                    fromSiteId: sId, toSiteId: tId, connectionKind: 'route', routeId: rId, distanceKm: 18,
+                    entryAreaId: 'north-gate-approach', departedAtMinutes: 8 * 60, departedAtLabel: 'Day 1, 08:00',
+                    travelMinutes: 360, arrivesAtMinutes: 14 * 60, arrivesAtLabel: 'Day 1, 14:00', entityId: 'ent-goblin-8',
+                    payload: {
+                        carrier: { id: 'goblin-raiders', entity_id: 'ent-goblin-8', kind: 'GROUP', name: 'Goblin raiders', location: 'stronghold-gate', state: 'ACTIVE', knowledge: 'UNREVEALED', count: 8, detail: 'Hungry.' },
+                        cargo: [{ id: 'marked-satchel', entity_id: 'ent-satchel', kind: 'OBJECT', name: 'Marked leather satchel', location: 'goblin-raiders', state: 'INTACT', knowledge: 'UNREVEALED', detail: 'Tooth brand.' }],
+                    },
+                    handoff: { observable: '8 Goblin raiders arrived via The North Road.', actorIntent: 'Raid granary.', sourceThreadIds: [] },
+                };
+                const undeadJourney = {
+                    id: 'j-undead-1400', status: 'in_transit', departureOperationId: 'dep-und', arrivalOperationId: '',
+                    fromSiteId: uId, toSiteId: tId, connectionKind: 'gateway', routeId: gwId, distanceKm: 0,
+                    entryAreaId: 'chapel', departedAtMinutes: 14 * 60, departedAtLabel: 'Day 1, 14:00',
+                    travelMinutes: 0, arrivesAtMinutes: 14 * 60, arrivesAtLabel: 'Day 1, 14:00', entityId: 'ent-undead-5',
+                    payload: {
+                        carrier: { id: 'bone-raiders', entity_id: 'ent-undead-5', kind: 'GROUP', name: 'Bone raiders', location: 'crypt-landing', state: 'ACTIVE', knowledge: 'UNREVEALED', count: 5, detail: 'Risen.' },
+                        cargo: [{ id: 'bone-ward-idol', entity_id: 'ent-idol', kind: 'OBJECT', name: 'Bone ward idol', location: 'bone-raiders', state: 'INTACT', knowledge: 'UNREVEALED', detail: 'Weeping eye.' }],
+                    },
+                    handoff: { observable: '5 Bone raiders emerged through Cathedral Undercroft.', actorIntent: 'Strike chapel.', sourceThreadIds: [] },
+                };
+                const seeded = order === 'goblin-first' ? [goblinJourney, undeadJourney] : [undeadJourney, goblinJourney];
+                setL('map', 'mapEvolutionJourneys', seeded);
+                setL('scheduler', 'mapEvolutionLastFiredBySite', { [sId]: 'Day 1, 08:00', [tId]: 'Day 1, 08:00', [uId]: 'Day 1, 08:00' });
+
+                const siteIds = order === 'goblin-first' ? [tId, uId] : [uId, tId];
+                lChats.queueEvolutionTask({
+                    chatId: lChat.chatId, expectedRevision: lChat.revision, loadToken: lChat.loadToken,
+                    profileId: lProfile.id, expectedProfileRevision: lProfile.revision,
+                    mutationId: `comb-q-${order}`, options: { siteIds },
+                });
+                let townPrompt = '';
+                const coord = new GenerationCoordinator(lState, {
+                    chats: lChats, lore: lLore, directories: localDirs, readSecret: () => 'x',
+                    provider: { async *dispatch(req) {
+                        const text = req.messages[1].content;
+                        if (text.includes('Kind: SETTLEMENT')) townPrompt = text;
+                        yield { type: 'delta', text: '{"noop":true}' };
+                    } },
+                });
+                await coord.waitForIdle();
+                const tDoc = lLore.getMap(tId).document;
+                return {
+                    townPrompt,
+                    goblin: tDoc.assets.find(a => a.entity_id === 'ent-goblin-8'),
+                    satchel: tDoc.assets.find(a => a.entity_id === 'ent-satchel'),
+                    undead: tDoc.assets.find(a => a.entity_id === 'ent-undead-5'),
+                    idol: tDoc.assets.find(a => a.entity_id === 'ent-idol'),
+                    goblinDupes: tDoc.assets.filter(a => a.entity_id === 'ent-goblin-8').length,
+                    undeadDupes: tDoc.assets.filter(a => a.entity_id === 'ent-undead-5').length,
+                };
+            } finally {
+                lState.close(); lChats.close(); lLore.close(); lApp.close();
+                fs.rmSync(localRoot, { recursive: true, force: true });
+            }
+        };
+
+        const a = await runScenario('goblin-first');
+        const b = await runScenario('undead-first');
+        for (const res of [a, b]) {
+            expect(res.goblin).toMatchObject({ location: 'north-gate-approach', count: 8 });
+            expect(res.satchel).toMatchObject({ location: res.goblin.id });
+            expect(res.undead).toMatchObject({ location: 'chapel', count: 5 });
+            expect(res.idol).toMatchObject({ location: res.undead.id });
+            expect(res.goblinDupes).toBe(1);
+            expect(res.undeadDupes).toBe(1);
+            expect(res.townPrompt).toContain('Elapsed since Last Evolved: 2 hours');
+            expect(res.townPrompt).toContain('Last Evolved for this site: Day 1, 14:00');
+        }
+    });
+});
