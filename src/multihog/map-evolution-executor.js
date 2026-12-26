@@ -41,6 +41,7 @@ import { formatCampaignTime } from './campaign-time.js';
 import {
     appendJourneys,
     applyJourneyArrivalToDocument,
+    buildHostedGatewaysForSites,
     buildJourneyFromDeparture,
     dueJourneysAt,
     formatOutgoingRoutesForEvolution,
@@ -110,6 +111,7 @@ function mappedSites(lore, scopeId) {
             entryId: site.entryId,
             siteRoot,
             hostEntryId: site.hostEntryId,
+            hostAreaId: site.hostAreaId || null,
             parentId: site.parentId,
             kind: normalizeMapSiteKind(site.document.kind),
             document: site.document,
@@ -225,7 +227,8 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
     const world = scopeState?.value?.spatial || null;
     const worldRoutes = Array.isArray(world?.routes) ? world.routes : [];
     const worldSites = world?.sites || {};
-    const locRows = worldRoutes.length ? locationRows(repository.database, scopeId) : [];
+    const hasGateways = sites.some(site => site.hostEntryId && mappedSiteIds.has(site.hostEntryId));
+    const locRows = (worldRoutes.length || hasGateways) ? locationRows(repository.database, scopeId) : [];
     const messages = chats.getChat(run.chatId).messages || [];
     const currentLocation = findLatestDungeonLocation(messages);
     const currentTime = memoTime(settings);
@@ -243,6 +246,7 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
     const pendingOpsBySite = new Map();
     const arrivedSiteIds = new Set();
     const landedArrivals = [];
+    const newGatewayJourneyIds = new Set();
     const coreCache = new Map();
     const readEntryCore = id => {
         if (!coreCache.has(id)) {
@@ -440,9 +444,11 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
         // A first sandbox tick has an explicit start even without a prior site watermark.
         const lastLabel = fired[key] || (manual?.timeAdvance ? memoTime(documents.tracker.value) : '');
         const docOverride = pendingDocsBySite.get(key) || null;
+        const gateways = buildHostedGatewaysForSites(sites, { pendingDocsBySite });
         const outgoingRoutes = formatOutgoingRoutesForEvolution({
             siteId: key,
             routes: worldRoutes,
+            gateways,
             rows: locRows,
             worldSites,
             mappedSiteIds,
@@ -466,6 +472,7 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
         const transitContext = {
             siteId: key,
             routes: worldRoutes,
+            gateways,
             mappedSiteIds,
             activeJourneyEntityIds,
         };
@@ -548,6 +555,11 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
                     routeName: dep.routeName,
                 });
             });
+            for (const journey of newJourneys) {
+                if (journey.connectionKind === 'gateway' && journey.arrivesAtMinutes <= windowEndMinutes) {
+                    newGatewayJourneyIds.add(journey.id);
+                }
+            }
             journeys = appendJourneys(journeys, newJourneys);
             journeysChanged = true;
         }
@@ -635,6 +647,19 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
         if (error.code && error.code !== 'PROVIDER_DISPATCH_FAILED') throw error;
         throw new MultihogStateError(redactSecrets(error.message, secrets), error.code || 'MAP_EVOLUTION_FAILED',
             error.status || 502, redactSecrets(error.details, secrets));
+    }
+    const immediateGatewayArrivals = journeys
+        .filter(j => j.status === 'in_transit' && newGatewayJourneyIds.has(j.id) && j.arrivesAtMinutes <= currentMinutes && sitesById.has(j.toSiteId))
+        .sort((a, b) => (a.arrivesAtMinutes - b.arrivesAtMinutes) || a.id.localeCompare(b.id));
+    if (immediateGatewayArrivals.length) {
+        const byDest = new Map();
+        for (const journey of immediateGatewayArrivals) {
+            if (!byDest.has(journey.toSiteId)) byDest.set(journey.toSiteId, []);
+            byDest.get(journey.toSiteId).push(journey);
+        }
+        for (const [toSiteId, batch] of byDest.entries()) {
+            landArrivalBatch(sitesById.get(toSiteId), batch);
+        }
     }
     pushTransitStateOps();
     const writes = mapStateWrites(documents, stateOperations);

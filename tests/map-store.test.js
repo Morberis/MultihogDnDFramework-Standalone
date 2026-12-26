@@ -213,4 +213,38 @@ describe('relational map storage', () => {
         // Running it again changes nothing.
         expect(upgradeEmbeddedMaps(repository.database)).toEqual({ upgraded: 0, issues: [] });
     });
+
+    test('setMap without explicit hosting preserves existing host_entry_id and host_area_id', () => {
+        const parentId = createLocation('Oakhaven Hamlet');
+        const parentDoc = {
+            version: 3, site: 'Oakhaven Hamlet', kind: 'SETTLEMENT',
+            areas: [
+                { id: 'square', name: 'Square', knowledge: 'KNOWN', geometry: ['Cobbles.'], connections: [{ to: 'chapel', state: 'OPEN', detail: '' }] },
+                { id: 'chapel', name: 'Chapel', knowledge: 'KNOWN', geometry: ['Stone chapel.'], connections: [{ to: 'square', state: 'OPEN', detail: '' }] },
+            ],
+            assets: [
+                { id: 'trapdoor', kind: 'SUBDUNGEON', name: 'Old Altar Hatch', location: 'chapel', state: 'INTACT', knowledge: 'KNOWN', detail: 'Leads down.' },
+            ],
+        };
+        commit([{ op: 'setMap', id: parentId, document: parentDoc }]);
+
+        const childDoc = {
+            version: 3, site: 'Cathedral Undercroft', kind: 'DUNGEON',
+            hostSite: 'Oakhaven Hamlet', hostBrief: 'Old altar hatch.',
+            areas: [{ id: 'crypt-landing', name: 'Crypt Landing', knowledge: 'UNREVEALED', geometry: ['Cold stairs.'], connections: [] }],
+            assets: [],
+        };
+        const childId = commit([{
+            op: 'create', book: 'Campaign_Locations', category: 'LOC', label: 'Cathedral Undercroft', content: 'A crypt.',
+            map: { document: childDoc, hosting: { hostEntryId: parentId, hostAreaId: 'chapel' } },
+        }]).created[0].id;
+        expect(repository.getMap(childId)).toMatchObject({ hostEntryId: parentId, hostAreaId: 'chapel' });
+
+        // Rewriting the child map without passing hosting must preserve both FK columns
+        // even though the parent's SUBDUNGEON asset is named "Old Altar Hatch", not "Cathedral Undercroft".
+        const updatedChild = structuredClone(repository.getMap(childId).document);
+        updatedChild.areas[0].geometry.push('Damp moss clings to the treads.');
+        commit([{ op: 'setMap', id: childId, document: updatedChild }]);
+        expect(repository.getMap(childId)).toMatchObject({ hostEntryId: parentId, hostAreaId: 'chapel' });
+    });
 });

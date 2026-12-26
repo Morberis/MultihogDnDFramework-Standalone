@@ -2649,20 +2649,31 @@ export function applyDungeonMapTransaction(document, transaction, options = {}) 
                 errors.push(mapError('PURPOSE_TOO_LONG', `${path}.purpose`, purpose, 'Keep purpose to 500 characters.'));
             }
             const travelMinutes = operation.travel_minutes;
-            if (!Number.isSafeInteger(travelMinutes) || travelMinutes < 1 || travelMinutes > 525600) {
-                errors.push(mapError('INVALID_TRAVEL_MINUTES', `${path}.travel_minutes`, travelMinutes, 'Supply an integer travel_minutes between 1 and 525600.'));
-            }
             const cause = readCausalCause(operation, path, errors);
             const transit = options?.transitContext || null;
             if (!transit || !transit.siteId) {
                 errors.push(mapError('TRANSIT_CONTEXT_UNAVAILABLE', path, operation, 'DEPART_ASSET requires authoritative route and destination context.'));
                 continue;
             }
-            const route = (Array.isArray(transit.routes) ? transit.routes : []).find(item =>
-                item && item.id === routeId
+            const matchesLink = item => item && item.id === routeId
                 && ((item.from === transit.siteId && item.to === toSiteId)
-                    || (item.to === transit.siteId && item.from === toSiteId)));
-            if (!route) {
+                    || (item.to === transit.siteId && item.from === toSiteId));
+            const route = (Array.isArray(transit.routes) ? transit.routes : []).find(matchesLink);
+            const gateway = !route ? (Array.isArray(transit.gateways) ? transit.gateways : []).find(matchesLink) : null;
+            const link = route || gateway;
+            const connectionKind = gateway ? 'gateway' : 'route';
+            const minTravel = connectionKind === 'gateway' ? 0 : 1;
+            if (!Number.isSafeInteger(travelMinutes) || travelMinutes < minTravel || travelMinutes > 525600) {
+                errors.push(mapError(
+                    'INVALID_TRAVEL_MINUTES',
+                    `${path}.travel_minutes`,
+                    travelMinutes,
+                    connectionKind === 'gateway'
+                        ? 'Supply an integer travel_minutes between 0 and 525600 for a hosted gateway.'
+                        : 'Supply an integer travel_minutes between 1 and 525600.',
+                ));
+            }
+            if (!link) {
                 errors.push(mapError('INVALID_ROUTE', `${path}.route_id`, routeId, 'Use an exact route_id from OUTGOING ROUTES that connects this site to to_site.'));
                 continue;
             }
@@ -2681,7 +2692,7 @@ export function applyDungeonMapTransaction(document, transaction, options = {}) 
                 continue;
             }
             if (!routeId || !toSiteId || !purpose || purpose.length > 500 || !cause
-                || !Number.isSafeInteger(travelMinutes) || travelMinutes < 1 || travelMinutes > 525600) {
+                || !Number.isSafeInteger(travelMinutes) || travelMinutes < minTravel || travelMinutes > 525600) {
                 continue;
             }
             const makeEntityId = () => (typeof transit.idGenerator === 'function'
@@ -2706,16 +2717,17 @@ export function applyDungeonMapTransaction(document, transaction, options = {}) 
                 if (!item.entity_id) item.entity_id = makeEntityId();
             }
             working.assets = working.assets.filter(asset => !collectedIds.has(asset.id));
-            const entryAreaId = route.from === toSiteId ? (route.fromAreaId || null) : (route.toAreaId || null);
+            const entryAreaId = link.from === toSiteId ? (link.fromAreaId || null) : (link.toAreaId || null);
             departures.push({
                 operationIndex: index,
                 assetId: carrierSnapshot.id,
                 entityId: carrierSnapshot.entity_id,
-                routeId: route.id,
-                routeName: route.name || '',
+                connectionKind,
+                routeId: link.id,
+                routeName: link.name || '',
                 fromSiteId: transit.siteId,
                 toSiteId,
-                distanceKm: Number.isFinite(route.distance) ? route.distance : null,
+                distanceKm: connectionKind === 'gateway' ? 0 : (Number.isFinite(link.distance) ? link.distance : null),
                 entryAreaId,
                 travelMinutes,
                 cause,

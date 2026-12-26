@@ -476,3 +476,340 @@ describe('Slice 1 cross-map transit (Stronghold <-> Village)', () => {
         ]));
     });
 });
+
+describe('Step 3 hosted gateway transit (Chapel <-> Undercroft)', () => {
+    let root, directories, app, chats, lore, state, chat, profile;
+    let hamletId, undercroftId, gatewayId;
+
+    function open() {
+        app = new AppStateRepository(root);
+        lore = new LorebookRepository(root);
+        chats = new ChatStateRepository(directories, { reconcileProjections: false });
+        state = new MultihogRepository(root);
+    }
+    function close() {
+        state?.close(); state = null;
+        chats?.close(); chats = null;
+        lore?.close(); lore = null;
+        app?.close(); app = null;
+    }
+    function setField(component, key, value, mutationId = crypto.randomUUID()) {
+        const scope = component === 'global-config' ? 'global' : 'campaign';
+        const scopeId = scope === 'global' ? 'current' : chat.chatId;
+        return state.commitComponent({
+            scope, scopeId, component, mutationId,
+            expectedRevision: state.getComponent(scope, scopeId, component).revision,
+            operations: [{ type: 'set', path: key, value }],
+        });
+    }
+    function setTime(minutes, mutationId = crypto.randomUUID()) {
+        const label = formatCampaignTime(state.database, chat.chatId, minutes);
+        setField('tracker', 'currentMemo', `[TIME]\nCurrent Time: ${label}\n[/TIME]`, mutationId);
+        return label;
+    }
+    function runCoordinator(dispatchFn) {
+        return new GenerationCoordinator(state, {
+            chats, lore, directories,
+            readSecret: () => 'fixture-secret',
+            provider: { async *dispatch(req) { yield* dispatchFn(req); } },
+        });
+    }
+    function queueSites(siteIds, mutationId = crypto.randomUUID()) {
+        return chats.queueEvolutionTask({
+            chatId: chat.chatId,
+            expectedRevision: chat.revision,
+            loadToken: chat.loadToken,
+            profileId: profile.id,
+            expectedProfileRevision: profile.revision,
+            mutationId,
+            options: { siteIds },
+        });
+    }
+
+    beforeEach(() => {
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'map-gateway-'));
+        directories = {
+            root,
+            chats: path.join(root, 'chats'),
+            groupChats: path.join(root, 'group chats'),
+            groups: path.join(root, 'groups'),
+            worlds: path.join(root, 'worlds'),
+        };
+        for (const dir of Object.values(directories)) fs.mkdirSync(dir, { recursive: true });
+        open();
+        chat = chats.createChat({
+            kind: 'character', ownerKey: 'fixture', name: 'Gateway Test', mutationId: 'create-gw-chat',
+            messages: [{ is_user: false, mes: 'The road outside the hamlet is quiet. (Location: Weald Road)' }],
+        });
+        profile = state.saveGenerationProfile({
+            name: 'Evolution', provider: 'openai', config: { model: 'scripted-model' },
+            secretRefs: { apiKey: 'api_key_openai' }, mutationId: 'gw-profile', expectedRevision: 0,
+        });
+        setField('global-config', 'mapEvolutionEnabled', false);
+        setField('scheduler', 'use24hTime', true);
+        setTime(8 * 60, 'gw-init-time');
+
+        const hamletMap = {
+            version: 3, site: 'Oakhaven Hamlet', kind: 'SETTLEMENT',
+            areas: [
+                { id: 'square', name: 'Hamlet Square', knowledge: 'KNOWN', geometry: ['Muddy square.'], connections: [{ to: 'chapel', state: 'OPEN', detail: '' }] },
+                { id: 'chapel', name: 'Chapel', knowledge: 'KNOWN', geometry: ['Lime-washed stone chapel.'], connections: [{ to: 'square', state: 'OPEN', detail: '' }] },
+            ],
+            assets: [
+                { id: 'crypt-hatch', kind: 'SUBDUNGEON', name: 'Cathedral Undercroft', location: 'chapel', state: 'INTACT', knowledge: 'KNOWN', detail: 'Worn oak trapdoor behind the altar.' },
+                { id: 'hamlet-watch', kind: 'GROUP', name: 'Hamlet Watch', location: 'square', state: 'ALERT', knowledge: 'KNOWN', count: 6, detail: 'Holding the square.' },
+                { id: 'granary-note', kind: 'OBJECT', name: 'Grain ledger', location: 'square', state: 'INTACT', knowledge: 'KNOWN', detail: 'Winter stores.' },
+            ],
+        };
+        const undercroftMap = {
+            version: 3, site: 'Cathedral Undercroft', kind: 'DUNGEON',
+            hostSite: 'Oakhaven Hamlet', hostBrief: 'Worn oak trapdoor behind the chapel altar.',
+            areas: [
+                { id: 'crypt-landing', name: 'Crypt Landing', knowledge: 'UNREVEALED', geometry: ['Cold stone steps.'], connections: [{ to: 'ossuary', state: 'OPEN', detail: '' }] },
+                { id: 'ossuary', name: 'Ossuary', knowledge: 'UNREVEALED', geometry: ['Bone-lined vault.'], connections: [{ to: 'crypt-landing', state: 'OPEN', detail: '' }] },
+            ],
+            assets: [
+                { id: 'bone-raiders', kind: 'GROUP', name: 'Bone raiders', location: 'crypt-landing', state: 'ACTIVE', knowledge: 'UNREVEALED', count: 5, detail: 'Drawn toward the chapel above.' },
+                { id: 'bone-idol', kind: 'OBJECT', name: 'Bone ward idol', location: 'bone-raiders', state: 'INTACT', knowledge: 'UNREVEALED', detail: 'Carved fetish.' },
+                { id: 'ossuary-dead', kind: 'GROUP', name: 'Ossuary dead', location: 'ossuary', state: 'DORMANT', knowledge: 'UNREVEALED', count: 8, detail: 'Piled bones.' },
+            ],
+        };
+        const created = lore.commitEntries({
+            scopeId: chat.chatId,
+            mutationId: 'seed-gw-entries',
+            expectedScopeRevision: lore.getScopeState(chat.chatId).revision,
+            operations: [
+                { op: 'create', book: 'Gateway Atlas', category: 'LOC', label: 'Oakhaven Hamlet', keys: ['Oakhaven Hamlet'],
+                    fields: { Overview: 'A quiet hamlet.' }, extensions: { locationTier: 'T2' }, map: { document: hamletMap } },
+                { op: 'create', book: 'Gateway Atlas', category: 'LOC', label: 'Cathedral Undercroft', keys: ['Cathedral Undercroft'],
+                    parentId: '$created:0', fields: { Overview: 'A vaulted crypt beneath the chapel.' }, extensions: { locationTier: 'T3' },
+                    map: { document: undercroftMap, hosting: { hostEntryId: '$created:0', hostAreaId: 'chapel' } } },
+            ],
+        });
+        hamletId = created.created[0].id;
+        undercroftId = created.created[1].id;
+        gatewayId = `gateway:${undercroftId}`;
+    });
+
+    afterEach(() => {
+        close();
+        fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    test('immediate crossing up into chapel lands atomically, replays idempotently, and survives source clear', async () => {
+        queueSites([undercroftId], 'gw-ascend');
+        await runCoordinator(async function* () {
+            yield { type: 'delta', text: JSON.stringify({
+                operation_id: 'evo-gw-ascend',
+                operations: [{
+                    op: 'DEPART_ASSET', evidence: 'EVOLVED', asset_id: 'bone-raiders',
+                    route_id: gatewayId, to_site: hamletId, travel_minutes: 0,
+                    cause: 'Climbing straight up into the chapel.', purpose: 'Raid the chapel.',
+                    thread_status: 'transformed',
+                }],
+            }) };
+        }).waitForIdle();
+
+        close(); open();
+        const hamlet = lore.getMap(hamletId).document;
+        const raiders = hamlet.assets.find(a => a.name === 'Bone raiders');
+        expect(raiders).toMatchObject({ location: 'chapel', count: 5, knowledge: 'UNREVEALED' });
+        const entityId = raiders.entity_id;
+        expect(hamlet.assets.find(a => a.name === 'Bone ward idol')?.location).toBe(raiders.id);
+        const journeys = state.getComponent('campaign', chat.chatId, 'map').value.mapEvolutionJourneys;
+        expect(journeys).toHaveLength(1);
+        expect(journeys[0]).toMatchObject({ status: 'arrived', connectionKind: 'gateway', travelMinutes: 0, payload: null });
+
+        // Replaying advance/hamlet pass creates no extra undead.
+        setTime(10 * 60, 'gw-replay-time');
+        queueSites([hamletId], 'gw-replay-hamlet');
+        await runCoordinator(async function* () {
+            yield { type: 'delta', text: '{"noop":true}' };
+        }).waitForIdle();
+        expect(lore.getMap(hamletId).document.assets.filter(a => a.entity_id === entityId)).toHaveLength(1);
+
+        // Clearing remaining Undercroft occupants leaves earlier arrivals upstairs intact.
+        setTime(12 * 60, 'gw-clear-time');
+        queueSites([undercroftId], 'gw-clear-source');
+        await runCoordinator(async function* () {
+            yield { type: 'delta', text: JSON.stringify({
+                operation_id: 'evo-gw-clear',
+                operations: [{
+                    op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'ossuary-dead', state: 'DESTROYED',
+                    actor: 'party', cause: 'Purged below.',
+                }],
+            }) };
+        }).waitForIdle();
+        expect(lore.getMap(undercroftId).document.assets.find(a => a.id === 'ossuary-dead').state).toBe('DESTROYED');
+        expect(lore.getMap(hamletId).document.assets.find(a => a.entity_id === entityId)).toMatchObject({ location: 'chapel', count: 5, state: 'ACTIVE' });
+    });
+
+    test('supports descent from chapel to crypt-landing and exposes boundary obstructions in both directions without interior leaks', async () => {
+        // Barricade upstairs and add rubble downstairs.
+        const hamletPrompts = [];
+        queueSites([hamletId], 'gw-barricade');
+        await runCoordinator(async function* (req) {
+            hamletPrompts.push(req.messages[1].content);
+            yield { type: 'delta', text: JSON.stringify({
+                operation_id: 'evo-gw-barricade',
+                operations: [
+                    { op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'crypt-hatch',
+                        detail: 'Trapdoor chained shut and wedged with iron bars.', cause: 'Sealed after scraping sounds below.' },
+                    { op: 'ADD_ASSET', evidence: 'EVOLVED', name: 'Pew Barricade', kind: 'OBJECT', location: 'chapel',
+                        state: 'INTACT', knowledge: 'KNOWN', origin: 'MAP_EVOLUTION', detail: 'Heavy pews piled over the hatch.',
+                        cause: 'Watch braced the chapel floor.' },
+                    { op: 'MOVE_ASSET', evidence: 'EVOLVED', asset_id: 'hamlet-watch', to: 'chapel',
+                        cause: 'Moved into the chapel to descend.' },
+                    { op: 'DEPART_ASSET', evidence: 'EVOLVED', asset_id: 'hamlet-watch',
+                        route_id: gatewayId, to_site: undercroftId, travel_minutes: 0,
+                        cause: 'Sent a squad down before sealing fully.', purpose: 'Scout the landing.',
+                        thread_status: 'transformed' },
+                ],
+            }) };
+        }).waitForIdle();
+
+        expect(hamletPrompts[0]).toContain('HOSTED GATEWAY');
+        expect(hamletPrompts[0]).toContain('Crypt Landing [crypt-landing]');
+        expect(hamletPrompts[0]).not.toContain('Bone raiders');
+
+        const undercroftAfterDescent = lore.getMap(undercroftId).document;
+        expect(undercroftAfterDescent.assets.find(a => a.name === 'Hamlet Watch')).toMatchObject({ location: 'crypt-landing', count: 6 });
+
+        // Undercroft adds rubble to crypt-landing and sees the upstairs barricade without Hamlet's granary ledger.
+        setTime(10 * 60, 'gw-rubble-time');
+        const cryptPrompts = [];
+        queueSites([undercroftId], 'gw-crypt-check');
+        await runCoordinator(async function* (req) {
+            cryptPrompts.push(req.messages[1].content);
+            yield { type: 'delta', text: JSON.stringify({
+                operation_id: 'evo-gw-rubble',
+                operations: [{
+                    op: 'ADD_ASSET', evidence: 'EVOLVED', name: 'Collapsed Masonry', kind: 'OBJECT', location: 'crypt-landing',
+                    state: 'INTACT', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION', detail: 'Cracked flagstones block the steps.',
+                    cause: 'Shifted masonry dropped across the stairs.',
+                }],
+            }) };
+        }).waitForIdle();
+
+        expect(cryptPrompts[0]).toContain('Trapdoor chained shut and wedged with iron bars.');
+        expect(cryptPrompts[0]).toContain('Pew Barricade');
+        expect(cryptPrompts[0]).not.toContain('Grain ledger');
+
+        // Village now sees the crypt-landing rubble on its next tick.
+        setTime(12 * 60, 'gw-village-check-time');
+        let villageSawRubble = false;
+        queueSites([hamletId], 'gw-village-check');
+        await runCoordinator(async function* (req) {
+            villageSawRubble = req.messages[1].content.includes('Collapsed Masonry');
+            yield { type: 'delta', text: '{"noop":true}' };
+        }).waitForIdle();
+        expect(villageSawRubble).toBe(true);
+    });
+
+    test('joint tick order independence keeps both sides mutations and avoids extra time', async () => {
+        const runOrder = async (order) => {
+            const localRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'map-gw-order-'));
+            const localDirs = {
+                root: localRoot,
+                chats: path.join(localRoot, 'chats'),
+                groupChats: path.join(localRoot, 'group chats'),
+                groups: path.join(localRoot, 'groups'),
+                worlds: path.join(localRoot, 'worlds'),
+            };
+            for (const dir of Object.values(localDirs)) fs.mkdirSync(dir, { recursive: true });
+            const lApp = new AppStateRepository(localRoot);
+            const lLore = new LorebookRepository(localRoot);
+            const lChats = new ChatStateRepository(localDirs, { reconcileProjections: false });
+            const lState = new MultihogRepository(localRoot);
+            try {
+                const lChat = lChats.createChat({
+                    kind: 'character', ownerKey: 'fixture', name: 'Order Test', mutationId: 'ord-chat',
+                    messages: [{ is_user: false, mes: 'Outside. (Location: Weald Road)' }],
+                });
+                const lProfile = lState.saveGenerationProfile({
+                    name: 'Evo', provider: 'openai', config: { model: 'scripted' },
+                    secretRefs: { apiKey: 'api_key_openai' }, mutationId: 'ord-prof', expectedRevision: 0,
+                });
+                const setL = (comp, k, v) => {
+                    const sc = comp === 'global-config' ? 'global' : 'campaign';
+                    const sid = sc === 'global' ? 'current' : lChat.chatId;
+                    lState.commitComponent({
+                        scope: sc, scopeId: sid, component: comp, mutationId: crypto.randomUUID(),
+                        expectedRevision: lState.getComponent(sc, sid, comp).revision,
+                        operations: [{ type: 'set', path: k, value: v }],
+                    });
+                };
+                setL('global-config', 'mapEvolutionEnabled', false);
+                setL('scheduler', 'use24hTime', true);
+                setL('tracker', 'currentMemo', `[TIME]\nCurrent Time: ${formatCampaignTime(lState.database, lChat.chatId, 8 * 60)}\n[/TIME]`);
+                const created = lLore.commitEntries({
+                    scopeId: lChat.chatId, mutationId: 'ord-seed', expectedScopeRevision: lLore.getScopeState(lChat.chatId).revision,
+                    operations: [
+                        { op: 'create', book: 'Ord', category: 'LOC', label: 'Hamlet', keys: ['Hamlet'],
+                            fields: { Overview: 'Hamlet.' }, map: { document: {
+                                version: 3, site: 'Hamlet', kind: 'SETTLEMENT',
+                                areas: [{ id: 'chapel', name: 'Chapel', knowledge: 'KNOWN', geometry: [], connections: [] }],
+                                assets: [
+                                    { id: 'gw', kind: 'SUBDUNGEON', name: 'Crypt', location: 'chapel', state: 'INTACT', knowledge: 'KNOWN', detail: 'Hatch.' },
+                                    { id: 'watch', kind: 'GROUP', name: 'Watch', location: 'chapel', state: 'ALERT', knowledge: 'KNOWN', count: 4, detail: 'Ready.' },
+                                ],
+                            } } },
+                        { op: 'create', book: 'Ord', category: 'LOC', label: 'Crypt', keys: ['Crypt'], parentId: '$created:0',
+                            fields: { Overview: 'Crypt.' }, map: {
+                                document: {
+                                    version: 3, site: 'Crypt', kind: 'DUNGEON', hostSite: 'Hamlet', hostBrief: 'Hatch.',
+                                    areas: [{ id: 'entry', name: 'Entry', knowledge: 'UNREVEALED', geometry: [], connections: [] }],
+                                    assets: [{ id: 'bones', kind: 'GROUP', name: 'Bones', location: 'entry', state: 'ACTIVE', knowledge: 'UNREVEALED', count: 3, detail: 'Ready.' }],
+                                },
+                                hosting: { hostEntryId: '$created:0', hostAreaId: 'chapel' },
+                            } },
+                    ],
+                });
+                const hId = created.created[0].id;
+                const cId = created.created[1].id;
+                const gwId = `gateway:${cId}`;
+                const siteIds = order === 'child-first' ? [cId, hId] : [hId, cId];
+                lChats.queueEvolutionTask({
+                    chatId: lChat.chatId, expectedRevision: lChat.revision, loadToken: lChat.loadToken,
+                    profileId: lProfile.id, expectedProfileRevision: lProfile.revision,
+                    mutationId: `ord-q-${order}`, options: { siteIds },
+                });
+                const coord = new GenerationCoordinator(lState, {
+                    chats: lChats, lore: lLore, directories: localDirs, readSecret: () => 'x',
+                    provider: { async *dispatch(req) {
+                        const text = req.messages[1].content;
+                        if (text.includes('Kind: DUNGEON')) {
+                            yield { type: 'delta', text: JSON.stringify({
+                                operation_id: `ord-crypt-${order}`,
+                                operations: [{ op: 'DEPART_ASSET', evidence: 'EVOLVED', asset_id: 'bones', route_id: gwId, to_site: hId, travel_minutes: 0, cause: 'Charge up.', purpose: 'Raid.' }],
+                            }) };
+                        } else {
+                            yield { type: 'delta', text: JSON.stringify({
+                                operation_id: `ord-hamlet-${order}`,
+                                operations: [{ op: 'ADD_ASSET', evidence: 'EVOLVED', name: 'Brazier', kind: 'OBJECT', location: 'chapel', state: 'INTACT', knowledge: 'KNOWN', origin: 'MAP_EVOLUTION', detail: 'Lit brazier.', cause: 'Lit for watch.' }],
+                            }) };
+                        }
+                    } },
+                });
+                await coord.waitForIdle();
+                return {
+                    hamletAssetNames: lLore.getMap(hId).document.assets.map(a => a.name).sort(),
+                    cryptAssetNames: lLore.getMap(cId).document.assets.map(a => a.name).sort(),
+                    lastFired: lState.getComponent('campaign', lChat.chatId, 'scheduler').value.mapEvolutionLastFiredBySite,
+                    hId, cId,
+                };
+            } finally {
+                lState.close(); lChats.close(); lLore.close(); lApp.close();
+                fs.rmSync(localRoot, { recursive: true, force: true });
+            }
+        };
+        const a = await runOrder('child-first');
+        const b = await runOrder('parent-first');
+        expect(a.hamletAssetNames).toEqual(['Bones', 'Brazier', 'Crypt', 'Watch']);
+        expect(b.hamletAssetNames).toEqual(['Bones', 'Brazier', 'Crypt', 'Watch']);
+        expect(a.cryptAssetNames).toEqual([]);
+        expect(b.cryptAssetNames).toEqual([]);
+        expect(a.lastFired[a.hId]).toBe(b.lastFired[b.hId]);
+        expect(a.lastFired[a.cId]).toBe(b.lastFired[b.cId]);
+    });
+});

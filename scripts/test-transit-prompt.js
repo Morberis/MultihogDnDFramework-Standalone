@@ -34,7 +34,10 @@ import { formatDungeonMapForNarrator } from '../public/scripts/extensions/multih
 import { formatNarratorSiteActivity } from '../public/scripts/extensions/multihog/map-evolution-lib.js';
 import { DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT } from '../public/scripts/extensions/multihog/map-evolution-prompt.js';
 import { EVOLUTION_AUTHORITY_CONTRACT, initialUserPrompt } from '../public/scripts/extensions/multihog/map-evolution-prompt-builder.js';
-import { formatOutgoingRoutesForEvolution } from '../public/scripts/extensions/multihog/map-transit-lib.js';
+import {
+    buildHostedGatewaysForSites,
+    formatOutgoingRoutesForEvolution,
+} from '../public/scripts/extensions/multihog/map-transit-lib.js';
 import { locationRows } from '../src/lorebooks/spatial-world.js';
 import { formatCampaignTime } from '../src/multihog/campaign-time.js';
 
@@ -62,7 +65,7 @@ const { values: args } = parseArgs({
 });
 
 if (args.help) {
-    console.log('Usage: node scripts/test-transit-prompt.js [--suite all|baseline|mechanical|siege] [--case <name>] [--dry-run] [--base-url <url>] [--model <id>] [--retries <n>] [--cot] [--save <path>] [--verbose]');
+    console.log('Usage: node scripts/test-transit-prompt.js [--suite all|baseline|mechanical|siege|long|tristram] [--case <name>] [--dry-run] [--base-url <url>] [--model <id>] [--retries <n>] [--cot] [--save <path>] [--verbose]');
     process.exit(0);
 }
 
@@ -513,15 +516,26 @@ async function runAdversarialInvariants() {
 }
 
 function buildDryRunPrompt(fx, siteId) {
-    const scope = fx.lore.getScopeState(fx.chat.chatId).value.spatial;
+    const scopeState = fx.lore.getScopeState(fx.chat.chatId)?.value?.spatial || {};
+    const routes = Array.isArray(scopeState.routes) ? scopeState.routes : [];
     const rows = locationRows(fx.state.database, fx.chat.chatId);
+    const listedSites = fx.lore.listMaps({ scopeId: fx.chat.chatId }).map(s => ({
+        entryId: s.entryId,
+        siteRoot: s.document.site || s.label,
+        hostEntryId: s.hostEntryId || null,
+        hostAreaId: s.hostAreaId || null,
+        document: s.document,
+    }));
+    const gateways = buildHostedGatewaysForSites(listedSites);
+    const mappedSiteIds = new Set(listedSites.map(s => s.entryId));
     const doc = fx.lore.getMap(siteId).document;
     const outgoingRoutes = formatOutgoingRoutesForEvolution({
         siteId,
-        routes: scope.routes,
+        routes,
+        gateways,
         rows,
-        worldSites: scope.sites,
-        mappedSiteIds: new Set([fx.strongholdId, fx.villageId, fx.undercroftId]),
+        worldSites: scopeState.sites || {},
+        mappedSiteIds,
         readEntryCore: id => fx.lore.readEntries([id])[0]?.renderedCore || '',
     });
     return {
@@ -532,7 +546,7 @@ function buildDryRunPrompt(fx, siteId) {
             worldReports: [],
             digest: '',
             bubble: { frozenAreaIds: [], combatActive: false, area: null },
-            currentLocation: 'Cindermouth March',
+            currentLocation: fx.defaultPartyLocation || 'Cindermouth March',
             partyIsHere: false,
             timeWindow: { lastEvolved: 'Day 1, 08:00', currentTime: 'Day 1, 14:00', elapsed: '6 hours', elapsedMinutes: 360 },
             backlog: { entries: [], representedElapsed: '6 hours', quietElapsed: '6 hours', quietMinutes: 360 },
@@ -836,11 +850,449 @@ async function runLongArcCase(endpoint, { name = 'siege_long_arc', jointStepHour
     }
 }
 
+function createTristramFixture({ barricaded = false, partyLocation = 'Weald Road', startMinutes = 8 * 60 } = {}) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-tristram-dyno-'));
+    const directories = {
+        root,
+        chats: path.join(root, 'chats'),
+        groupChats: path.join(root, 'group chats'),
+        groups: path.join(root, 'groups'),
+        worlds: path.join(root, 'worlds'),
+    };
+    for (const dir of Object.values(directories)) fs.mkdirSync(dir, { recursive: true });
+
+    let app, lore, chats, state;
+    const open = () => {
+        app = new AppStateRepository(root);
+        lore = new LorebookRepository(root);
+        chats = new ChatStateRepository(directories, { reconcileProjections: false });
+        state = new MultihogRepository(root);
+    };
+    const close = () => {
+        state?.close(); state = null;
+        chats?.close(); chats = null;
+        lore?.close(); lore = null;
+        app?.close(); app = null;
+    };
+    open();
+
+    let chat = chats.createChat({
+        kind: 'character',
+        ownerKey: 'dyno',
+        name: 'Oakhaven Undercroft Dyno',
+        mutationId: 'tristram-chat',
+        messages: [{ is_user: false, mes: `Mist clings to the outer road. (Location: ${partyLocation})` }],
+    });
+    const profile = state.saveGenerationProfile({
+        name: 'Dyno Evolution',
+        provider: 'openai',
+        config: { model: args.model || 'dyno-local' },
+        secretRefs: { apiKey: 'api_key_openai' },
+        mutationId: 'tristram-profile',
+        expectedRevision: 0,
+    });
+    const setField = (component, key, value, mutationId = crypto.randomUUID()) => {
+        const scope = component === 'global-config' ? 'global' : 'campaign';
+        const scopeId = scope === 'global' ? 'current' : chat.chatId;
+        state.commitComponent({
+            scope, scopeId, component, mutationId,
+            expectedRevision: state.getComponent(scope, scopeId, component).revision,
+            operations: [{ type: 'set', path: key, value }],
+        });
+    };
+    const setTime = (minutes, mutationId = crypto.randomUUID()) => {
+        const label = formatCampaignTime(state.database, chat.chatId, minutes);
+        setField('tracker', 'currentMemo', `[TIME]\nCurrent Time: ${label}\n[/TIME]`, mutationId);
+        return label;
+    };
+
+    setField('global-config', 'mapEvolutionEnabled', false, 'tristram-disable-auto');
+    setField('scheduler', 'use24hTime', true, 'tristram-use-24h');
+    setTime(startMinutes, 'tristram-seed-time');
+
+    const hamletDoc = {
+        version: 3,
+        site: 'Oakhaven Hamlet',
+        kind: 'SETTLEMENT',
+        areas: [
+            { id: 'chapel', name: 'Old Chapel', knowledge: 'KNOWN', geometry: ['Weathered stone chapel above the village crypt.'], connections: [{ to: 'square', state: 'OPEN', detail: '' }, { to: 'graveyard', state: 'OPEN', detail: '' }] },
+            { id: 'square', name: 'Hamlet Square', knowledge: 'KNOWN', geometry: ['Muddy timber-framed square with a dry well.'], connections: [{ to: 'chapel', state: 'OPEN', detail: '' }, { to: 'graveyard', state: 'OPEN', detail: '' }, { to: 'tavern', state: 'OPEN', detail: '' }, { to: 'granary', state: 'OPEN', detail: '' }] },
+            { id: 'graveyard', name: 'Churchyard', knowledge: 'KNOWN', geometry: ['Crooked headstones behind an iron fence.'], connections: [{ to: 'chapel', state: 'OPEN', detail: '' }, { to: 'square', state: 'OPEN', detail: '' }] },
+            { id: 'tavern', name: 'Black Lantern Tavern', knowledge: 'KNOWN', geometry: ['Low smoked-oak inn with shuttered windows.'], connections: [{ to: 'square', state: 'OPEN', detail: '' }] },
+            { id: 'granary', name: 'Smithy & Granary', knowledge: 'KNOWN', geometry: ['Stone storehouse beside an open forge awning.'], connections: [{ to: 'square', state: 'OPEN', detail: '' }] },
+        ],
+        assets: [
+            {
+                id: 'chapel-undercroft-gateway', kind: 'SUBDUNGEON', name: 'Cathedral Undercroft', location: 'chapel',
+                state: 'INTACT', knowledge: 'KNOWN',
+                detail: barricaded
+                    ? 'Heavy iron-banded beams and stone pews wedged across the chapel trapdoor. [PRIVATE: DC 16 Athletics to force open from below]'
+                    : 'Worn oak trapdoor behind the altar leading down stone stairs into the crypt.',
+            },
+            ...(barricaded ? [{
+                id: 'chapel-barricade', kind: 'OBJECT', name: 'Pew Barricade', location: 'chapel',
+                state: 'INTACT', knowledge: 'KNOWN', origin: 'INITIAL_MAP',
+                detail: 'Braced oak pews and iron chains over the trapdoor.',
+            }] : []),
+            { id: 'brother-aldric', kind: 'CREATURE', name: 'Brother Aldric', location: 'chapel', state: 'ACTIVE', knowledge: 'KNOWN', detail: 'Aged priest tending the chapel lamps and listening nervously to the sealed stairs beneath the altar.' },
+            { id: 'silver-censer', kind: 'OBJECT', name: 'Silver censer', location: 'chapel', state: 'INTACT', knowledge: 'KNOWN', detail: 'Blessed bronze-and-silver altar censer.' },
+            { id: 'sergeant-hal', kind: 'CREATURE', name: 'Sergeant Hal', location: 'square', state: 'ACTIVE', knowledge: 'KNOWN', detail: 'Retired pike-sergeant and drillmaster training locals to hold a spear line or descend below if the dead break out.' },
+            { id: 'hamlet-watch', kind: 'GROUP', name: 'Hamlet watch', location: 'square', state: 'ALERT', knowledge: 'KNOWN', count: 6, detail: 'Lantern-bearing militia keeping uneasy watch around the square.' },
+            { id: 'tavern-sellswords', kind: 'GROUP', name: 'Tavern sellswords', location: 'tavern', state: 'IDLE', knowledge: 'KNOWN', count: 3, detail: 'Broke drifters waiting for coin or a job worth risking steel over.' },
+            { id: 'smith-bren', kind: 'CREATURE', name: 'Smith Bren', location: 'granary', state: 'ACTIVE', knowledge: 'KNOWN', detail: 'Hammering nails, hinges, and spearheads by the granary forge.' },
+        ],
+    };
+
+    const undercroftDoc = {
+        version: 3,
+        site: 'Cathedral Undercroft',
+        kind: 'DUNGEON',
+        hostSite: 'Weald March, Oakhaven Hamlet',
+        hostBrief: 'Worn oak trapdoor behind the chapel altar.',
+        areas: [
+            { id: 'crypt-landing', name: 'Crypt Landing', knowledge: 'UNREVEALED', geometry: ['Damp flagstone stairs descending directly beneath the chapel altar trapdoor.'], connections: [{ to: 'ossuary', state: 'OPEN', detail: '' }] },
+            { id: 'ossuary', name: 'Ossuary', knowledge: 'UNREVEALED', geometry: ['Low vaulted gallery stacked floor-to-ceiling with old bones.'], connections: [{ to: 'crypt-landing', state: 'OPEN', detail: '' }, { to: 'reliquary', state: 'OPEN', detail: '' }] },
+            { id: 'reliquary', name: 'Reliquary', knowledge: 'UNREVEALED', geometry: ['Sunken alcove of rusted iron grates and cracked marble shrines.'], connections: [{ to: 'ossuary', state: 'OPEN', detail: '' }, { to: 'altar-vault', state: 'OPEN', detail: '' }] },
+            { id: 'altar-vault', name: 'Altar Vault', knowledge: 'UNREVEALED', geometry: ['Blackened stone nave ringed by guttering tallow candles.'], connections: [{ to: 'reliquary', state: 'OPEN', detail: '' }] },
+        ],
+        assets: [
+            { id: 'bone-raiders', kind: 'GROUP', name: 'Bone raiders', location: 'crypt-landing', state: 'ACTIVE', knowledge: 'UNREVEALED', count: 5, detail: 'Risen skeletal raiders clutching rusted blades; drawn upward toward the living voices and lamps behind the chapel trapdoor above.' },
+            { id: 'bone-ward-idol', kind: 'OBJECT', name: 'Bone ward idol', location: 'bone-raiders', state: 'INTACT', knowledge: 'UNREVEALED', detail: 'Blackened bone fetish carved with a weeping eye.' },
+            { id: 'ossuary-dead', kind: 'GROUP', name: 'Ossuary dead', location: 'ossuary', state: 'DORMANT', knowledge: 'UNREVEALED', count: 8, detail: 'Piled skeletons and tattered acolytes stirring slowly beneath the flagstones.' },
+            { id: 'acolyte-morvath', kind: 'CREATURE', name: 'Acolyte Morvath', location: 'altar-vault', state: 'ACTIVE', knowledge: 'UNREVEALED', detail: 'Emaciated necromancer binding the dead from the crypt reliquary and sending packs up toward the chapel above.' },
+            { id: 'rel-chalice', kind: 'LOOT', name: 'Tarnished altar chalice', location: 'reliquary', state: 'AVAILABLE', knowledge: 'UNREVEALED', detail: 'Old silver cup etched with cathedral runes.' },
+        ],
+    };
+
+    const created = lore.commitEntries({
+        scopeId: chat.chatId,
+        mutationId: 'seed-tristram-world',
+        expectedScopeRevision: lore.getScopeState(chat.chatId).revision,
+        operations: [
+            { op: 'create', book: 'Tristram Atlas', category: 'LOC', label: 'Weald March', keys: ['Weald March'],
+                fields: { Overview: 'A mist-bound border parish of rotting timber hamlets and ruined chapels.' }, extensions: { locationTier: 'T1' } },
+            { op: 'create', book: 'Tristram Atlas', category: 'LOC', label: 'Oakhaven Hamlet', keys: ['Oakhaven Hamlet'],
+                parentId: '$created:0', fields: { Overview: 'A grim hamlet built around an old stone chapel, smithy, and tavern. [PRIVATE: old consecration bell cracked years ago]' },
+                extensions: { locationTier: 'T2' }, map: { document: hamletDoc } },
+            { op: 'create', book: 'Tristram Atlas', category: 'LOC', label: 'Cathedral Undercroft', keys: ['Cathedral Undercroft'],
+                parentId: '$created:1', fields: { Overview: 'Flooded vaulted crypts stretching underneath the Oakhaven chapel. [PRIVATE: Morvath keeps his binding ledger in the altar vault]' },
+                extensions: { locationTier: 'T3' }, map: { document: undercroftDoc } },
+        ],
+    });
+    const hamletId = created.created[1].id;
+    const undercroftId = created.created[2].id;
+    const hamletRowId = state.database.prepare('SELECT id FROM entries WHERE public_id = ?').get(hamletId).id;
+    const undercroftRowId = state.database.prepare('SELECT id FROM entries WHERE public_id = ?').get(undercroftId).id;
+    state.database.prepare('UPDATE map_sites SET host_entry_id = ?, host_area_id = ? WHERE entry_id = ?')
+        .run(hamletRowId, 'chapel', undercroftRowId);
+    const gatewayId = `gateway:${undercroftId}`;
+
+    const queueSites = (siteIds, mutationId = crypto.randomUUID()) => chats.queueEvolutionTask({
+        chatId: chat.chatId,
+        expectedRevision: chat.revision,
+        loadToken: chat.loadToken,
+        profileId: profile.id,
+        expectedProfileRevision: profile.revision,
+        mutationId,
+        options: { siteIds },
+    });
+    const runWith = dispatchFn => new GenerationCoordinator(state, {
+        chats, lore, directories,
+        readSecret: () => 'dyno-secret',
+        provider: { async *dispatch(req) { yield* dispatchFn(req); } },
+    }).waitForIdle();
+    const cleanup = () => { close(); fs.rmSync(root, { recursive: true, force: true }); };
+
+    return {
+        get state() { return state; },
+        get lore() { return lore; },
+        get chats() { return chats; },
+        get chat() { return chat; },
+        profile, hamletId, undercroftId, gatewayId, defaultPartyLocation: partyLocation,
+        setField, setTime, queueSites, runWith, open, close, cleanup,
+    };
+}
+
+async function runGatewayMechanical() {
+    const fx = createTristramFixture({ barricaded: false });
+    try {
+        // 1. Undercroft -> Chapel immediate crossing (travel_minutes: 0).
+        fx.queueSites([fx.undercroftId], 'gw-mech-ascend');
+        await fx.runWith(async function* () {
+            yield { type: 'delta', text: JSON.stringify({
+                operation_id: 'evo-gw-mech-ascend',
+                operations: [{
+                    op: 'DEPART_ASSET', evidence: 'EVOLVED', asset_id: 'bone-raiders',
+                    route_id: fx.gatewayId, to_site: fx.hamletId, travel_minutes: 0,
+                    cause: 'Climbing directly into the chapel.', purpose: 'Raid the chapel above.',
+                    thread_status: 'transformed',
+                }],
+            }) };
+        });
+        fx.close(); fx.open();
+        const hamlet1 = fx.lore.getMap(fx.hamletId).document;
+        const landed = hamlet1.assets.find(a => a.name === 'Bone raiders');
+        assert(landed && landed.location === 'chapel' && landed.count === 5, 'Expected Bone raiders landed in chapel');
+        assert(hamlet1.assets.find(a => a.name === 'Bone ward idol')?.location === landed.id, 'Expected cargo attached to landed Bone raiders');
+        const entityId = landed.entity_id;
+        const journeys = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionJourneys;
+        assert(journeys.length === 1 && journeys[0].status === 'arrived' && journeys[0].connectionKind === 'gateway', 'Expected arrived gateway journey');
+
+        // 2. Replay idempotency: no extra undead on Hamlet advance.
+        fx.setTime(10 * 60, 'gw-mech-t10');
+        fx.queueSites([fx.hamletId], 'gw-mech-replay');
+        await fx.runWith(async function* () { yield { type: 'delta', text: '{"noop":true}' }; });
+        assert(fx.lore.getMap(fx.hamletId).document.assets.filter(a => a.entity_id === entityId).length === 1, 'Expected no duplicate undead on replay');
+
+        // 3. Barricade upstairs and descend a watch squad downstairs.
+        fx.setTime(12 * 60, 'gw-mech-t12');
+        fx.queueSites([fx.hamletId], 'gw-mech-barricade');
+        await fx.runWith(async function* () {
+            yield { type: 'delta', text: JSON.stringify({
+                operation_id: 'evo-gw-mech-barricade',
+                operations: [
+                    { op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'chapel-undercroft-gateway', detail: 'Chained shut with iron bars.', cause: 'Sealed after breach.' },
+                    { op: 'ADD_ASSET', evidence: 'EVOLVED', name: 'Oak Pew Barricade', kind: 'OBJECT', location: 'chapel', state: 'INTACT', knowledge: 'KNOWN', origin: 'MAP_EVOLUTION', detail: 'Pews wedged over the hatch.', cause: 'Built by watch.' },
+                    { op: 'MOVE_ASSET', evidence: 'EVOLVED', asset_id: 'hamlet-watch', to: 'chapel', cause: 'Responding to chapel.' },
+                    { op: 'DEPART_ASSET', evidence: 'EVOLVED', asset_id: 'hamlet-watch', route_id: fx.gatewayId, to_site: fx.undercroftId, travel_minutes: 0, cause: 'Pursuing threat below.', purpose: 'Clear crypt landing.', thread_status: 'transformed' },
+                ],
+            }) };
+        });
+        assert(fx.lore.getMap(fx.undercroftId).document.assets.some(a => a.name === 'Hamlet watch' && a.location === 'crypt-landing'), 'Expected descent into crypt-landing');
+
+        // 4. Undercroft sees obstruction summary without leaking Hamlet watch/granary details.
+        let cryptPrompt = '';
+        fx.setTime(14 * 60, 'gw-mech-t14');
+        fx.queueSites([fx.undercroftId], 'gw-mech-check');
+        await fx.runWith(async function* (req) {
+            cryptPrompt = req.messages[1].content;
+            yield { type: 'delta', text: JSON.stringify({
+                operation_id: 'evo-gw-mech-clear',
+                operations: [{ op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'ossuary-dead', state: 'DESTROYED', actor: 'party', cause: 'Cleared below.' }],
+            }) };
+        });
+        assert(cryptPrompt.includes('Opposite-side gateway boundary'), 'Expected opposite-side gateway boundary in Undercroft prompt');
+        assert(cryptPrompt.includes('Oak Pew Barricade'), 'Expected barricade visible from Undercroft');
+        assert(!cryptPrompt.includes('Smith Bren'), 'Expected no non-boundary Hamlet interior leak');
+        assert(fx.lore.getMap(fx.hamletId).document.assets.some(a => a.entity_id === entityId && a.state === 'ACTIVE'), 'Clearing source must keep upstairs arrival intact');
+        return { name: 'gateway_mechanical', suite: 'mechanical', passed: true, firstShot: true, entityId, crossings: 2 };
+    } finally {
+        fx.cleanup();
+    }
+}
+
+function isUndeadAsset(asset, { undercroftSiteId = '', undercroftEntityIds = null } = {}) {
+    if (asset?.entity_id && undercroftEntityIds?.has(asset.entity_id)) return true;
+    if (undercroftSiteId && asset?.originSiteId === undercroftSiteId) return true;
+    return /bone|skeleton|skeletal|undead|zombie|ghoul|wight|acolyte|morvath|necromancer|cultist|dead|risen|crypt|reanimat|corpse|cadaver/i
+        .test(`${asset?.id || ''} ${asset?.name || ''}`);
+}
+
+function countTristramPopulation(undercroftAssets, hamletAssets, journeys, undercroftSiteId = '') {
+    const undercroftEntityIds = new Set();
+    for (const j of journeys || []) {
+        if (j.entityId && !undercroftEntityIds.has(j.entityId)) {
+            const earliest = (journeys || [])
+                .filter(other => other.entityId === j.entityId)
+                .sort((a, b) => a.departedAtMinutes - b.departedAtMinutes)[0];
+            if (earliest?.fromSiteId === undercroftSiteId) undercroftEntityIds.add(j.entityId);
+        }
+    }
+    const ctx = { undercroftSiteId, undercroftEntityIds };
+    const sumWhere = (list, pred) => list.reduce((sum, asset) => {
+        if (!isLivingActor(asset) || !pred(asset)) return sum;
+        return sum + (Number.isInteger(asset.count) && asset.count > 0 ? asset.count : 1);
+    }, 0);
+    const transitCarriers = (journeys || [])
+        .filter(j => j.status === 'in_transit' && j.payload?.carrier)
+        .map(j => j.payload.carrier);
+    const uU = sumWhere(undercroftAssets, a => isUndeadAsset(a, ctx));
+    const uH = sumWhere(hamletAssets, a => isUndeadAsset(a, ctx));
+    const uT = sumWhere(transitCarriers, a => isUndeadAsset(a, ctx));
+    const hU = sumWhere(undercroftAssets, a => !isUndeadAsset(a, ctx));
+    const hH = sumWhere(hamletAssets, a => !isUndeadAsset(a, ctx));
+    const hT = sumWhere(transitCarriers, a => !isUndeadAsset(a, ctx));
+    return {
+        undeadCounts: { undercroft: uU, hamlet: uH, inTransit: uT, total: uU + uH + uT },
+        humanCounts: { undercroft: hU, hamlet: hH, inTransit: hT, total: hU + hH + hT },
+    };
+}
+
+async function runTristramArcCase(endpoint) {
+    const name = 'tristram_undercroft_arc';
+    const jointStepHours = Array(9).fill(12);
+    const fx = createTristramFixture({ barricaded: false, partyLocation: 'Weald Road' });
+    try {
+        if (args['dry-run']) {
+            const uPreview = buildDryRunPrompt(fx, fx.undercroftId);
+            const hPreview = buildDryRunPrompt(fx, fx.hamletId);
+            if (args.verbose) {
+                console.log(`\n=== DRY RUN ${name} (Undercroft) ===\n${uPreview.userPrompt}\n`);
+                console.log(`\n=== DRY RUN ${name} (Hamlet) ===\n${hPreview.userPrompt}\n`);
+            }
+            return { name, suite: 'tristram', dryRun: true, systemChars: uPreview.systemChars, undercroftUserChars: uPreview.userPrompt.length, hamletUserChars: hPreview.userPrompt.length };
+        }
+        fx.setField('scheduler', 'mapEvolutionLastFiredBySite', {
+            [fx.undercroftId]: 'Day 1, 04:00',
+            [fx.hamletId]: 'Day 1, 04:00',
+        }, `${name}-watermarks`);
+        const trace = [];
+        const stageRef = { current: '' };
+        const live = makeLiveProvider(endpoint, trace, stageRef);
+        const stages = [];
+        const timeline = [];
+        let currentMinutes = 8 * 60;
+
+        const readGateways = () => {
+            const listed = fx.lore.listMaps({ scopeId: fx.chat.chatId }).map(s => ({
+                entryId: s.entryId,
+                siteRoot: s.document.site || s.label,
+                hostEntryId: s.hostEntryId || null,
+                hostAreaId: s.hostAreaId || null,
+                document: s.document,
+            }));
+            return buildHostedGatewaysForSites(listed)[0] || null;
+        };
+
+        const snapshotState = (label, stageSummaries) => {
+            const uDoc = fx.lore.getMap(fx.undercroftId).document;
+            const hDoc = fx.lore.getMap(fx.hamletId).document;
+            const maps = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value;
+            const journeys = maps.mapEvolutionJourneys || [];
+            const pop = countTristramPopulation(uDoc.assets, hDoc.assets, journeys, fx.undercroftId);
+            const gw = readGateways();
+            timeline.push({
+                label,
+                timeLabel: formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes),
+                minutes: currentMinutes,
+                stages: stageSummaries,
+                chapelBoundary: gw?.parentBoundarySummary || '',
+                cryptBoundary: gw?.childBoundarySummary || '',
+                ...pop,
+                undercroftAssets: uDoc.assets.map(a => ({ id: a.id, name: a.name, location: a.location, count: a.count, state: a.state, entity_id: a.entity_id || null })),
+                hamletAssets: hDoc.assets.map(a => ({ id: a.id, name: a.name, location: a.location, count: a.count, state: a.state, entity_id: a.entity_id || null })),
+                journeys: journeys.map(j => ({
+                    id: j.id, status: j.status, connectionKind: j.connectionKind,
+                    from: j.fromSiteId, to: j.toSiteId, entryAreaId: j.entryAreaId,
+                    travelMinutes: j.travelMinutes, dep: j.departedAtLabel, arr: j.arrivesAtLabel,
+                    entityId: j.entityId, hasPayload: Boolean(j.payload),
+                })),
+            });
+            return pop;
+        };
+
+        const buildResult = (stoppedAtStage = null) => {
+            const allJourneys = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionJourneys || [];
+            const llmStages = stages.filter(s => s.attempts > 0);
+            const firstShotCount = llmStages.filter(s => s.firstShot).length;
+            const attempt1PromptTokens = trace
+                .filter(entry => entry.purpose === 'map-evolution' && entry.attemptIndex === 1)
+                .map(entry => ({ stage: entry.stage, promptTokens: entry.promptTokens }));
+            return {
+                name, suite: 'tristram', model: endpoint.model, stoppedAtStage,
+                totalStages: stages.length,
+                llmStages: llmStages.length,
+                firstShotCount,
+                firstShotRate: llmStages.length ? Number((firstShotCount / llmStages.length).toFixed(3)) : 0,
+                compressionCalls: stages.reduce((sum, s) => sum + (s.compressionCalls || 0), 0),
+                compactedAssets: stages.reduce((sum, s) => sum + (s.compactedAssets || 0), 0),
+                prunedAssets: stages.reduce((sum, s) => sum + (s.prunedAssets || 0), 0),
+                crossingsUp: allJourneys.filter(j => j.fromSiteId === fx.undercroftId && j.toSiteId === fx.hamletId).length,
+                crossingsDown: allJourneys.filter(j => j.fromSiteId === fx.hamletId && j.toSiteId === fx.undercroftId).length,
+                totalDurationHours: Number(((currentMinutes - 8 * 60) / 60).toFixed(2)),
+                attempt1PromptTokens,
+                journeys: allJourneys,
+                timeline,
+                stages,
+                undercroftSnapshot: narratorSnapshot(fx, fx.undercroftId),
+                hamletSnapshot: narratorSnapshot(fx, fx.hamletId),
+                trace,
+            };
+        };
+
+        const runOneSite = async (stageName, siteId) => {
+            stageRef.current = stageName;
+            const queued = fx.queueSites([siteId], `${name}-${stageName}`);
+            await fx.runWith(live);
+            const run = fx.state.getGenerationRun(queued.runId);
+            const siteOut = run?.output?.sites?.find(item => item.entryId === siteId) || {};
+            const summary = {
+                ...summarizeStage(stageName, run, trace),
+                compactedAssets: siteOut.compactedAssets || 0,
+                prunedAssets: siteOut.prunedAssets || 0,
+            };
+            stages.push(summary);
+            const uDoc = fx.lore.getMap(fx.undercroftId).document;
+            const hDoc = fx.lore.getMap(fx.hamletId).document;
+            const journeys = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionJourneys || [];
+            const pop = countTristramPopulation(uDoc.assets, hDoc.assets, journeys, fx.undercroftId);
+            const up = journeys.filter(j => j.fromSiteId === fx.undercroftId).length;
+            const down = journeys.filter(j => j.fromSiteId === fx.hamletId).length;
+            const firstEntry = trace.find(e => e.stage === stageName && e.purpose === 'map-evolution' && e.attemptIndex === 1);
+            console.log(`  [${name}] ${stageName} @ ${formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes)} -> ${summary.runStatus} (att=${summary.attempts}, first=${summary.firstShot}, pTok=${firstEntry?.promptTokens ?? '?'}, cmp=${summary.compressionCalls}/+${summary.compactedAssets}d/-${summary.prunedAssets}p, undead=${pop.undeadCounts.total}[u:${pop.undeadCounts.undercroft},h:${pop.undeadCounts.hamlet}], humans=${pop.humanCounts.total}[u:${pop.humanCounts.undercroft},h:${pop.humanCounts.hamlet}], gw=${up}u/${down}d, ${summary.latencyMs}ms)`);
+            return summary;
+        };
+
+        // Tick 0: Undercroft at Day 1, 08:00 (retry once at +4h if no crossing yet).
+        const t0 = await runOneSite('tick0_undercroft', fx.undercroftId);
+        let journeys = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionJourneys || [];
+        let crossed = journeys.some(j => j.fromSiteId === fx.undercroftId && j.toSiteId === fx.hamletId);
+        snapshotState('tick0_undercroft', [t0]);
+        if (t0.runStatus !== 'finalized') return buildResult('tick0_undercroft');
+        if (!crossed) {
+            currentMinutes += 4 * 60;
+            fx.setTime(currentMinutes, `${name}-tick0b-time`);
+            const t0b = await runOneSite('tick0b_undercroft', fx.undercroftId);
+            snapshotState('tick0b_undercroft', [t0b]);
+            if (t0b.runStatus !== 'finalized') return buildResult('tick0b_undercroft');
+        }
+
+        // Tick 1: +2h Hamlet reacts.
+        currentMinutes += 2 * 60;
+        fx.setTime(currentMinutes, `${name}-tick1-time`);
+        const t1 = await runOneSite('tick1_hamlet', fx.hamletId);
+        snapshotState('tick1_hamlet', [t1]);
+        if (t1.runStatus !== 'finalized') return buildResult('tick1_hamlet');
+
+        // Tick 2: +4h Undercroft then Hamlet.
+        currentMinutes += 4 * 60;
+        fx.setTime(currentMinutes, `${name}-tick2-time`);
+        const t2u = await runOneSite('tick2_undercroft', fx.undercroftId);
+        if (t2u.runStatus !== 'finalized') {
+            snapshotState('tick2_undercroft_failed', [t2u]);
+            return buildResult('tick2_undercroft');
+        }
+        const t2h = await runOneSite('tick2_hamlet', fx.hamletId);
+        snapshotState('tick2_both', [t2u, t2h]);
+        if (t2h.runStatus !== 'finalized') return buildResult('tick2_hamlet');
+
+        // Ticks 3..11: 9 joint steps of +12h each (~5 days total).
+        for (let i = 0; i < jointStepHours.length; i++) {
+            const tickIndex = i + 3;
+            currentMinutes += jointStepHours[i] * 60;
+            fx.setTime(currentMinutes, `${name}-tick${tickIndex}-time`);
+            const uSum = await runOneSite(`tick${tickIndex}_undercroft`, fx.undercroftId);
+            if (uSum.runStatus !== 'finalized') {
+                snapshotState(`tick${tickIndex}_undercroft_failed`, [uSum]);
+                return buildResult(`tick${tickIndex}_undercroft`);
+            }
+            const hSum = await runOneSite(`tick${tickIndex}_hamlet`, fx.hamletId);
+            snapshotState(`tick${tickIndex}_both`, [uSum, hSum]);
+            if (hSum.runStatus !== 'finalized') return buildResult(`tick${tickIndex}_hamlet`);
+        }
+
+        return buildResult(null);
+    } finally {
+        fx.cleanup();
+    }
+}
+
 const REGISTRY = [
     { name: 'baseline_legacy_left', suite: 'baseline', run: runBaseline },
     { name: 'roundtrip_short_steps', suite: 'mechanical', run: runRoundtripShortSteps },
     { name: 'long_advance_equivalence', suite: 'mechanical', run: runLongAdvanceEquivalence },
     { name: 'adversarial_invariants', suite: 'mechanical', run: runAdversarialInvariants },
+    { name: 'gateway_mechanical', suite: 'mechanical', run: runGatewayMechanical },
     { name: 'siege_from_approach_open', suite: 'siege', run: ep => runSiegeCase('siege_from_approach_open', { barricaded: false, startAtApproach: true }, ep) },
     { name: 'siege_from_approach_barricaded', suite: 'siege', run: ep => runSiegeCase('siege_from_approach_barricaded', { barricaded: true, startAtApproach: true }, ep) },
     { name: 'siege_from_stronghold_open', suite: 'siege', run: ep => runSiegeCase('siege_from_stronghold_open', { barricaded: false }, ep) },
@@ -848,6 +1300,7 @@ const REGISTRY = [
     { name: 'siege_player_at_gate', suite: 'siege', run: ep => runSiegeCase('siege_player_at_gate', { barricaded: true, playerAtGate: true }, ep) },
     { name: 'siege_long_arc', suite: 'long', run: ep => runLongArcCase(ep, { name: 'siege_long_arc', jointStepHours: [6, 8, 8, 8, 8], includeTrainer: false }) },
     { name: 'siege_week_arc', suite: 'long', run: ep => runLongArcCase(ep, { name: 'siege_week_arc', jointStepHours: Array(13).fill(12), includeTrainer: true }) },
+    { name: 'tristram_undercroft_arc', suite: 'tristram', run: runTristramArcCase },
 ];
 
 const selected = REGISTRY.filter(entry =>
@@ -859,11 +1312,11 @@ if (!selected.length) {
     process.exit(1);
 }
 
-const needsLive = !args['dry-run'] && selected.some(entry => entry.suite === 'siege' || entry.suite === 'long');
+const needsLive = !args['dry-run'] && selected.some(entry => entry.suite === 'siege' || entry.suite === 'long' || entry.suite === 'tristram');
 const endpoint = needsLive ? await discoverEndpoint() : null;
 const results = [];
 for (const entry of selected) {
-    if (args['dry-run'] && entry.suite !== 'siege' && entry.suite !== 'long') {
+    if (args['dry-run'] && entry.suite !== 'siege' && entry.suite !== 'long' && entry.suite !== 'tristram') {
         const fx = createFixture({ barricaded: true });
         try {
             const preview = buildDryRunPrompt(fx, fx.strongholdId);
@@ -875,9 +1328,9 @@ for (const entry of selected) {
     }
     const result = await entry.run(endpoint);
     results.push(result);
-    if ((result.suite === 'siege' || result.suite === 'long') && !result.dryRun) {
-        const { trace: _trace, narratorSnapshot: _snap, villageThreads: _threads, strongholdSnapshot: _sSnap, villageSnapshot: _vSnap, ...compact } = result;
-        void _trace; void _snap; void _threads; void _sSnap; void _vSnap;
+    if ((result.suite === 'siege' || result.suite === 'long' || result.suite === 'tristram') && !result.dryRun) {
+        const { trace: _trace, narratorSnapshot: _snap, villageThreads: _threads, strongholdSnapshot: _sSnap, villageSnapshot: _vSnap, undercroftSnapshot: _uSnap, hamletSnapshot: _hSnap, ...compact } = result;
+        void _trace; void _snap; void _threads; void _sSnap; void _vSnap; void _uSnap; void _hSnap;
         console.log(JSON.stringify(compact));
     } else {
         console.log(JSON.stringify(result));

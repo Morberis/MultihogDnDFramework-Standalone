@@ -121,13 +121,18 @@ function truncateAtWord(text, maxLen) {
     return `${cut.replace(/[\s,;:.—-]+$/, '')}…`;
 }
 
-function describeCarrierForObservable(carrier, cargo, { fromSiteLabel = '', routeName = '' } = {}) {
+function describeCarrierForObservable(carrier, cargo, { fromSiteLabel = '', routeName = '', connectionKind = 'route' } = {}) {
     const count = Number.isInteger(carrier?.count) && carrier.count > 1 ? carrier.count : 0;
     const head = count ? `${count} ${carrier.name}` : String(carrier?.name || 'An arriving group').trim();
     const cargoNames = (Array.isArray(cargo) ? cargo : [])
         .map(item => String(item?.name || '').trim())
         .filter(Boolean);
     const carrying = cargoNames.length ? ` carrying ${cargoNames.join(', ')}` : '';
+    if (connectionKind === 'gateway') {
+        const via = routeName ? ` through ${routeName}` : ' through the hosted gateway';
+        const from = fromSiteLabel ? ` from ${fromSiteLabel}` : '';
+        return `${head}${carrying} emerged${via}${from}.`;
+    }
     const road = routeName ? ` via ${routeName}` : (fromSiteLabel ? ` from ${fromSiteLabel}` : '');
     return `${head}${carrying} arrived${road}.`;
 }
@@ -145,10 +150,12 @@ export function buildJourneyFromDeparture(departure, {
 } = {}) {
     const carrier = clone(departure.carrier);
     const cargo = Array.isArray(departure.cargo) ? departure.cargo.map(clone) : [];
+    const connectionKind = departure.connectionKind === 'gateway' ? 'gateway' : 'route';
     const resolvedRouteName = String(routeName || departure.routeName || '').trim();
     const observable = describeCarrierForObservable(carrier, cargo, {
         fromSiteLabel: String(fromSiteLabel || '').trim(),
         routeName: resolvedRouteName,
+        connectionKind,
     });
     const purpose = String(departure.purpose || '').trim();
     const cause = String(departure.cause || '').trim();
@@ -376,27 +383,130 @@ export function applyJourneyArrivalToDocument(document, journeyRaw, { currentTim
     };
 }
 
+function leafSiteName(siteRoot) {
+    const parts = String(siteRoot || '').split(',').map(part => part.trim()).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : String(siteRoot || '').trim();
+}
+
 /**
- * Format objective outgoing routes for a site's Evolution prompt.
+ * Summarize ONLY the physical entrance / obstruction state at a hosted gateway area.
+ * Excludes living actors, loot, buildings, and every other area on the map.
+ */
+export function summarizeGatewayBoundary(document, areaId, gatewayAsset = null, { maxChars = 320 } = {}) {
+    const area = (Array.isArray(document?.areas) ? document.areas : []).find(item => item?.id === areaId);
+    if (!area) return '';
+    const assets = Array.isArray(document?.assets) ? document.assets : [];
+    const gw = gatewayAsset || assets.find(asset =>
+        asset?.location === areaId
+        && ['SUBDUNGEON', 'SUBINTERIOR'].includes(String(asset.kind || '').toUpperCase())
+        && assetOccupiesMap(asset)) || null;
+    const parts = [];
+    if (gw) {
+        const cleaned = stripPrivateMarkers(gw.detail || '');
+        parts.push(`${gw.name} [${gw.state}]${cleaned ? `: ${cleaned}` : ''}`);
+    }
+    const obstructions = assets
+        .filter(asset => asset?.location === areaId
+            && ['OBJECT', 'TRAP', 'HAZARD'].includes(String(asset.kind || '').toUpperCase())
+            && assetOccupiesMap(asset))
+        .slice(0, 5);
+    for (const item of obstructions) {
+        const cleaned = stripPrivateMarkers(item.detail || '');
+        parts.push(`${item.name} [${item.kind}/${item.state}]${cleaned ? `: ${cleaned}` : ''}`);
+    }
+    const geometry = (Array.isArray(area.geometry) ? area.geometry : [])
+        .map(line => stripPrivateMarkers(line))
+        .filter(Boolean);
+    if (geometry.length) {
+        const joinedExisting = parts.join(' ').toLowerCase();
+        const extra = geometry.filter(line => !joinedExisting.includes(line.toLowerCase()));
+        if (extra.length) parts.push(extra.join(' '));
+    }
+    const header = `${area.name} [${area.id}]`;
+    const summary = parts.length ? `${header} — ${parts.join('; ')}` : header;
+    return truncateAtWord(summary, maxChars);
+}
+
+/**
+ * Build authoritative bidirectional hosted gateway links from mapped sites'
+ * `hostEntryId` / `hostAreaId` foreign keys.
+ */
+export function buildHostedGatewaysForSites(sites, { pendingDocsBySite = null } = {}) {
+    if (!Array.isArray(sites) || !sites.length) return [];
+    const byId = new Map(sites.filter(site => site?.entryId).map(site => [site.entryId, site]));
+    const gateways = [];
+    for (const child of sites) {
+        if (!child?.entryId || !child.hostEntryId) continue;
+        const parent = byId.get(child.hostEntryId);
+        if (!parent) continue;
+        const parentDoc = pendingDocsBySite?.get(parent.entryId) || parent.document;
+        const childDoc = pendingDocsBySite?.get(child.entryId) || child.document;
+        const parentAreas = Array.isArray(parentDoc?.areas) ? parentDoc.areas : [];
+        const childAreas = Array.isArray(childDoc?.areas) ? childDoc.areas : [];
+        const parentAreaId = child.hostAreaId && parentAreas.some(a => a.id === child.hostAreaId)
+            ? child.hostAreaId
+            : (parentAreas[0]?.id || null);
+        const childAreaId = childAreas[0]?.id || null;
+        const childLeaf = leafSiteName(child.siteRoot || child.label || child.entryId);
+        const candidateAssets = (Array.isArray(parentDoc?.assets) ? parentDoc.assets : [])
+            .filter(asset => asset?.location === parentAreaId
+                && ['SUBDUNGEON', 'SUBINTERIOR'].includes(String(asset.kind || '').toUpperCase())
+                && assetOccupiesMap(asset));
+        const gatewayAsset = candidateAssets.find(asset =>
+            String(asset.name || '').trim().toLowerCase() === childLeaf.toLowerCase())
+            || candidateAssets[0]
+            || null;
+        gateways.push({
+            id: `gateway:${child.entryId}`,
+            connectionKind: 'gateway',
+            name: gatewayAsset?.name || `${childLeaf} gateway`,
+            from: parent.entryId,
+            to: child.entryId,
+            fromLabel: parent.siteRoot || parent.entryId,
+            toLabel: child.siteRoot || child.entryId,
+            fromAreaId: parentAreaId,
+            toAreaId: childAreaId,
+            distance: 0,
+            parentBoundarySummary: summarizeGatewayBoundary(parentDoc, parentAreaId, gatewayAsset),
+            childBoundarySummary: summarizeGatewayBoundary(childDoc, childAreaId, null),
+        });
+    }
+    return gateways;
+}
+
+/**
+ * Format objective outgoing routes and hosted gateways for a site's Evolution prompt.
  * Never gates on player discovery (`route.known` / `site.state`) and never
- * outputs player-side `route.learned` / `site.learned` or live destination maps.
+ * outputs player-side `route.learned` / `site.learned` or live destination interiors.
  */
 export function formatOutgoingRoutesForEvolution({
     siteId,
     routes = [],
+    gateways = [],
     rows = [],
     worldSites = {},
     mappedSiteIds = null,
     readEntryCore = null,
     maxOverviewChars = 240,
 } = {}) {
-    if (!siteId || !Array.isArray(routes) || !routes.length) return '';
+    const routeList = Array.isArray(routes) ? routes : [];
+    const gatewayList = Array.isArray(gateways) ? gateways : [];
+    if (!siteId || (!routeList.length && !gatewayList.length)) return '';
     const rowsById = new Map((Array.isArray(rows) ? rows : []).map(row => [row.id, row]));
     const mappedSet = mappedSiteIds instanceof Set
         ? mappedSiteIds
         : new Set((Array.isArray(rows) ? rows : []).filter(row => row.hasMap).map(row => row.id));
+    const readOverview = (destId) => {
+        if (typeof readEntryCore !== 'function') return '';
+        const rawCore = readEntryCore(destId);
+        const cleaned = stripPrivateMarkers(rawCore);
+        if (!cleaned) return '';
+        return cleaned.length > maxOverviewChars
+            ? `${cleaned.slice(0, maxOverviewChars - 1).trimEnd()}…`
+            : cleaned;
+    };
     const lines = [];
-    for (const route of routes) {
+    for (const route of routeList) {
         if (!route || (route.from !== siteId && route.to !== siteId)) continue;
         const toSiteId = route.from === siteId ? route.to : route.from;
         const destRow = rowsById.get(toSiteId);
@@ -408,18 +518,30 @@ export function formatOutgoingRoutesForEvolution({
         const status = isMapped
             ? 'MAPPED (DEPART_ASSET supported)'
             : 'UNMAPPED (DEPART_ASSET unsupported; use SET_ASSET state LEFT only if leaving off-map)';
-        let overview = '';
-        if (typeof readEntryCore === 'function') {
-            const rawCore = readEntryCore(toSiteId);
-            const cleaned = stripPrivateMarkers(rawCore);
-            if (cleaned) {
-                overview = cleaned.length > maxOverviewChars
-                    ? `${cleaned.slice(0, maxOverviewChars - 1).trimEnd()}…`
-                    : cleaned;
-            }
-        }
+        const overview = readOverview(toSiteId);
         const entry = `- route_id: ${route.id} | "${route.name}" -> ${destLabel} (to_site: ${toSiteId}, ${km}${bearing}) [${status}]`;
         lines.push(overview ? `${entry}\n  Regional overview: ${overview}` : entry);
+    }
+    for (const gw of gatewayList) {
+        if (!gw || (gw.from !== siteId && gw.to !== siteId)) continue;
+        const descending = gw.from === siteId;
+        const toSiteId = descending ? gw.to : gw.from;
+        const direction = descending ? 'down into hosted sub-map' : 'up into host map';
+        const landsAtArea = descending ? gw.toAreaId : gw.fromAreaId;
+        const oppositeBoundary = descending ? gw.childBoundarySummary : gw.parentBoundarySummary;
+        const destLabel = rowsById.get(toSiteId)?.label || (descending ? gw.toLabel : gw.fromLabel) || toSiteId;
+        const isMapped = mappedSet.has(toSiteId);
+        const status = isMapped
+            ? 'MAPPED (DEPART_ASSET supported)'
+            : 'UNMAPPED (DEPART_ASSET unsupported)';
+        const areaNote = landsAtArea ? `, lands at area: ${landsAtArea}` : '';
+        const block = [
+            `- route_id: ${gw.id} | HOSTED GATEWAY "${gw.name}" (${direction}) -> ${destLabel} (to_site: ${toSiteId}, immediate crossing: travel_minutes: 0${areaNote}) [${status}]`,
+        ];
+        if (oppositeBoundary) block.push(`  Opposite-side gateway boundary: ${oppositeBoundary}`);
+        const overview = readOverview(toSiteId);
+        if (overview) block.push(`  Regional overview: ${overview}`);
+        lines.push(block.join('\n'));
     }
     return lines.join('\n');
 }

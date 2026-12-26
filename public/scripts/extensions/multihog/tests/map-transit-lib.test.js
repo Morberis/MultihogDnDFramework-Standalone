@@ -6,10 +6,12 @@ import {
 import {
     appendJourneys,
     applyJourneyArrivalToDocument,
+    buildHostedGatewaysForSites,
     buildJourneyFromDeparture,
     dueJourneysAt,
     formatOutgoingRoutesForEvolution,
     stripPrivateMarkers,
+    summarizeGatewayBoundary,
 } from '../map-transit-lib.js';
 
 function strongholdDoc() {
@@ -286,5 +288,120 @@ describe('map-transit-lib & DEPART_ASSET', () => {
             expect(res.ok).toBe(false);
             expect(res.errors[0].code).toBe('PLAY_CANON_LOCKED');
         }
+    });
+
+    it('builds hosted gateway boundaries without leaking living actors, loot, or other areas', () => {
+        const parentDoc = normalizeDungeonMapDocument({
+            version: 3,
+            site: 'Oakhaven Hamlet',
+            kind: 'SETTLEMENT',
+            areas: [
+                { id: 'square', name: 'Square', knowledge: 'KNOWN', geometry: ['Cobbles.'], connections: [{ to: 'chapel', state: 'OPEN', detail: '' }] },
+                { id: 'chapel', name: 'Chapel', knowledge: 'KNOWN', geometry: ['Old stone chapel.'], connections: [{ to: 'square', state: 'OPEN', detail: '' }] },
+            ],
+            assets: [
+                { id: 'gw-crypt', kind: 'SUBDUNGEON', name: 'Cathedral Undercroft', location: 'chapel', state: 'INTACT', knowledge: 'KNOWN', detail: 'Trapdoor barred with iron chains. [PRIVATE: DC 16 Athletics]' },
+                { id: 'pew-barricade', kind: 'OBJECT', name: 'Pew Barricade', location: 'chapel', state: 'INTACT', knowledge: 'KNOWN', detail: 'Oak pews wedged over the hatch.' },
+                { id: 'priest', kind: 'CREATURE', name: 'Brother Aldric', location: 'chapel', state: 'ALERT', knowledge: 'KNOWN', detail: 'Watching the hatch.' },
+                { id: 'watch', kind: 'GROUP', name: 'Hamlet Watch', location: 'square', state: 'ALERT', knowledge: 'KNOWN', count: 6, detail: 'Holding the square.' },
+                { id: 'chalice', kind: 'LOOT', name: 'Silver Chalice', location: 'chapel', state: 'AVAILABLE', knowledge: 'KNOWN', detail: 'Valuable.' },
+            ],
+        });
+        const childDoc = normalizeDungeonMapDocument({
+            version: 3,
+            site: 'Cathedral Undercroft',
+            kind: 'DUNGEON',
+            hostSite: 'Oakhaven Hamlet',
+            hostBrief: 'Trapdoor in the chapel.',
+            areas: [
+                { id: 'crypt-landing', name: 'Crypt Landing', knowledge: 'UNREVEALED', geometry: ['Cold stone stairs.'], connections: [] },
+            ],
+            assets: [
+                { id: 'raiders', kind: 'GROUP', name: 'Bone raiders', location: 'crypt-landing', state: 'ACTIVE', knowledge: 'UNREVEALED', count: 5, detail: 'Climbing.' },
+            ],
+        });
+        const parentBoundary = summarizeGatewayBoundary(parentDoc, 'chapel');
+        expect(parentBoundary).toContain('Cathedral Undercroft');
+        expect(parentBoundary).toContain('Trapdoor barred with iron chains.');
+        expect(parentBoundary).toContain('Pew Barricade');
+        expect(parentBoundary).not.toContain('DC 16');
+        expect(parentBoundary).not.toContain('Brother Aldric');
+        expect(parentBoundary).not.toContain('Hamlet Watch');
+        expect(parentBoundary).not.toContain('Silver Chalice');
+
+        const gateways = buildHostedGatewaysForSites([
+            { entryId: 'LOC:1', siteRoot: 'Oakhaven Hamlet', hostEntryId: null, hostAreaId: null, document: parentDoc },
+            { entryId: 'LOC:2', siteRoot: 'Cathedral Undercroft', hostEntryId: 'LOC:1', hostAreaId: 'chapel', document: childDoc },
+        ]);
+        expect(gateways).toHaveLength(1);
+        expect(gateways[0]).toMatchObject({
+            id: 'gateway:LOC:2',
+            connectionKind: 'gateway',
+            from: 'LOC:1',
+            to: 'LOC:2',
+            fromAreaId: 'chapel',
+            toAreaId: 'crypt-landing',
+            distance: 0,
+        });
+
+        const upText = formatOutgoingRoutesForEvolution({
+            siteId: 'LOC:2',
+            routes: [],
+            gateways,
+            mappedSiteIds: new Set(['LOC:1', 'LOC:2']),
+        });
+        expect(upText).toContain('HOSTED GATEWAY');
+        expect(upText).toContain('route_id: gateway:LOC:2');
+        expect(upText).toContain('travel_minutes: 0');
+        expect(upText).toContain('lands at area: chapel');
+        expect(upText).toContain('Pew Barricade');
+
+        const downText = formatOutgoingRoutesForEvolution({
+            siteId: 'LOC:1',
+            routes: [],
+            gateways,
+            mappedSiteIds: new Set(['LOC:1', 'LOC:2']),
+        });
+        expect(downText).toContain('down into hosted sub-map');
+        expect(downText).toContain('lands at area: crypt-landing');
+        expect(downText).toContain('Crypt Landing');
+        expect(downText).not.toContain('Bone raiders');
+
+        // DEPART_ASSET allows travel_minutes: 0 on gateway, still rejects 0 on overland route.
+        const asc = applyDungeonMapTransaction(childDoc, {
+            operation_id: 'evo-ascend-0',
+            operations: [{
+                op: 'DEPART_ASSET', evidence: 'EVOLVED', asset_id: 'raiders',
+                route_id: 'gateway:LOC:2', to_site: 'LOC:1', travel_minutes: 0,
+                cause: 'Bursting up the stairs.', purpose: 'Attack the chapel.',
+            }],
+        }, {
+            transitContext: {
+                siteId: 'LOC:2',
+                routes: [],
+                gateways,
+                mappedSiteIds: new Set(['LOC:1', 'LOC:2']),
+                activeJourneyEntityIds: new Set(),
+                idGenerator: () => 'ent-gw-1',
+            },
+        });
+        expect(asc.ok).toBe(true);
+        expect(asc.departures[0]).toMatchObject({ connectionKind: 'gateway', entryAreaId: 'chapel', travelMinutes: 0 });
+        const gwJourney = buildJourneyFromDeparture(asc.departures[0], {
+            operationId: 'evo-ascend-0', departedAtMinutes: 480, arrivesAtMinutes: 480,
+            fromSiteLabel: 'Cathedral Undercroft', idGenerator: () => 'jrn-gw-1',
+        });
+        expect(gwJourney.connectionKind).toBe('gateway');
+        expect(gwJourney.handoff.observable).toContain('emerged through Cathedral Undercroft');
+
+        // Overland route still rejects travel_minutes: 0.
+        expect(applyDungeonMapTransaction(strongholdDoc(), {
+            operation_id: 'evo-overland-0',
+            operations: [{
+                op: 'DEPART_ASSET', evidence: 'EVOLVED', asset_id: 'goblin-raiders',
+                route_id: ROUTE.id, to_site: 'LOC:2', travel_minutes: 0,
+                cause: 'Too fast.', purpose: 'Test.',
+            }],
+        }, { transitContext: baseTransit() }).errors[0].code).toBe('INVALID_TRAVEL_MINUTES');
     });
 });
