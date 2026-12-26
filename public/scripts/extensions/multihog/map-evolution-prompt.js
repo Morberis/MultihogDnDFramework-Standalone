@@ -32,6 +32,7 @@ OPERATIONS
 - Ordinary settlement structures are BUILDING and props are OBJECT. BUILDING may contain CREATURE/GROUP/OBJECT/LOOT/HAZARD/TRAP. CREATURE/GROUP may carry OBJECT/LOOT.
 - Adding a child to a BUILDING with notEntered=true requires SET_ASSET notEntered:false in the same transaction. An intentionally empty building may also be cleared.
 - Keep established player-visible clues before [PRIVATE] and hidden checks/mechanisms after it in detail. Add newly revealed clues before the marker without moving the precommitted DCs. Preserve established DCs and mechanisms in asset and connection detail unless underlying conditions change. Omit detail for state-only changes. When rewriting it, retain unaffected facts.
+- Keep asset detail to present physical state, active posture/injuries, and [PRIVATE] mechanics; put past history in cause rather than growing multi-day paragraphs inside detail.
 - Valid non-living states: INTACT, DAMAGED, DESTROYED, AVAILABLE, TAKEN, EXHAUSTED, OPEN, CLOSED, LOCKED, BLOCKED, ARMED, TRIGGERED, DEACTIVATED (never invent BROKEN or FULL).
 - SET_CONNECTION uses from, to, state (OPEN, CLOSED, LOCKED, BLOCKED, DESTROYED), detail, and optional bidirectional (default true). Never use asset_id, connection_id, or direction on SET_CONNECTION.
 - MOVE_ASSET uses to (required) and from (optional current direct area or container). Never use location on MOVE_ASSET. Moving a container carries its contents. Use an OPEN mapped route. Unbar it first with SET_CONNECTION if needed.

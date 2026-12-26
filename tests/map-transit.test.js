@@ -416,4 +416,63 @@ describe('Slice 1 cross-map transit (Stronghold <-> Village)', () => {
         expect(dstJourney.fromSiteId).toMatch(/^LOC:\d+$/);
         expect(dstJourney.toSiteId).toMatch(/^LOC:\d+$/);
     });
+
+    test('unified compaction commits layered digests, distilled detail with [PRIVATE], and pruned spent props atomically', async () => {
+        setField('global-config', 'mapEvolutionCompressThreshold', 500, 'low-thresh');
+        const longText = 'Twelve goblins lingered near the cave hearth arguing about grain rations and timber braces across three long watches. '.repeat(22);
+        const doc = lore.getMap(strongholdId).document;
+        doc.assets.find(a => a.id === 'residents').detail = `${longText}[PRIVATE: DC 15 Perception reveals the rear flue.]`;
+        doc.assets.push(
+            { id: 'spent-plug-1', kind: 'OBJECT', name: 'Spent Plug 1', location: 'caves', state: 'DEACTIVATED', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION', detail: 'Tossed aside.' },
+            { id: 'spent-plug-2', kind: 'OBJECT', name: 'Spent Plug 2', location: 'caves', state: 'EXHAUSTED', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION', detail: 'Empty.' },
+            { id: 'spent-plug-3', kind: 'OBJECT', name: 'Spent Plug 3', location: 'caves', state: 'CLEARED', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION', detail: 'Cleared.' },
+            { id: 'other-bloated', kind: 'GROUP', name: 'Other Band', location: 'caves', state: 'IDLE', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION', count: 2, detail: longText },
+        );
+        lore.commitEntries({
+            scopeId: chat.chatId, mutationId: 'seed-bloat',
+            operations: [{ op: 'setMap', id: strongholdId, document: doc, operationIds: [] }],
+        });
+        const openThread = { id: 'open:res', at: 'Day 3, 08:00', status: 'open', op: 'SET_ASSET', subjectId: 'residents', cause: 'Rations still tight.' };
+        setField('map', 'mapEvolutionThreadsBySite', {
+            [strongholdId]: [
+                ...Array.from({ length: 10 }, (_, i) => ({
+                    id: `closed:${i}`, at: `Day 1, 0${i}:00`, status: 'resolved', op: 'MOVE_ASSET',
+                    subjectId: `patrol-${i}`, cause: 'Routine watch rotation completed without incident. '.repeat(4),
+                })),
+                openThread,
+            ],
+        }, 'seed-threads');
+        const purposes = [];
+        const compressPrompts = [];
+        queueSites([strongholdId], 'q-compact');
+        await runCoordinator(async function* (req) {
+            purposes.push(req.purpose);
+            if (req.purpose === 'map-evolution-compress') {
+                compressPrompts.push(req.messages[1].content);
+                yield { type: 'delta', text: JSON.stringify({
+                    digests: [{ at: 'Day 1', summary: 'Patrols rotated quietly.' }],
+                    detail_compactions: [{ asset_id: 'residents', detail: 'By the cave hearth on fixed rations.' }],
+                    prune_asset_ids: ['spent-plug-1', 'spent-plug-2', 'residents'],
+                }) };
+                return;
+            }
+            yield { type: 'delta', text: '{"noop":true}' };
+        }).waitForIdle();
+
+        expect(purposes).toEqual(['map-evolution', 'map-evolution-compress']);
+        expect(compressPrompts[0]).toContain('BLOATED ASSET DETAILS TO DISTILL');
+        expect(compressPrompts[0]).toContain('PRUNABLE SPENT OFF-SCREEN PROPS');
+
+        const afterDoc = lore.getMap(strongholdId).document;
+        expect(afterDoc.assets.find(a => a.id === 'residents').detail)
+            .toBe('By the cave hearth on fixed rations. [PRIVATE: DC 15 Perception reveals the rear flue.]');
+        expect(afterDoc.assets.some(a => a.id === 'spent-plug-1')).toBe(false);
+        expect(afterDoc.assets.some(a => a.id === 'spent-plug-2')).toBe(false);
+        expect(afterDoc.assets.some(a => a.id === 'spent-plug-3')).toBe(true);
+        const threads = state.getComponent('campaign', chat.chatId, 'map').value.mapEvolutionThreadsBySite[strongholdId];
+        expect(threads).toEqual(expect.arrayContaining([
+            expect.objectContaining(openThread),
+            expect.objectContaining({ compressed: true, layer: 0, summary: 'Patrols rotated quietly.' }),
+        ]));
+    });
 });

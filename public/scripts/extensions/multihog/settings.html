@@ -1736,7 +1736,7 @@
                                         <span>Compress closed-thread history when it exceeds the token threshold</span>
                                     </label>
                                     <label>History token threshold
-                                        <input id="rpg_map_evolution_compress_threshold" type="text" inputmode="numeric" pattern="[0-9]*" min="500" max="100000" value="10000" class="text_pole" title="After each Evolution pass, if closed-thread history exceeds this many tokens (~4 characters each), compress it. Open threads are kept verbatim. Default 10000." />
+                                        <input id="rpg_map_evolution_compress_threshold" type="text" inputmode="numeric" pattern="[0-9]*" min="500" max="100000" value="3500" class="text_pole" title="After each Evolution pass, if aging closed-thread history exceeds this many tokens (~4 characters each), compress it. Open threads and recent closed events are kept verbatim. Default 3500." />
                                     </label>
                                     <label>GM material-commit ceiling (tokens)
                                         <input id="rpg_map_evolution_narrator_commit_tokens" type="text" inputmode="numeric" pattern="[0-9]*" min="200" max="20000" value="2000" class="text_pole" title="How much Map Evolution memory — recent material commits from this site — is transferred to the narrator while the party is inside. Count is unlimited; this is a token ceiling (~4 characters each, so 2000 ≈ 8000 characters). The latest commit is always kept whole. Default 2000." />

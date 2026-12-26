@@ -293,7 +293,7 @@ export function formatEvolutionElapsedMinutes(totalMinutes) {
 }
 
 export const MAX_MAP_EVOLUTION_BACKLOG_ENTRIES = 20;
-export const MAP_EVOLUTION_BACKLOG_PROMPT_ENTRIES = 10;
+export const MAP_EVOLUTION_BACKLOG_PROMPT_ENTRIES = 6;
 
 /** Match only this site's recent Evolution transactions. A multi-hop trip counts once.
  * Quiet passes age out repetition. Missing or compressed history supplies no votes.
@@ -706,7 +706,7 @@ export const MAX_MAP_EVOLUTION_THREADS = 400;
 export const MAP_EVOLUTION_THREAD_PROMPT_ENTRIES = 400;
 export const MAX_EVOLUTION_DIGEST_CHARS = 5000;
 export const MAP_THREAD_STATUSES = ['open', 'resolved', 'transformed'];
-export const DEFAULT_MAP_EVOLUTION_COMPRESS_THRESHOLD = 10000;
+export const DEFAULT_MAP_EVOLUTION_COMPRESS_THRESHOLD = 3500;
 /** GM/narrator briefing: token ceiling for complete material commits. ~4 chars/token. */
 export const DEFAULT_MAP_EVOLUTION_NARRATOR_COMMIT_TOKENS = 2000;
 
@@ -729,6 +729,7 @@ export function normalizeEvolutionThread(value) {
         cause: cause.slice(0, 240),
         summary: String(value.summary || '').trim().slice(0, value.compressed ? MAX_EVOLUTION_DIGEST_CHARS : 600) || cause.slice(0, 240),
         compressed: !!value.compressed,
+        ...(value.compressed ? { layer: Number.isSafeInteger(value.layer) && value.layer >= 0 ? value.layer : 0 } : {}),
     };
 }
 
@@ -831,7 +832,10 @@ export function describeEvolutionThreads(threadsBySite, siteRoot, {
 }
 
 export function formatEvolutionThreadLine(entry) {
-    if (entry?.compressed) return `- ${entry.at || 'Unknown'} — DIGEST: ${entry.summary || entry.cause || ''}`;
+    if (entry?.compressed) {
+        const tag = Number.isSafeInteger(entry.layer) && entry.layer >= 1 ? `ERA DIGEST (L${entry.layer})` : 'DIGEST';
+        return `- ${entry.at || 'Unknown'} — ${tag}: ${entry.summary || entry.cause || ''}`;
+    }
     const status = String(entry?.status || 'open').toUpperCase();
     const actor = entry?.actor ? ` by ${entry.actor}` : '';
     return `- ${entry?.at || 'Unknown'} — ${status} ${entry?.subjectId || entry?.op || 'event'}${actor}: ${entry?.cause || ''}`;
@@ -1143,6 +1147,65 @@ export function describeEvolutionMemoryUsage(threadsBySite, backlogBySite, siteR
         entryCount: storedThreads.length,
         backlogCount: storedBacklog.length,
     };
+}
+
+export function partitionLayeredCompression(stored, { keepRecentClosed = 6, maxLayer0 = 6 } = {}) {
+    const { open, closed } = partitionCompressibleThreads(stored);
+    const eraDigests = closed.filter(entry => entry.compressed && Number(entry.layer) >= 1);
+    const arcDigests = closed.filter(entry => entry.compressed && !(Number(entry.layer) >= 1));
+    const rawClosed = closed.filter(entry => !entry.compressed);
+    const keepTail = Math.max(0, Math.floor(Number(keepRecentClosed) || 0));
+    const agingClosed = rawClosed.length > keepTail ? rawClosed.slice(0, rawClosed.length - keepTail) : rawClosed;
+    const retainedClosed = rawClosed.length > keepTail ? rawClosed.slice(rawClosed.length - keepTail) : [];
+    const layer0Limit = Math.max(2, Math.floor(Number(maxLayer0) || 6));
+    const promoteCount = arcDigests.length >= layer0Limit ? Math.min(3, arcDigests.length - 1) : 0;
+    const promotingArcs = promoteCount > 0 ? arcDigests.slice(0, promoteCount) : [];
+    const keptArcDigests = promoteCount > 0 ? arcDigests.slice(promoteCount) : arcDigests;
+    return { open, eraDigests, arcDigests, keptArcDigests, promotingArcs, agingClosed, retainedClosed };
+}
+
+export function applyLayeredThreadDigests(threadsBySite, siteRoot, {
+    newArcDigests = [],
+    newEraDigests = [],
+    keptEraDigests = [],
+    keptArcDigests = [],
+    retainedClosed = [],
+} = {}) {
+    const key = evolutionSiteId(siteRoot);
+    const next = { ...(threadsBySite && typeof threadsBySite === 'object' ? threadsBySite : {}) };
+    if (!key) return next;
+    const { open } = partitionCompressibleThreads(storedEvolutionThreads(next, siteRoot));
+    const buildDigest = (digest, index, layer) => {
+        const summary = String(digest?.summary || digest?.cause || '').trim();
+        if (!summary) return null;
+        const at = String(digest?.at || digest?.span || '').trim() || 'Compressed history';
+        return normalizeEvolutionThread({
+            id: String(digest?.id || `digest:l${layer}:${index}:${at}`).trim().slice(0, 160),
+            at,
+            status: 'transformed',
+            op: 'DIGEST',
+            subjectId: '',
+            actor: '',
+            cause: summary.slice(0, 240),
+            summary,
+            compressed: true,
+            layer,
+        });
+    };
+    const arcEntries = (Array.isArray(newArcDigests) ? newArcDigests : [])
+        .map((d, i) => buildDigest(d, i, 0)).filter(Boolean).slice(0, 6);
+    const eraEntries = (Array.isArray(newEraDigests) ? newEraDigests : [])
+        .map((d, i) => buildDigest(d, i, 1)).filter(Boolean).slice(0, 4);
+    if (!arcEntries.length && !eraEntries.length) return next;
+    next[key] = [
+        ...(Array.isArray(keptEraDigests) ? keptEraDigests : []),
+        ...eraEntries,
+        ...(Array.isArray(keptArcDigests) ? keptArcDigests : []),
+        ...arcEntries,
+        ...(Array.isArray(retainedClosed) ? retainedClosed : []),
+        ...open,
+    ].slice(-MAX_MAP_EVOLUTION_THREADS);
+    return next;
 }
 
 export function applyCompressedThreadDigests(threadsBySite, siteRoot, digests) {

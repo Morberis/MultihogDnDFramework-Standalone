@@ -1328,7 +1328,7 @@ Include the entity name/title itself (without timestamps like "[Day 1]") as a ke
 
         mapEvolutionCompressEnabled: true,
 
-        mapEvolutionCompressThreshold: 10000,
+        mapEvolutionCompressThreshold: 3500,
 
         mapEvolutionNarratorCommitTokens: 2000,
 

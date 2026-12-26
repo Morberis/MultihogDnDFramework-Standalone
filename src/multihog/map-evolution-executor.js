@@ -570,9 +570,17 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
             settings.mapEvolutionThreadsBySite = appendEvolutionThreads(settings.mapEvolutionThreadsBySite, site.entryId,
                 threadsFromMapTransaction(transaction, { at: windowEndTime, createdAssets: committed.createdAssets || [] }));
         }
-        const compressed = await compressEvolutionThreads({ settings, siteRoot: site.siteRoot, siteId: site.entryId, request,
-            collectText: input => collectText(provider, input) });
-        if (compressed) settings.mapEvolutionThreadsBySite = compressed;
+        const compressed = await compressEvolutionThreads({
+            settings,
+            siteRoot: site.siteRoot,
+            siteId: site.entryId,
+            document: pendingDocsBySite.get(site.entryId) || site.document,
+            frozenAreaIds: prompt.bubble.frozenAreaIds,
+            request,
+            collectText: input => collectText(provider, input),
+        });
+        if (compressed?.threadsBySite) settings.mapEvolutionThreadsBySite = compressed.threadsBySite;
+        if (compressed?.document) recordSiteDoc(site, compressed.document);
         settings.mapEvolutionWorldReportApplications = stampEvolutionReports(settings, site.entryId, rawOutcomes, pressures,
             { noop: isEvolutionNoop(transaction), digest: siteDigest, currentTime: windowEndTime });
         setStateOp('mapEvolutionLastFiredBySite', fired);
@@ -587,6 +595,8 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
             changed: !isEvolutionNoop(transaction) && !committed.alreadyApplied,
             operationId: committed.operationId || null,
             departed: Array.isArray(committed.departures) ? committed.departures.length : 0,
+            ...(compressed?.compactedAssetIds?.length ? { compactedAssets: compressed.compactedAssetIds.length } : {}),
+            ...(compressed?.prunedAssetIds?.length ? { prunedAssets: compressed.prunedAssetIds.length } : {}),
             ...(skippedFrozen.length ? { skippedFrozen } : {}) });
     };
     try {
