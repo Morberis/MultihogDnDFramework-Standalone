@@ -1049,17 +1049,19 @@ describe('Map Evolution ResolveClash autoresolve tool', () => {
                         yield {
                             type: 'tool_call', id: 'call-1', name: 'ResolveClash',
                             arguments: JSON.stringify({
-                                attacker_ids: ['raiders'], defender_ids: ['militia'],
-                                attacker_quality: 'irregular', defender_quality: 'trained',
-                                fortification: 'barricaded', engagement: 'assault',
-                                objective: 'storm north gate',
+                                clashes: [{
+                                    attacker_ids: ['raiders'], defender_ids: ['militia'],
+                                    attacker_quality: 'irregular', defender_quality: 'trained',
+                                    fortification: 'barricaded', engagement: 'assault',
+                                    objective: 'storm north gate',
+                                }],
                             }),
                         };
                         return;
                     }
                     if (step === 2) {
                         const toolMsg = req.messages.find(m => m.role === 'tool');
-                        firstReceipt = JSON.parse(toolMsg.content);
+                        firstReceipt = JSON.parse(toolMsg.content).clashes[0];
                         expect(firstReceipt.clash_id).toBe('clash-1');
                         // Deliberately return invalid operation (missing actor on DEAD) to force validation retry.
                         yield { type: 'delta', text: JSON.stringify({
@@ -1074,16 +1076,18 @@ describe('Map Evolution ResolveClash autoresolve tool', () => {
                         yield {
                             type: 'tool_call', id: 'call-2', name: 'ResolveClash',
                             arguments: JSON.stringify({
-                                attacker_ids: ['raiders'], defender_ids: ['militia'],
-                                attacker_quality: 'elite', defender_quality: 'rabble',
-                                fortification: 'none', engagement: 'desperate',
-                                objective: 'attempting to reroll',
+                                clashes: [{
+                                    attacker_ids: ['raiders'], defender_ids: ['militia'],
+                                    attacker_quality: 'elite', defender_quality: 'rabble',
+                                    fortification: 'none', engagement: 'desperate',
+                                    objective: 'attempting to reroll',
+                                }],
                             }),
                         };
                         return;
                     }
                     const toolMsg2 = req.messages.find(m => m.role === 'tool');
-                    secondToolResponse = JSON.parse(toolMsg2.content);
+                    secondToolResponse = JSON.parse(toolMsg2.content).clashes[0];
                     const attSurv = firstReceipt.attacker.surviving_count;
                     const defSurv = firstReceipt.defender.surviving_count;
                     yield { type: 'delta', text: JSON.stringify({

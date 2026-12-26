@@ -5,6 +5,7 @@ import {
     RESOLVE_CLASH_TOOL_NAME,
     clashPairKey,
     executeResolveClash,
+    executeResolveClashBatch,
     formatClashReceiptsForCorrection,
 } from '../map-clash-lib.js';
 
@@ -50,14 +51,57 @@ function baseArgs(overrides = {}) {
 }
 
 describe('map-clash-lib (ResolveClash autoresolve)', () => {
-    it('exports a valid OpenAI function tool schema and canonical pair key', () => {
+    it('exports a valid batch OpenAI function tool schema and canonical pair key', () => {
         expect(RESOLVE_CLASH_TOOL.type).toBe('function');
         expect(RESOLVE_CLASH_TOOL.function.name).toBe(RESOLVE_CLASH_TOOL_NAME);
-        expect(RESOLVE_CLASH_TOOL.function.parameters.required).toEqual([
+        expect(RESOLVE_CLASH_TOOL.function.parameters.required).toEqual(['clashes']);
+        expect(RESOLVE_CLASH_TOOL.function.parameters.properties.clashes.items.required).toEqual([
             'attacker_ids', 'defender_ids', 'attacker_quality', 'defender_quality',
             'fortification', 'engagement', 'objective',
         ]);
         expect(clashPairKey(['b', 'a'], ['d', 'c'])).toBe(clashPairKey(['a', 'b'], ['c', 'd']));
+    });
+
+    it('resolves multiple simultaneous clashes in one batch, clamps net_mod to [-6, 6], and caches repeats', () => {
+        const doc = sampleDoc();
+        doc.assets.push(
+            { id: 'rear-raiders', kind: 'GROUP', name: 'Rear raiders', location: 'approach', state: 'ACTIVE', knowledge: 'UNREVEALED', count: 3, detail: 'Flanking.' },
+            { id: 'rear-guards', kind: 'GROUP', name: 'Rear guards', location: 'gate', state: 'ALERT', knowledge: 'KNOWN', count: 12, detail: 'Heavily armored.' },
+        );
+        const cache = new Map();
+        const batch = executeResolveClashBatch({
+            clashes: [
+                baseArgs({ objective: 'north gate assault' }),
+                baseArgs({
+                    attacker_ids: ['rear-raiders'], defender_ids: ['rear-guards'],
+                    attacker_quality: 'rabble', defender_quality: 'elite',
+                    fortification: 'fortified', tactical_edge: 'defender_ambush',
+                    objective: 'rear millrace door',
+                }),
+            ],
+        }, doc, { rollDie: makeDie([4, 3, 3, 3, 50]), cache });
+        expect(batch.ok).toBe(true);
+        expect(batch.results).toHaveLength(2);
+        expect(batch.newReceipts).toHaveLength(2);
+        expect(batch.results[0].obligation.length).toBeGreaterThan(10);
+        expect(batch.results[0].binding_instruction).toContain('evidence "EVOLVED"');
+        expect(batch.results[0].binding_instruction).toContain('OUT of map detail and cause');
+        // Extreme mismatch must still be clamped to -6 so boxcars vs snake eyes can upset.
+        expect(batch.results[1].rolls.net_mod).toBe(-6);
+
+        // Calling the same pair again returns the cached receipt without rerolling.
+        const replay = executeResolveClashBatch({
+            clashes: [baseArgs({ attacker_quality: 'elite', defender_quality: 'rabble', fortification: 'none' })],
+        }, doc, { rollDie: makeDie([6, 6, 1, 1, 50]), cache, nextClashIndex: 3 });
+        expect(replay.ok).toBe(true);
+        expect(replay.newReceipts).toHaveLength(0);
+        expect(replay.results[0].cached).toBe(true);
+        expect(replay.results[0].rolls).toEqual(batch.results[0].rolls);
+
+        // Single flat clash object fallback still works.
+        const flat = executeResolveClashBatch(baseArgs(), doc, { rollDie: makeDie([4, 4, 3, 3, 50]) });
+        expect(flat.ok).toBe(true);
+        expect(flat.results).toHaveLength(1);
     });
 
     it('rejects missing, non-living, overlapping, dead, and frozen-area assets', () => {

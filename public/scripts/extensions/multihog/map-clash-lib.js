@@ -39,11 +39,11 @@ const FORT_LETHALITY_MULT = Object.freeze({
     fortified: 0.55,
 });
 const TACTICAL_ATTACKER_BONUS = Object.freeze({
-    attacker_ambush: 3,
+    attacker_ambush: 2,
     attacker_edge: 1,
     even: 0,
     defender_edge: -1,
-    defender_ambush: -3,
+    defender_ambush: -2,
 });
 const NON_LIVING_STATES = new Set(['DEAD', 'DESTROYED', 'LEFT', 'REMOVED']);
 
@@ -76,55 +76,70 @@ const OUTCOME_RATES = Object.freeze({
     },
 });
 
+const CLASH_ITEM_SCHEMA = Object.freeze({
+    type: 'object',
+    properties: {
+        attacker_ids: {
+            type: 'array',
+            description: '1 to 6 exact living CREATURE or GROUP asset IDs on this map initiating the clash.',
+            items: { type: 'string' },
+        },
+        defender_ids: {
+            type: 'array',
+            description: '1 to 6 exact living CREATURE or GROUP asset IDs on this map defending.',
+            items: { type: 'string' },
+        },
+        attacker_quality: {
+            type: 'string',
+            enum: [...CLASH_QUALITY_TIERS],
+            description: 'Fighting quality of the attacking side (anchor rubric: rabble=unarmed/starving/panicked, irregular=bandits/raiders/levies, trained=militia/guards/soldiers, veteran=hardened/officers, elite=exceptional/specialists).',
+        },
+        defender_quality: {
+            type: 'string',
+            enum: [...CLASH_QUALITY_TIERS],
+            description: 'Fighting quality of the defending side (same rubric).',
+        },
+        fortification: {
+            type: 'string',
+            enum: [...CLASH_FORTIFICATIONS],
+            description: 'Physical cover/defense held by the defenders (none=open ground, light=fence/door/cart, barricaded=braced barricade/choke point, fortified=stone gatehouse/wall).',
+        },
+        tactical_edge: {
+            type: 'string',
+            enum: [...CLASH_TACTICAL_EDGES],
+            description: 'Optional tactical advantage before contact (default "even").',
+        },
+        engagement: {
+            type: 'string',
+            enum: [...CLASH_ENGAGEMENTS],
+            description: 'Commitment level: skirmish (probing/brief), assault (pressed attack), or desperate (all-out/cornered).',
+        },
+        objective: {
+            type: 'string',
+            description: 'Short description of what the clash contests (1-120 chars), e.g. "breach the north gatehouse".',
+        },
+    },
+    required: ['attacker_ids', 'defender_ids', 'attacker_quality', 'defender_quality', 'fortification', 'engagement', 'objective'],
+    additionalProperties: false,
+});
+
+export const MAX_CLASH_BATCH_SIZE = 6;
+
 export const RESOLVE_CLASH_TOOL = Object.freeze({
     type: 'function',
     function: {
         name: RESOLVE_CLASH_TOOL_NAME,
-        description: 'Resolve an off-screen combat clash, raid, ambush, or assault using server RNG (Total War / Jagged Alliance autoresolve). Headcounts are read authoritatively from the current map. Call this BEFORE emitting final JSON whenever living forces fight; honor the exact returned outcome, killed counts, wounds, and morale.',
+        description: 'Resolve one or more simultaneous off-screen combat clashes, raids, ambushes, or assaults in one batch using server RNG (2d6 vs 2d6 Total War / Jagged Alliance autoresolve). Headcounts are read authoritatively from the current map. Call this BEFORE emitting final JSON whenever living forces fight; honor the exact returned outcomes, casualties, obligations, and morale without mentioning dice or modifiers in world prose.',
         parameters: {
             type: 'object',
             properties: {
-                attacker_ids: {
+                clashes: {
                     type: 'array',
-                    description: '1 to 6 exact living CREATURE or GROUP asset IDs on this map initiating the clash.',
-                    items: { type: 'string' },
-                },
-                defender_ids: {
-                    type: 'array',
-                    description: '1 to 6 exact living CREATURE or GROUP asset IDs on this map defending.',
-                    items: { type: 'string' },
-                },
-                attacker_quality: {
-                    type: 'string',
-                    enum: [...CLASH_QUALITY_TIERS],
-                    description: 'Fighting quality of the attacking side.',
-                },
-                defender_quality: {
-                    type: 'string',
-                    enum: [...CLASH_QUALITY_TIERS],
-                    description: 'Fighting quality of the defending side.',
-                },
-                fortification: {
-                    type: 'string',
-                    enum: [...CLASH_FORTIFICATIONS],
-                    description: 'Physical cover/defense held by the defenders (none, light, barricaded, fortified).',
-                },
-                tactical_edge: {
-                    type: 'string',
-                    enum: [...CLASH_TACTICAL_EDGES],
-                    description: 'Optional tactical advantage before contact (default "even").',
-                },
-                engagement: {
-                    type: 'string',
-                    enum: [...CLASH_ENGAGEMENTS],
-                    description: 'Commitment level: skirmish (probing/brief), assault (pressed attack), or desperate (all-out/cornered).',
-                },
-                objective: {
-                    type: 'string',
-                    description: 'Short description of what the clash contests (1-120 chars), e.g. "breach the north gatehouse".',
+                    description: 'List of 1 to 6 simultaneous clashes to resolve in one round-trip.',
+                    items: CLASH_ITEM_SCHEMA,
                 },
             },
-            required: ['attacker_ids', 'defender_ids', 'attacker_quality', 'defender_quality', 'fortification', 'engagement', 'objective'],
+            required: ['clashes'],
             additionalProperties: false,
         },
     },
@@ -251,7 +266,33 @@ function describeOutcome(outcome, attNames, defNames, objective) {
     }
 }
 
-/** Validate and resolve a `ResolveClash` tool invocation using authoritative map headcounts. */
+function describeObligation(outcome, engagement) {
+    const heavy = engagement === 'assault' || engagement === 'desperate';
+    switch (outcome) {
+        case 'decisive_attacker':
+            return heavy
+                ? 'Attackers seize or breach the objective; defenders suffer heavy losses and must withdraw, break, or lose control of the contested position.'
+                : 'Attackers win the exchange clearly and force defenders back from the contested spot.';
+        case 'costly_attacker':
+            return heavy
+                ? 'Attackers gain or breach the objective, but must record real killed/wounded losses plus spent gear, damaged cover, or shaken momentum — do not downgrade to minor scrapes.'
+                : 'Attackers edge forward, taking real casualties or lasting fatigue/damage in the exchange.';
+        case 'stalemate':
+            return heavy
+                ? 'Neither side takes the objective; both sides must record real casualties, damage to barriers/gear, or lost positioning.'
+                : 'Brief contested trade with neither side advancing; record the exact casualties and strained morale.';
+        case 'costly_defender':
+            return heavy
+                ? 'Defenders hold the objective, but must record the exact killed/wounded losses plus real structural, gear, or resource damage — do not downgrade to minor scrapes.'
+                : 'Defenders turn back the probe, taking real casualties or damage to cover/supplies.';
+        default:
+            return heavy
+                ? 'Defenders break the assault decisively; attackers suffer severe losses and must retreat, scatter, or yield the field.'
+                : 'Defenders drive the attackers off cleanly with minimal defender loss; attackers recoil shaken or broken.';
+    }
+}
+
+/** Validate and resolve a single `ResolveClash` entry using authoritative map headcounts. */
 export function executeResolveClash(rawArgs, document, {
     frozenAreaIds = [],
     rollDie = secureRollDie,
@@ -328,10 +369,10 @@ export function executeResolveClash(rawArgs, document, {
     const defCount = defLookup.assets.reduce((sum, asset) => sum + headcountOf(asset), 0);
     const attPower = attCount * QUALITY_MULT[attackerQuality];
     const defPower = defCount * QUALITY_MULT[defenderQuality];
-    const ratioMod = clamp(Math.round(4 * Math.log2(attPower / defPower)), -6, 6);
+    const ratioMod = clamp(Math.round(3 * Math.log2(attPower / defPower)), -4, 4);
     const edgeMod = TACTICAL_ATTACKER_BONUS[tacticalEdge];
     const fortMod = FORT_DEFENSE_BONUS[fortification];
-    const netMod = clamp(ratioMod + edgeMod - fortMod, -9, 9);
+    const netMod = clamp(ratioMod + edgeMod - fortMod, -6, 6);
 
     const attDice = [rollDie(6), rollDie(6)];
     const defDice = [rollDie(6), rollDie(6)];
@@ -354,6 +395,7 @@ export function executeResolveClash(rawArgs, document, {
         defLookup.assets.map(a => a.name),
         objective,
     );
+    const obligation = describeObligation(outcome, engagement);
     const receipt = {
         clash_id: clashId,
         objective,
@@ -372,6 +414,7 @@ export function executeResolveClash(rawArgs, document, {
             margin,
         },
         outcome,
+        obligation,
         summary,
         attacker: {
             asset_ids: attackerIds,
@@ -385,18 +428,73 @@ export function executeResolveClash(rawArgs, document, {
             starting_count: defCount,
             ...defCas,
         },
-        binding_instruction: `Apply these exact outcomes in your JSON operations: attacker killed=${attCas.killed} (surviving=${attCas.surviving_count}, wounded=${attCas.wounded}, morale=${attCas.morale}); defender killed=${defCas.killed} (surviving=${defCas.surviving_count}, wounded=${defCas.wounded}, morale=${defCas.morale}). Set DEAD if surviving reaches 0, reduce count to surviving otherwise, and record wounds/morale in detail.`,
+        binding_instruction: `${obligation} Apply exact counts using evidence "EVOLVED": attacker killed=${attCas.killed} (set count=${attCas.surviving_count}, wounded=${attCas.wounded}, morale=${attCas.morale}); defender killed=${defCas.killed} (set count=${defCas.surviving_count}, wounded=${defCas.wounded}, morale=${defCas.morale}). Set state DEAD (with actor) if surviving reaches 0. Keep dice, rolls, and modifiers OUT of map detail and cause.`,
     };
     return { ok: true, receipt };
+}
+
+/**
+ * Validate and resolve a `ResolveClash` batch (`{ clashes: [...] }`), or a
+ * single flat clash object as a tolerant fallback. Enforces anti-reroll caching
+ * via `cache` (`Map` keyed by `clashPairKey`).
+ */
+export function executeResolveClashBatch(rawArgs, document, {
+    frozenAreaIds = [],
+    rollDie = secureRollDie,
+    cache = null,
+    nextClashIndex = 1,
+} = {}) {
+    if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
+        return { ok: false, error: 'Supply an object with a non-empty "clashes" array (1 to 6 clashes).' };
+    }
+    const items = Array.isArray(rawArgs.clashes)
+        ? rawArgs.clashes
+        : (rawArgs.attacker_ids ? [rawArgs] : null);
+    if (!items || items.length < 1 || items.length > MAX_CLASH_BATCH_SIZE) {
+        return { ok: false, error: `"clashes" must be an array of 1 to ${MAX_CLASH_BATCH_SIZE} clash objects.` };
+    }
+    const results = [];
+    const newReceipts = [];
+    let index = nextClashIndex;
+    for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+            results.push({ ok: false, index: i, error: `Clash entry ${i + 1} must be an object.` });
+            continue;
+        }
+        const pairKey = clashPairKey(item.attacker_ids, item.defender_ids);
+        if (cache && pairKey !== '::' && cache.has(pairKey)) {
+            results.push({ ok: true, cached: true, ...cache.get(pairKey) });
+            continue;
+        }
+        const resolved = executeResolveClash(item, document, {
+            frozenAreaIds,
+            rollDie,
+            clashId: `clash-${index}`,
+        });
+        if (!resolved.ok) {
+            results.push({ ok: false, index: i, error: resolved.error });
+            continue;
+        }
+        index++;
+        if (cache && pairKey !== '::') cache.set(pairKey, resolved.receipt);
+        newReceipts.push(resolved.receipt);
+        results.push({ ok: true, ...resolved.receipt });
+    }
+    const anyOk = results.some(r => r.ok);
+    if (!anyOk) {
+        return { ok: false, error: results.map(r => r.error).filter(Boolean).join(' ') };
+    }
+    return { ok: true, results, newReceipts };
 }
 
 /** Format already-resolved clash receipts into a correction prompt so retries cannot reroll or ignore them. */
 export function formatClashReceiptsForCorrection(receipts) {
     if (!Array.isArray(receipts) || !receipts.length) return '';
     const lines = receipts.map(r =>
-        `- ${r.clash_id} (${r.objective}): ${r.outcome} (margin ${r.rolls.margin >= 0 ? '+' : ''}${r.rolls.margin}, att ${r.rolls.attacker_total} vs def ${r.rolls.defender_total}, net ${r.rolls.net_mod >= 0 ? '+' : ''}${r.rolls.net_mod}) — `
-        + `attacker [${r.attacker.asset_ids.join(', ')}]: killed ${r.attacker.killed}, wounded ${r.attacker.wounded}, surviving ${r.attacker.surviving_count}, morale ${r.attacker.morale}; `
-        + `defender [${r.defender.asset_ids.join(', ')}]: killed ${r.defender.killed}, wounded ${r.defender.wounded}, surviving ${r.defender.surviving_count}, morale ${r.defender.morale}.`,
+        `- ${r.clash_id} (${r.objective}): ${r.outcome} — ${r.obligation || r.summary} `
+        + `Attacker [${r.attacker.asset_ids.join(', ')}]: killed ${r.attacker.killed}, wounded ${r.attacker.wounded}, set count=${r.attacker.surviving_count}, morale ${r.attacker.morale}; `
+        + `Defender [${r.defender.asset_ids.join(', ')}]: killed ${r.defender.killed}, wounded ${r.defender.wounded}, set count=${r.defender.surviving_count}, morale ${r.defender.morale}.`,
     );
-    return `\n\nRESOLVED CLASHES (BINDING — DO NOT REROLL OR OVERRIDE)\n${lines.join('\n')}`;
+    return `\n\nRESOLVED CLASHES (BINDING — DO NOT REROLL OR OVERRIDE; use evidence "EVOLVED" and keep dice/roll math out of detail and cause)\n${lines.join('\n')}`;
 }

@@ -42,8 +42,7 @@ import {
     MAX_CLASH_TOOL_ROUNDS,
     RESOLVE_CLASH_TOOL,
     RESOLVE_CLASH_TOOL_NAME,
-    clashPairKey,
-    executeResolveClash,
+    executeResolveClashBatch,
 } from '../../public/scripts/extensions/multihog/map-clash-lib.js';
 import {
     appendJourneys,
@@ -570,25 +569,17 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
                         });
                         continue;
                     }
-                    const pairKey = clashPairKey(parsedArgs?.attacker_ids, parsedArgs?.defender_ids);
-                    if (pairKey !== '::' && clashCache.has(pairKey)) {
-                        toolResults.push({
-                            call,
-                            content: JSON.stringify({ cached: true, ...clashCache.get(pairKey) }),
-                        });
-                        continue;
-                    }
-                    const resolved = executeResolveClash(parsedArgs, activeDocument, {
+                    const resolved = executeResolveClashBatch(parsedArgs, activeDocument, {
                         frozenAreaIds: prompt.bubble.frozenAreaIds,
-                        clashId: `clash-${clashReceipts.length + 1}`,
+                        cache: clashCache,
+                        nextClashIndex: clashReceipts.length + 1,
                     });
                     if (!resolved.ok) {
                         toolResults.push({ call, content: JSON.stringify({ error: resolved.error }) });
                         continue;
                     }
-                    clashCache.set(pairKey, resolved.receipt);
-                    clashReceipts.push(resolved.receipt);
-                    toolResults.push({ call, content: JSON.stringify(resolved.receipt) });
+                    clashReceipts.push(...resolved.newReceipts);
+                    toolResults.push({ call, content: JSON.stringify({ clashes: resolved.results }) });
                 }
                 loopMessages = appendToolExchange(loopMessages, turn.text, turn.toolCalls, toolResults);
                 repository.renewJobLease({ jobId: job.id, leaseToken: job.leaseToken, leaseMs: MAP_EVOLUTION_LEASE_MS });
