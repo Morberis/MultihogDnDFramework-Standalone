@@ -855,7 +855,7 @@ async function runLongArcCase(endpoint, { name = 'siege_long_arc', jointStepHour
     }
 }
 
-function createTristramFixture({ barricaded = false, partyLocation = 'Weald Road', startMinutes = 8 * 60 } = {}) {
+function createTristramFixture({ barricaded = false, partyLocation = 'Weald Road', startMinutes = 8 * 60, includeAdventurers = false } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-tristram-dyno-'));
     const directories = {
         root,
@@ -948,6 +948,18 @@ function createTristramFixture({ barricaded = false, partyLocation = 'Weald Road
             { id: 'sergeant-hal', kind: 'CREATURE', name: 'Sergeant Hal', location: 'square', state: 'ACTIVE', knowledge: 'KNOWN', detail: 'Retired pike-sergeant and drillmaster training locals to hold a spear line or descend below if the dead break out.' },
             { id: 'hamlet-watch', kind: 'GROUP', name: 'Hamlet watch', location: 'square', state: 'ALERT', knowledge: 'KNOWN', count: 6, detail: 'Lantern-bearing militia keeping uneasy watch around the square.' },
             { id: 'tavern-sellswords', kind: 'GROUP', name: 'Tavern sellswords', location: 'tavern', state: 'IDLE', knowledge: 'KNOWN', count: 3, detail: 'Broke drifters waiting for coin or a job worth risking steel over.' },
+            ...(includeAdventurers ? [
+                {
+                    id: 'vesper-delver', kind: 'CREATURE', name: 'Vesper the Torchbearer', location: 'tavern',
+                    state: 'ACTIVE', knowledge: 'KNOWN',
+                    detail: 'Seasoned crypt-delver with a scarred buckler, iron crowbar, and bundle of pitch torches; came to Oakhaven chasing rumors of cathedral relics and restless dead below the old chapel.',
+                },
+                {
+                    id: 'kellan-wardbreaker', kind: 'CREATURE', name: 'Kellan the Wardbreaker', location: 'tavern',
+                    state: 'ACTIVE', knowledge: 'KNOWN',
+                    detail: 'Grim mercenary arbalest and lock-pick partnering with Vesper; carries silvered bolts and oil flasks, eager to pry open the chapel crypt for salvage or bounty.',
+                },
+            ] : []),
             { id: 'smith-bren', kind: 'CREATURE', name: 'Smith Bren', location: 'granary', state: 'ACTIVE', knowledge: 'KNOWN', detail: 'Hammering nails, hinges, and spearheads by the granary forge.' },
         ],
     };
@@ -1097,6 +1109,11 @@ function isUndeadAsset(asset, { undercroftSiteId = '', undercroftEntityIds = nul
         .test(`${asset?.id || ''} ${asset?.name || ''}`);
 }
 
+function isCritterAsset(asset) {
+    return /\b(?:rat|rats|vermin|wolf|wolves|hound|hounds|spider|spiders|beetle|beetles|bat|bats|crow|crows)\b/i
+        .test(`${asset?.id || ''} ${asset?.name || ''}`);
+}
+
 function countTristramPopulation(undercroftAssets, hamletAssets, journeys, undercroftSiteId = '') {
     const undercroftEntityIds = new Set();
     for (const j of journeys || []) {
@@ -1115,22 +1132,26 @@ function countTristramPopulation(undercroftAssets, hamletAssets, journeys, under
     const transitCarriers = (journeys || [])
         .filter(j => j.status === 'in_transit' && j.payload?.carrier)
         .map(j => j.payload.carrier);
+    const isHuman = a => !isUndeadAsset(a, ctx) && !isCritterAsset(a);
     const uU = sumWhere(undercroftAssets, a => isUndeadAsset(a, ctx));
     const uH = sumWhere(hamletAssets, a => isUndeadAsset(a, ctx));
     const uT = sumWhere(transitCarriers, a => isUndeadAsset(a, ctx));
-    const hU = sumWhere(undercroftAssets, a => !isUndeadAsset(a, ctx));
-    const hH = sumWhere(hamletAssets, a => !isUndeadAsset(a, ctx));
-    const hT = sumWhere(transitCarriers, a => !isUndeadAsset(a, ctx));
+    const hU = sumWhere(undercroftAssets, isHuman);
+    const hH = sumWhere(hamletAssets, isHuman);
+    const hT = sumWhere(transitCarriers, isHuman);
+    const cU = sumWhere(undercroftAssets, isCritterAsset);
+    const cH = sumWhere(hamletAssets, isCritterAsset);
+    const cT = sumWhere(transitCarriers, isCritterAsset);
     return {
         undeadCounts: { undercroft: uU, hamlet: uH, inTransit: uT, total: uU + uH + uT },
         humanCounts: { undercroft: hU, hamlet: hH, inTransit: hT, total: hU + hH + hT },
+        critterCounts: { undercroft: cU, hamlet: cH, inTransit: cT, total: cU + cH + cT },
     };
 }
 
-async function runTristramArcCase(endpoint) {
-    const name = 'tristram_undercroft_arc';
+async function runTristramArcCase(endpoint, { name = 'tristram_undercroft_arc', includeAdventurers = false } = {}) {
     const jointStepHours = Array(9).fill(12);
-    const fx = createTristramFixture({ barricaded: false, partyLocation: 'Weald Road' });
+    const fx = createTristramFixture({ barricaded: false, partyLocation: 'Weald Road', includeAdventurers });
     try {
         if (args['dry-run']) {
             const uPreview = buildDryRunPrompt(fx, fx.undercroftId);
@@ -1199,7 +1220,7 @@ async function runTristramArcCase(endpoint) {
                 .map(entry => ({ stage: entry.stage, promptTokens: entry.promptTokens }));
             const configuredThreshold = Number(args['compress-threshold']);
             return {
-                name, suite: 'tristram', model: endpoint.model, stoppedAtStage,
+                name, suite: 'tristram', model: endpoint.model, includeAdventurers, stoppedAtStage,
                 compressThreshold: Number.isFinite(configuredThreshold) && configuredThreshold >= 500
                     ? Math.round(configuredThreshold)
                     : 3500,
@@ -1228,7 +1249,8 @@ async function runTristramArcCase(endpoint) {
             const queued = fx.queueSites([siteId], `${name}-${stageName}`);
             await fx.runWith(live);
             const run = fx.state.getGenerationRun(queued.runId);
-            const siteOut = run?.output?.sites?.find(item => item.entryId === siteId) || {};
+            const evoJob = Array.isArray(run?.jobs) ? run.jobs.find(j => j.kind === 'map-evolution') : null;
+            const siteOut = evoJob?.output?.sites?.find(item => item.entryId === siteId) || {};
             const summary = {
                 ...summarizeStage(stageName, run, trace),
                 compactedAssets: siteOut.compactedAssets || 0,
@@ -1242,7 +1264,8 @@ async function runTristramArcCase(endpoint) {
             const up = journeys.filter(j => j.fromSiteId === fx.undercroftId).length;
             const down = journeys.filter(j => j.fromSiteId === fx.hamletId).length;
             const firstEntry = trace.find(e => e.stage === stageName && e.purpose === 'map-evolution' && e.attemptIndex === 1);
-            console.log(`  [${name}] ${stageName} @ ${formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes)} -> ${summary.runStatus} (att=${summary.attempts}, first=${summary.firstShot}, pTok=${firstEntry?.promptTokens ?? '?'}, cmp=${summary.compressionCalls}/+${summary.compactedAssets}d/-${summary.prunedAssets}p, undead=${pop.undeadCounts.total}[u:${pop.undeadCounts.undercroft},h:${pop.undeadCounts.hamlet}], humans=${pop.humanCounts.total}[u:${pop.humanCounts.undercroft},h:${pop.humanCounts.hamlet}], gw=${up}u/${down}d, ${summary.latencyMs}ms)`);
+            const critterTag = pop.critterCounts.total > 0 ? `, critters=${pop.critterCounts.total}` : '';
+            console.log(`  [${name}] ${stageName} @ ${formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes)} -> ${summary.runStatus} (att=${summary.attempts}, first=${summary.firstShot}, pTok=${firstEntry?.promptTokens ?? '?'}, cmp=${summary.compressionCalls}/+${summary.compactedAssets}d/-${summary.prunedAssets}p, undead=${pop.undeadCounts.total}[u:${pop.undeadCounts.undercroft},h:${pop.undeadCounts.hamlet}], humans=${pop.humanCounts.total}[u:${pop.humanCounts.undercroft},h:${pop.humanCounts.hamlet}]${critterTag}, gw=${up}u/${down}d, ${summary.latencyMs}ms)`);
             return summary;
         };
 
@@ -1313,7 +1336,8 @@ const REGISTRY = [
     { name: 'siege_player_at_gate', suite: 'siege', run: ep => runSiegeCase('siege_player_at_gate', { barricaded: true, playerAtGate: true }, ep) },
     { name: 'siege_long_arc', suite: 'long', run: ep => runLongArcCase(ep, { name: 'siege_long_arc', jointStepHours: [6, 8, 8, 8, 8], includeTrainer: false }) },
     { name: 'siege_week_arc', suite: 'long', run: ep => runLongArcCase(ep, { name: 'siege_week_arc', jointStepHours: Array(13).fill(12), includeTrainer: true }) },
-    { name: 'tristram_undercroft_arc', suite: 'tristram', run: runTristramArcCase },
+    { name: 'tristram_undercroft_arc', suite: 'tristram', run: ep => runTristramArcCase(ep, { name: 'tristram_undercroft_arc', includeAdventurers: false }) },
+    { name: 'tristram_adventurers_arc', suite: 'tristram', run: ep => runTristramArcCase(ep, { name: 'tristram_adventurers_arc', includeAdventurers: true }) },
 ];
 
 const selected = REGISTRY.filter(entry =>

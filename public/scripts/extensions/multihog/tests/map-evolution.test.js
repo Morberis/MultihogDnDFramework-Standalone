@@ -218,7 +218,7 @@ describe('Map Evolution', () => {
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('CreateAreaMap owns peer-map attachment');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('SET_ASSET notEntered:false');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('MOVE_ASSET uses to (required)');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('Every operation MUST use evidence "EVOLVED" and include cause');
+        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('Every operation MUST use evidence "EVOLVED" and include a short cause');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('DEAD or DESTROYED also requires actor');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('set duration to ""');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('SET_ASSET state LEFT');
@@ -1305,7 +1305,7 @@ describe('Map Evolution', () => {
         expect(browserEvolution).toContain('submitEvolutionTask');
         expect(evolution).toContain('OPEN CAUSAL THREADS (THIS SITE)');
         expect(evolution).toContain('settings.mapEvolutionThreadsBySite');
-        expect(evolution).toContain('Field reminder: Every operation needs cause');
+        expect(evolution).toContain('Field reminder: Every operation needs a short cause');
         expect(evolution).not.toContain('groundMapsAfterWorldProgression');
         expect(browserEvolution).not.toContain('maybeRunMapEvolution');
         expect(browserEvolution).not.toContain('persistMapEvolutionState');
