@@ -104,8 +104,12 @@ export async function compressEvolutionThreads({
         : '';
 
     const system = String(settings.mapEvolutionCompressSystemPrompt || DEFAULT_MAP_EVOLUTION_COMPRESS_SYSTEM_PROMPT);
-    // At the default 3500 threshold, aim for about 1,750 chars across new digests.
-    const budget = Math.min(MAX_EVOLUTION_DIGEST_CHARS, Math.max(800, Math.floor(threshold / 2)));
+    // Prompt in approximate words (models thrash when counting exact characters),
+    // while keeping a generous character ceiling as a quiet safety guardrail.
+    const softBudget = Math.min(MAX_EVOLUTION_DIGEST_CHARS, Math.max(800, Math.floor(threshold / 2)));
+    const targetWordsHigh = Math.max(90, Math.round(softBudget / 6.2));
+    const targetWordsLow = Math.max(60, Math.round(targetWordsHigh * 0.7));
+    const hardCapChars = Math.min(MAX_EVOLUTION_DIGEST_CHARS, Math.max(1500, Math.ceil(softBudget * 1.65)));
     const sections = [
         `SITE: ${siteRoot}`,
         `OPEN THREADS — keep these verbatim.\n${openText || '(none)'}`,
@@ -117,10 +121,10 @@ export async function compressEvolutionThreads({
         sections.push(`ARC DIGESTS TO PROMOTE TO LAYER 1 (merge into 1 era_digests item)\n${promoteText}`);
     }
     if (needsThreadCompress) {
-        sections.push(`CLOSED EVENTS TO COMPRESS (${closedTokens} estimated tokens; threshold ${threshold})\n${closedText}\n\nUse 1–3 complete summaries in "digests" totaling at most ${budget} characters. Preserve lasting changes, unresolved implications, named actors and exact deadlines before routine details. Keep separate obligations distinct. Preserve known settlements, remaining balances and custody of pledges without guessing missing amounts.`);
+        sections.push(`CLOSED EVENTS TO COMPRESS (${closedTokens} estimated tokens; threshold ${threshold})\n${closedText}\n\nUse 1–3 concise summaries in "digests" (aim for roughly ${targetWordsLow}–${targetWordsHigh} words total, 2–3 sentences each; do not count characters). Preserve lasting changes, unresolved implications, named actors and exact deadlines before routine details. Keep separate obligations distinct. Preserve known settlements, remaining balances and custody of pledges without guessing missing amounts.`);
     }
     if (bloatedText) {
-        sections.push(`BLOATED ASSET DETAILS TO DISTILL (return concise present-state rewrites in "detail_compactions"; preserve any [PRIVATE] section verbatim)\n${bloatedText}`);
+        sections.push(`BLOATED ASSET DETAILS TO DISTILL (rewrite each to 1–2 crisp sentences of present state, ~15–35 words; preserve any [PRIVATE] section verbatim)\n${bloatedText}`);
     }
     if (prunableText) {
         sections.push(`PRUNABLE SPENT OFF-SCREEN PROPS (optional exact IDs in "prune_asset_ids" once captured in digests)\n${prunableText}`);
@@ -141,10 +145,10 @@ export async function compressEvolutionThreads({
             : typeof value?.summary === 'string' ? [value] : [];
         const newArcDigests = needsThreadCompress ? normalizeDigestRows(arcRows) : [];
         const newEraDigests = needsEraPromote ? normalizeDigestRows(value?.era_digests) : [];
-        if (newArcDigests.length > 4 || newArcDigests.reduce((sum, row) => sum + row.summary.length, 0) > budget) {
+        if (newArcDigests.length > 4 || newArcDigests.reduce((sum, row) => sum + row.summary.length, 0) > hardCapChars) {
             // Never replace history with fragments or discard the end of a long arc.
             if (attempt) return null;
-            error = `Rewrite more concisely within 4 summaries and ${budget} characters total.`;
+            error = `Rewrite more concisely in 1–3 short summaries (~${targetWordsLow}–${targetWordsHigh} words total).`;
             continue;
         }
         const compacted = document
