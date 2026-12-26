@@ -20,6 +20,7 @@ import {
 } from '../extensions/multihog/src/state/portrait-prompts.js';
 import { DEFAULT_MAP_UPDATER_DIRECT_SYSTEM_PROMPT } from '../extensions/multihog/map-updater-direct-prompt.js';
 import { DEFAULT_MAP_EVOLUTION_DIRECT_SYSTEM_PROMPT } from '../extensions/multihog/map-evolution-direct-prompt.js';
+import { DEFAULT_MAP_ENROUTE_SYSTEM_PROMPT } from '../extensions/multihog/map-enroute-prompt.js';
 import { buildWizardSystemPrompt } from './game-system-contract.js';
 import { creationProfile, creationRequest, creationSystem, expandCreationTemplate } from './creation-prompts.js';
 import { GAMEPLAY_PROMPT_DEFAULTS } from './gameplay-prompts.js';
@@ -1314,6 +1315,16 @@ function buildStaticEntries() {
             whenSent: 'Manual Map Evolution Direct Command runs.',
             readonlyReason: 'Enforces exact transaction operation schema and player-bubble freeze safety invariants.',
             getText: () => DEFAULT_MAP_EVOLUTION_DIRECT_SYSTEM_PROMPT,
+        }),
+        makeReadonlyEntry({
+            id: 'readonly.mapEnrouteEncounter',
+            name: 'Map Evolution En-Route Encounter Prompt',
+            category: 'maps',
+            subcategory: 'Fixed Technical Contracts',
+            purpose: 'Resolves mid-transit overland meetings (pass, parley, trade, or clash via ResolveClash) when two traveling parties cross on the same route.',
+            whenSent: 'During Map Evolution whenever two in-transit overland journeys cross paths and pass the encounter roll.',
+            readonlyReason: 'Enforces the en-route encounter JSON schema, cargo custody rules, and mandatory ResolveClash combat contract.',
+            getText: () => DEFAULT_MAP_ENROUTE_SYSTEM_PROMPT,
         }),
     );
 

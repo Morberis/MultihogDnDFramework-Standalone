@@ -475,6 +475,244 @@ describe('Slice 1 cross-map transit (Stronghold <-> Village)', () => {
             expect.objectContaining({ compressed: true, layer: 0, summary: 'Patrols rotated quietly.' }),
         ]));
     });
+
+    function seedCrossingPair({ raidersCount = 8, militiaCount = 6, raiderPosture = 'normal', militiaPosture = 'normal' } = {}) {
+        const departedAt = 8 * 60;
+        const arrivesAt = 10 * 60;
+        setField('map', 'mapEvolutionJourneys', [
+            {
+                id: 'j-raiders',
+                status: 'in_transit',
+                departureOperationId: 'dep-raiders',
+                fromSiteId: strongholdId,
+                toSiteId: villageId,
+                connectionKind: 'route',
+                routeId,
+                distanceKm: 12,
+                entryAreaId: 'north-gate-approach',
+                departedAtMinutes: departedAt,
+                departedAtLabel: formatCampaignTime(state.database, chat.chatId, departedAt),
+                travelMinutes: 120,
+                arrivesAtMinutes: arrivesAt,
+                arrivesAtLabel: formatCampaignTime(state.database, chat.chatId, arrivesAt),
+                travelPosture: raiderPosture,
+                startProgress: 0,
+                checkedJourneyIds: [],
+                entityId: 'ent-raiders-road',
+                payload: {
+                    carrier: {
+                        id: 'road-raiders', entity_id: 'ent-raiders-road', kind: 'GROUP', name: 'Goblin raiders',
+                        location: 'stronghold-gate', state: 'ACTIVE', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION',
+                        count: raidersCount, detail: 'Raiding south.',
+                    },
+                    cargo: [{
+                        id: 'marked-satchel', entity_id: 'ent-satchel-road', kind: 'OBJECT', name: 'Marked satchel',
+                        location: 'road-raiders', state: 'INTACT', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION',
+                        detail: 'Branded leather satchel.',
+                    }],
+                },
+                handoff: { observable: 'Goblin raiders carrying Marked satchel left Stronghold.', actorIntent: 'Raid Millbrook.', sourceThreadIds: [] },
+            },
+            {
+                id: 'j-patrol',
+                status: 'in_transit',
+                departureOperationId: 'dep-patrol',
+                fromSiteId: villageId,
+                toSiteId: strongholdId,
+                connectionKind: 'route',
+                routeId,
+                distanceKm: 12,
+                entryAreaId: 'stronghold-gate',
+                departedAtMinutes: departedAt,
+                departedAtLabel: formatCampaignTime(state.database, chat.chatId, departedAt),
+                travelMinutes: 120,
+                arrivesAtMinutes: arrivesAt,
+                arrivesAtLabel: formatCampaignTime(state.database, chat.chatId, arrivesAt),
+                travelPosture: militiaPosture,
+                startProgress: 0,
+                checkedJourneyIds: [],
+                entityId: 'ent-patrol-road',
+                payload: {
+                    carrier: {
+                        id: 'road-patrol', entity_id: 'ent-patrol-road', kind: 'GROUP', name: 'Village patrol',
+                        location: 'north-gate-approach', state: 'ALERT', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION',
+                        count: militiaCount, detail: 'Patrolling north.',
+                    },
+                    cargo: [],
+                },
+                handoff: { observable: 'Village patrol left Millbrook.', actorIntent: 'Scout Goblin Stronghold.', sourceThreadIds: [] },
+            },
+        ]);
+        // Remove initial resident raiders/militia duplicates from the seeded maps so arrival checks stay clean.
+        const sDoc = structuredClone(lore.getMap(strongholdId).document);
+        sDoc.assets = sDoc.assets.filter(a => a.id !== 'goblin-raiders' && a.id !== 'marked-satchel');
+        const vDoc = structuredClone(lore.getMap(villageId).document);
+        vDoc.assets = vDoc.assets.filter(a => a.id !== 'village-militia');
+        lore.commitEntries({
+            scopeId: chat.chatId,
+            mutationId: 'strip-road-actors',
+            expectedScopeRevision: lore.getScopeState(chat.chatId).revision,
+            operations: [
+                { op: 'setMap', id: strongholdId, document: sDoc, operationIds: [] },
+                { op: 'setMap', id: villageId, document: vDoc, operationIds: [] },
+            ],
+        });
+    }
+
+    test('persists missed en-route encounter roll and never rerolls on subsequent ticks', async () => {
+        seedCrossingPair();
+        setTime(9 * 60 + 30, 't-mid');
+        let calls = 0;
+        const coord1 = new GenerationCoordinator(state, {
+            chats, lore, directories, readSecret: () => 'fixture-secret',
+            testHooks: { rollEnRouteDie: () => 99 },
+            provider: { async *dispatch() { calls++; yield { type: 'delta', text: JSON.stringify({ noop: true }) }; } },
+        });
+        const q1 = queueSites([strongholdId], 'enroute-miss-1');
+        await coord1.waitForIdle();
+        const run1 = state.getGenerationRun(q1.runId);
+        const job1 = run1.jobs.find(j => j.kind === 'map-evolution');
+        expect(job1.output.encounters).toHaveLength(1);
+        expect(job1.output.encounters[0].status).toBe('missed');
+        expect(job1.output.encounters[0].roll).toBe(99);
+        // Only the site evolution call ran — no encounter LLM call on a missed roll!
+        expect(calls).toBe(1);
+
+        const after1 = state.getComponent('campaign', chat.chatId, 'map').value.mapEvolutionJourneys;
+        expect(after1.find(j => j.id === 'j-raiders').checkedJourneyIds).toContain('j-patrol');
+        expect(after1.find(j => j.id === 'j-patrol').checkedJourneyIds).toContain('j-raiders');
+
+        // Replay past the same crossing with rollEnRouteDie = 1: must NOT reroll!
+        setTime(9 * 60 + 45, 't-mid-2');
+        calls = 0;
+        const coord2 = new GenerationCoordinator(state, {
+            chats, lore, directories, readSecret: () => 'fixture-secret',
+            testHooks: { rollEnRouteDie: () => 1 },
+            provider: { async *dispatch() { calls++; yield { type: 'delta', text: JSON.stringify({ noop: true }) }; } },
+        });
+        const q2 = queueSites([strongholdId], 'enroute-miss-2');
+        await coord2.waitForIdle();
+        const run2 = state.getGenerationRun(q2.runId);
+        const job2 = run2.jobs.find(j => j.kind === 'map-evolution');
+        expect(job2.output.encounters).toBeUndefined();
+        expect(calls).toBe(1);
+    });
+
+    test('resolves non-combat parley/trade encounter with cargo transfer and turn_back arrival', async () => {
+        seedCrossingPair();
+        setTime(10 * 60, 't-arrival');
+        let callIndex = 0;
+        let encounterPrompt = '';
+        const coord = new GenerationCoordinator(state, {
+            chats, lore, directories, readSecret: () => 'fixture-secret',
+            testHooks: { rollEnRouteDie: () => 1 },
+            provider: { async *dispatch(req) {
+                callIndex++;
+                if (callIndex === 1) {
+                    encounterPrompt = req.messages[1].content;
+                    // Note: in sorted pair order, j-patrol < j-raiders => party_a is j-patrol, party_b is j-raiders!
+                    yield { type: 'delta', text: JSON.stringify({
+                        outcome: 'trade',
+                        summary: 'Raiders handed over the branded satchel to buy free passage and turned back.',
+                        party_a: { action: 'continue', delay_minutes: 0, intent_update: 'Deliver seized satchel.' },
+                        party_b: { action: 'turn_back', delay_minutes: 0, intent_update: 'Returning to stronghold empty-handed.' },
+                        cargo_transfers: [{ cargo_id: 'marked-satchel', to: 'party_a' }],
+                    }) };
+                    return;
+                }
+                yield { type: 'delta', text: JSON.stringify({ noop: true }) };
+            } },
+        });
+        const q = queueSites([strongholdId, villageId], 'enroute-trade');
+        await coord.waitForIdle();
+        expect(encounterPrompt).toContain('MID-TRANSIT ENCOUNTER');
+        expect(encounterPrompt).toContain('marked-satchel');
+        const run = state.getGenerationRun(q.runId);
+        const job = run.jobs.find(j => j.kind === 'map-evolution');
+        expect(job.output.encounters).toHaveLength(1);
+        expect(job.output.encounters[0].status).toBe('met');
+        expect(job.output.encounters[0].outcome).toBe('trade');
+        expect(job.output.encounters[0].clashes).toBeUndefined();
+
+        // Both parties land back at Goblin Stronghold at 10:00 (patrol arrives at its destination; raiders turned back to origin)!
+        const strongholdAssets = lore.getMap(strongholdId).document.assets;
+        const villageAssets = lore.getMap(villageId).document.assets;
+        expect(strongholdAssets.find(a => a.entity_id === 'ent-patrol-road')).toBeTruthy();
+        expect(strongholdAssets.find(a => a.entity_id === 'ent-raiders-road')).toBeTruthy();
+        expect(strongholdAssets.filter(a => a.entity_id === 'ent-satchel-road')).toHaveLength(1);
+        expect(strongholdAssets.find(a => a.entity_id === 'ent-satchel-road').location)
+            .toBe(strongholdAssets.find(a => a.entity_id === 'ent-patrol-road').id);
+        expect(villageAssets.find(a => a.entity_id === 'ent-raiders-road')).toBeUndefined();
+
+        const threads = state.getComponent('campaign', chat.chatId, 'map').value.mapEvolutionThreadsBySite[strongholdId] || [];
+        expect(threads.some(t => String(t.cause || '').includes('branded satchel'))).toBe(true);
+    });
+
+    test('resolves hostile en-route clash via ResolveClash with Option 2 ceiling and carries aftermath to arrival', async () => {
+        seedCrossingPair({ raidersCount: 6, militiaCount: 6 });
+        setTime(10 * 60, 't-clash-arrival');
+        let callIndex = 0;
+        let receipt = null;
+        let firstToolName = '';
+        const d100Seq = [1, 1, 90, 90, 90, 90, 1, 1, 1, 1, 1, 1];
+        let d100Idx = 0;
+        const rollClashDie = sides => (sides === 6 ? 3 : (d100Seq[d100Idx++] ?? 90));
+        const coord = new GenerationCoordinator(state, {
+            chats, lore, directories, readSecret: () => 'fixture-secret',
+            testHooks: { rollEnRouteDie: () => 1, rollClashDie },
+            provider: { async *dispatch(req) {
+                callIndex++;
+                if (callIndex === 1) {
+                    firstToolName = req.tools?.[0]?.function?.name || '';
+                    yield {
+                        type: 'tool_call', id: 'enroute-call-1', name: 'ResolveClash',
+                        arguments: JSON.stringify({
+                            clashes: [{
+                                attacker_ids: ['road-raiders'], defender_ids: ['road-patrol'],
+                                attacker_quality: 'irregular', defender_quality: 'trained',
+                                fortification: 'none', engagement: 'assault',
+                                objective: 'control the north road',
+                            }],
+                        }),
+                    };
+                    return;
+                }
+                if (callIndex === 2) {
+                    const toolMsg = req.messages.find(m => m.role === 'tool');
+                    receipt = JSON.parse(toolMsg.content).clashes[0];
+                    // Deliberately pass inflated counts so Option 2 ceiling enforcement clamps both!
+                    yield { type: 'delta', text: JSON.stringify({
+                        outcome: 'clash',
+                        summary: 'Fierce skirmish along The North Road left both bands bloodied.',
+                        party_a: { action: 'continue', delay_minutes: 0, count: 6, detail: 'Bloodied patrol pressing north.' },
+                        party_b: { action: 'continue', delay_minutes: 0, count: 6, detail: 'Bloodied raiders pressing south.' },
+                    }) };
+                    return;
+                }
+                yield { type: 'delta', text: JSON.stringify({ noop: true }) };
+            } },
+        });
+        const q = queueSites([strongholdId, villageId], 'enroute-clash');
+        await coord.waitForIdle();
+        expect(firstToolName).toBe('ResolveClash');
+        const run = state.getGenerationRun(q.runId);
+        const job = run.jobs.find(j => j.kind === 'map-evolution');
+        expect(job.output.encounters).toHaveLength(1);
+        expect(job.output.encounters[0].status).toBe('met');
+        expect(job.output.encounters[0].outcome).toBe('clash');
+        expect(job.output.encounters[0].clashes).toHaveLength(1);
+        expect(receipt.attacker.surviving_count).toBe(4);
+        expect(receipt.defender.surviving_count).toBe(0);
+
+        const sDoc = lore.getMap(strongholdId).document;
+        const vDoc = lore.getMap(villageId).document;
+        const patrol = sDoc.assets.find(a => a.entity_id === 'ent-patrol-road');
+        const raiders = vDoc.assets.find(a => a.entity_id === 'ent-raiders-road');
+        expect(patrol).toBeUndefined();
+        expect(raiders.count).toBe(4);
+        const vThreads = state.getComponent('campaign', chat.chatId, 'map').value.mapEvolutionThreadsBySite[villageId] || [];
+        expect(vThreads.some(t => String(t.cause || '').includes('Fierce skirmish'))).toBe(true);
+    });
 });
 
 describe('Step 3 hosted gateway transit (Chapel <-> Undercroft)', () => {

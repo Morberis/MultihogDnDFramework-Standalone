@@ -38,6 +38,7 @@ import { isCombatMemoActive } from '../../public/scripts/multihog/combat-state.j
 import { scopedEvolutionReports, pendingEvolutionReports, stampEvolutionReports, compressEvolutionThreads } from './evolution-memory.js';
 import { locationRows } from '../lorebooks/spatial-world.js';
 import { formatCampaignTime } from './campaign-time.js';
+import { secureRollDie } from '../../public/scripts/multihog/dice-engine.js';
 import {
     MAX_CLASH_TOOL_ROUNDS,
     RESOLVE_CLASH_TOOL,
@@ -45,6 +46,18 @@ import {
     executeResolveClashBatch,
     reconcileClashCasualties,
 } from '../../public/scripts/extensions/multihog/map-clash-lib.js';
+import {
+    MAX_ENROUTE_CHECKS,
+    buildRoadsideDocumentForEncounter,
+    findEnRouteCrossings,
+    parseEnRouteResponse,
+    validateAndApplyEnRouteEncounter,
+} from '../../public/scripts/extensions/multihog/map-enroute-lib.js';
+import {
+    DEFAULT_MAP_ENROUTE_SYSTEM_PROMPT,
+    buildEnRouteCorrectionPrompt,
+    buildEnRouteUserPrompt,
+} from '../../public/scripts/extensions/multihog/map-enroute-prompt.js';
 import {
     appendJourneys,
     applyJourneyArrivalToDocument,
@@ -225,7 +238,9 @@ function promptFor(site, settings, messages, currentLocation, currentTime, lastL
 }
 
 /** Advance every due mapped site selected for this turn and persist its per-site clock. */
-export async function executeMapEvolutionJob({ repository, chats, lore, job, provider, directories, readSecret }) {
+export async function executeMapEvolutionJob({ repository, chats, lore, job, provider, directories, readSecret, testHooks = {} }) {
+    const rollEnRouteDie = typeof testHooks?.rollEnRouteDie === 'function' ? testHooks.rollEnRouteDie : secureRollDie;
+    const rollClashDie = typeof testHooks?.rollClashDie === 'function' ? testHooks.rollClashDie : secureRollDie;
     const run = getJobGenerationRun(repository, job);
     const manual = run.mode === 'manual' && run.promptSnapshot?.agentKind === MAP_EVOLUTION_JOB_KIND
         ? run.promptSnapshot.manualEvolution : null;
@@ -282,6 +297,7 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
     const nextDue = { ...asObject(settings.mapEvolutionNextDueBySite) };
     let journeys = normalizeJourneysList(settings.mapEvolutionJourneys);
     let journeysChanged = false;
+    const encounterResults = [];
     const pendingDocsBySite = new Map();
     const pendingOpsBySite = new Map();
     const arrivedSiteIds = new Set();
@@ -396,6 +412,219 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
         fired = stampEvolutionLastFired(fired, selection.baseline.map(site => site.entryId), currentTime);
         setStateOp('mapEvolutionLastFiredBySite', fired);
     }
+    let cachedProviderContext = null;
+    const ensureProviderContext = () => {
+        if (!cachedProviderContext) {
+            const generationProfile = generationProfileFor(run, MAP_EVOLUTION_JOB_KIND);
+            resolveProviderEndpoint(generationProfile);
+            const secrets = resolveGenerationSecrets(directories, generationProfile.secretRefs, { readSecret });
+            const profile = { ...generationProfile, config: { ...asObject(generationProfile.config), stream: true } };
+            cachedProviderContext = { profile, secrets };
+        }
+        return cachedProviderContext;
+    };
+    const runResolveClashLoop = async ({
+        request,
+        systemContent,
+        userPrompt,
+        tools,
+        clashDocument,
+        frozenAreaIds = [],
+        clashReceipts,
+        clashCache,
+    }) => {
+        let loopMessages = [
+            { role: 'system', content: systemContent },
+            { role: 'user', content: userPrompt },
+        ];
+        let raw = '';
+        const maxRounds = tools ? MAX_CLASH_TOOL_ROUNDS : 0;
+        for (let round = 0; round <= maxRounds; round++) {
+            // One valid ResolveClash batch round per pass; only allow a second round if the first had a tool error.
+            const offerTools = Boolean(tools && !clashReceipts.length && round < MAX_CLASH_TOOL_ROUNDS);
+            const turn = await collectTurn(provider, {
+                ...request,
+                messages: loopMessages,
+                ...(offerTools ? { tools } : {}),
+            });
+            if (!turn.toolCalls.length || !offerTools) {
+                raw = turn.text;
+                break;
+            }
+            const toolResults = [];
+            for (const call of turn.toolCalls) {
+                if (call.name !== RESOLVE_CLASH_TOOL_NAME) {
+                    toolResults.push({
+                        call,
+                        content: JSON.stringify({ error: `Unsupported tool "${call.name}". Use "${RESOLVE_CLASH_TOOL_NAME}" or emit final JSON.` }),
+                    });
+                    continue;
+                }
+                let parsedArgs;
+                try {
+                    parsedArgs = typeof call.arguments === 'string' ? JSON.parse(call.arguments || '{}') : call.arguments;
+                } catch {
+                    toolResults.push({
+                        call,
+                        content: JSON.stringify({ error: 'Invalid JSON arguments for ResolveClash.' }),
+                    });
+                    continue;
+                }
+                const resolved = executeResolveClashBatch(parsedArgs, clashDocument, {
+                    frozenAreaIds,
+                    rollDie: rollClashDie,
+                    cache: clashCache,
+                    nextClashIndex: clashReceipts.length + 1,
+                });
+                if (!resolved.ok) {
+                    toolResults.push({ call, content: JSON.stringify({ error: resolved.error }) });
+                    continue;
+                }
+                clashReceipts.push(...resolved.newReceipts);
+                toolResults.push({ call, content: JSON.stringify({ clashes: resolved.results }) });
+            }
+            loopMessages = appendToolExchange(loopMessages, turn.text, turn.toolCalls, toolResults);
+            repository.renewJobLease({ jobId: job.id, leaseToken: job.leaseToken, leaseMs: MAP_EVOLUTION_LEASE_MS });
+        }
+        return raw;
+    };
+    const markCheckedPair = (idA, idB) => {
+        const appendChecked = (existing, otherId) => {
+            const list = Array.isArray(existing) ? existing : [];
+            if (list.includes(otherId)) return list;
+            return [...list, otherId].slice(-50);
+        };
+        journeys = journeys.map(item => {
+            if (item.id === idA) return { ...item, checkedJourneyIds: appendChecked(item.checkedJourneyIds, idB) };
+            if (item.id === idB) return { ...item, checkedJourneyIds: appendChecked(item.checkedJourneyIds, idA) };
+            return item;
+        });
+        journeysChanged = true;
+    };
+    // Phase 0.5: Resolve mid-transit overland crossings chronologically before landing due arrivals.
+    if (!manual?.instruction && worldRoutes.length) {
+        const allowedSiteIds = manual?.siteIds?.length ? new Set(manual.siteIds) : null;
+        const siteLabels = {};
+        for (const row of locRows) {
+            if (row?.id && row?.label) siteLabels[row.id] = row.label;
+        }
+        for (const [id, site] of sitesById.entries()) {
+            siteLabels[id] = site.siteRoot;
+        }
+        for (let checkCount = 0; checkCount < MAX_ENROUTE_CHECKS; checkCount++) {
+            const crossings = findEnRouteCrossings(journeys, worldRoutes, currentMinutes, { allowedSiteIds });
+            if (!crossings.length) break;
+            const crossing = crossings[0];
+            markCheckedPair(crossing.journeyA.id, crossing.journeyB.id);
+            const roll = rollEnRouteDie(100);
+            const atLabel = formatCampaignTime(repository.database, run.chatId, crossing.atMinutes);
+            const baseRecord = {
+                pairKey: crossing.pairKey,
+                routeId: crossing.routeId,
+                routeName: crossing.route.name || '',
+                atMinutes: crossing.atMinutes,
+                atLabel,
+                distanceFromStartKm: crossing.distanceFromStartKm,
+                mode: crossing.mode,
+                chancePct: crossing.chancePct,
+                roll,
+            };
+            if (roll > crossing.chancePct) {
+                encounterResults.push({
+                    status: 'missed',
+                    ...baseRecord,
+                    partyA: { journeyId: crossing.journeyA.id, name: crossing.journeyA.payload?.carrier?.name || '' },
+                    partyB: { journeyId: crossing.journeyB.id, name: crossing.journeyB.payload?.carrier?.name || '' },
+                });
+                continue;
+            }
+            const ctx = ensureProviderContext();
+            const request = { purpose: MAP_EVOLUTION_JOB_KIND, runId: run.id, jobId: job.id, profile: ctx.profile, secrets: ctx.secrets };
+            const roadside = buildRoadsideDocumentForEncounter(crossing, { siteLabels });
+            const clashReceipts = [];
+            const clashCache = new Map();
+            let userPrompt = buildEnRouteUserPrompt({ crossing, roadside, siteLabels, atLabel });
+            let applied = null;
+            try {
+                for (let attempt = 0; attempt < 3; attempt++) {
+                    const raw = await runResolveClashLoop({
+                        request,
+                        systemContent: DEFAULT_MAP_ENROUTE_SYSTEM_PROMPT,
+                        userPrompt,
+                        tools: [RESOLVE_CLASH_TOOL],
+                        clashDocument: roadside.document,
+                        frozenAreaIds: [],
+                        clashReceipts,
+                        clashCache,
+                    });
+                    const parsed = parseEnRouteResponse(raw);
+                    applied = parsed.ok
+                        ? validateAndApplyEnRouteEncounter({
+                            crossing,
+                            rawDecision: parsed.value,
+                            clashReceipts,
+                            roadside,
+                            siteLabels,
+                            atLabel,
+                            formatTime: mins => formatCampaignTime(repository.database, run.chatId, mins),
+                        })
+                        : { ok: false, errors: [{ code: 'INVALID_ENROUTE_RESPONSE', path: '$', hint: parsed.error || 'Invalid JSON.' }] };
+                    if (applied.ok) break;
+                    const error = applied.errors?.[0];
+                    const exhausted = attempt === 2;
+                    console.warn('[Multihog] En-route encounter validation rejected', {
+                        jobId: job.id, attempt: attempt + 1, correcting: !exhausted, errors: applied.errors,
+                    });
+                    if (exhausted) {
+                        throw new MultihogStateError(error?.hint || 'En-route encounter decision was rejected.',
+                            error?.code || 'MAP_ENROUTE_FAILED', 502, applied.errors);
+                    }
+                    userPrompt = buildEnRouteCorrectionPrompt({
+                        crossing,
+                        roadside,
+                        siteLabels,
+                        atLabel,
+                        priorOutput: raw,
+                        errors: applied.errors,
+                        attempt: attempt + 1,
+                        clashReceipts,
+                    });
+                    repository.renewJobLease({ jobId: job.id, leaseToken: job.leaseToken, leaseMs: MAP_EVOLUTION_LEASE_MS });
+                }
+            } catch (error) {
+                if (error.code && error.code !== 'PROVIDER_DISPATCH_FAILED') throw error;
+                throw new MultihogStateError(redactSecrets(error.message, ctx.secrets), error.code || 'MAP_ENROUTE_FAILED',
+                    error.status || 502, redactSecrets(error.details, ctx.secrets));
+            }
+            journeys = journeys.map(item => {
+                if (item.id === applied.journeyA.id) return applied.journeyA;
+                if (item.id === applied.journeyB.id) return applied.journeyB;
+                return item;
+            });
+            journeysChanged = true;
+            encounterResults.push({
+                status: 'met',
+                outcome: applied.outcome,
+                summary: applied.summary,
+                ...baseRecord,
+                partyA: applied.partyASummary,
+                partyB: applied.partyBSummary,
+                ...(applied.cargoTransfers.length ? { cargoTransfers: applied.cargoTransfers } : {}),
+                ...(clashReceipts.length ? {
+                    clashes: clashReceipts.map(({ clash_id, objective, outcome, attacker, defender, rolls }) => ({
+                        clash_id,
+                        objective,
+                        outcome,
+                        margin: rolls.margin,
+                        attackerKilled: attacker.killed,
+                        defenderKilled: defender.killed,
+                    })),
+                } : {}),
+                ...(applied.clashAdjustments.length ? { clashAdjustments: applied.clashAdjustments } : {}),
+            });
+            repository.renewJobLease({ jobId: job.id, leaseToken: job.leaseToken, leaseMs: MAP_EVOLUTION_LEASE_MS });
+        }
+    }
     // Phase 1: Land due arrivals deterministically (no pre-arrival LLM pass).
     const dueArrivals = dueJourneysAt(journeys, currentMinutes, manual ? { siteIds: manual.siteIds } : {})
         .filter(journey => sitesById.has(journey.toSiteId));
@@ -462,7 +691,8 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
                     operations: [{ type: 'set', path: 'currentMemo', value: manual.timeAdvance.memo }] });
             }
             return complete(repository, job, {
-                changed: landedArrivals.length > 0,
+                changed: landedArrivals.length > 0 || encounterResults.some(item => item.status === 'met'),
+                ...(encounterResults.length ? { encounters: encounterResults } : {}),
                 arrivals: landedArrivals,
                 sites: [],
                 ...(manual?.timeAdvance ? { timeLabel: manual.timeAdvance.timeLabel } : {}),
@@ -472,10 +702,7 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
         return complete(repository, job, { changed: false, skipped: selection.baseline.length ? 'baseline' : 'not_due',
             baselinedSites: selection.baseline.map(site => site.siteRoot) }, mapStateWrites(documents, stateOperations));
     }
-    const generationProfile = generationProfileFor(run, MAP_EVOLUTION_JOB_KIND);
-    resolveProviderEndpoint(generationProfile);
-    const secrets = resolveGenerationSecrets(directories, generationProfile.secretRefs, { readSecret });
-    const profile = { ...generationProfile, config: { ...asObject(generationProfile.config), stream: true } };
+    const { profile, secrets } = ensureProviderContext();
     const results = [];
     const reports = scopedEvolutionReports(lore, scopeId);
     const digest = [];
@@ -530,62 +757,16 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
             ].filter(Boolean).join('\n\n'));
         for (let attempt = 0; attempt < 3; attempt++) {
             skippedFrozen = [];
-            let loopMessages = [
-                { role: 'system', content: systemContent },
-                { role: 'user', content: userPrompt },
-            ];
-            let raw = '';
-            const maxRounds = tools ? MAX_CLASH_TOOL_ROUNDS : 0;
-            for (let round = 0; round <= maxRounds; round++) {
-                // One valid ResolveClash batch round per site pass; only allow a second round if the first had a tool error.
-                const offerTools = Boolean(tools && !clashReceipts.length && round < MAX_CLASH_TOOL_ROUNDS);
-                const turn = await collectTurn(provider, {
-                    ...request,
-                    messages: loopMessages,
-                    ...(offerTools ? { tools } : {}),
-                });
-                if (!turn.toolCalls.length) {
-                    raw = turn.text;
-                    break;
-                }
-                if (!offerTools) {
-                    raw = turn.text;
-                    break;
-                }
-                const toolResults = [];
-                for (const call of turn.toolCalls) {
-                    if (call.name !== RESOLVE_CLASH_TOOL_NAME) {
-                        toolResults.push({
-                            call,
-                            content: JSON.stringify({ error: `Unsupported tool "${call.name}". Use "${RESOLVE_CLASH_TOOL_NAME}" or emit final JSON.` }),
-                        });
-                        continue;
-                    }
-                    let parsedArgs;
-                    try {
-                        parsedArgs = typeof call.arguments === 'string' ? JSON.parse(call.arguments || '{}') : call.arguments;
-                    } catch {
-                        toolResults.push({
-                            call,
-                            content: JSON.stringify({ error: 'Invalid JSON arguments for ResolveClash.' }),
-                        });
-                        continue;
-                    }
-                    const resolved = executeResolveClashBatch(parsedArgs, activeDocument, {
-                        frozenAreaIds: prompt.bubble.frozenAreaIds,
-                        cache: clashCache,
-                        nextClashIndex: clashReceipts.length + 1,
-                    });
-                    if (!resolved.ok) {
-                        toolResults.push({ call, content: JSON.stringify({ error: resolved.error }) });
-                        continue;
-                    }
-                    clashReceipts.push(...resolved.newReceipts);
-                    toolResults.push({ call, content: JSON.stringify({ clashes: resolved.results }) });
-                }
-                loopMessages = appendToolExchange(loopMessages, turn.text, turn.toolCalls, toolResults);
-                repository.renewJobLease({ jobId: job.id, leaseToken: job.leaseToken, leaseMs: MAP_EVOLUTION_LEASE_MS });
-            }
+            const raw = await runResolveClashLoop({
+                request,
+                systemContent,
+                userPrompt,
+                tools,
+                clashDocument: activeDocument,
+                frozenAreaIds: prompt.bubble.frozenAreaIds,
+                clashReceipts,
+                clashCache,
+            });
             const parsed = parseMapArchitectResponse(raw);
             transaction = parsed.value ? { ...parsed.value } : null;
             rawOutcomes = transaction?.report_outcomes;
@@ -790,7 +971,8 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
         expectedRevision: manual.timeAdvance.expectedRevision,
         operations: [{ type: 'set', path: 'currentMemo', value: manual.timeAdvance.memo }] });
     return complete(repository, job, {
-        changed: results.some(result => result.changed) || landedArrivals.length > 0,
+        changed: results.some(result => result.changed) || landedArrivals.length > 0 || encounterResults.some(item => item.status === 'met'),
+        ...(encounterResults.length ? { encounters: encounterResults } : {}),
         ...(landedArrivals.length ? { arrivals: landedArrivals } : {}),
         sites: results,
         ...(manual?.timeAdvance ? { timeLabel: manual.timeAdvance.timeLabel } : {}),

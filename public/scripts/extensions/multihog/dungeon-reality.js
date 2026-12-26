@@ -2224,7 +2224,7 @@ function validateOperationShape(operation, index, errors) {
         SET_ASSET: ['asset_id', 'name', 'state', 'knowledge', 'detail', 'behavior', 'route', 'faction', 'owner', 'duration', 'count', 'notEntered'],
         REMOVE_ASSET: ['asset_id', 'knowledge', 'detail'],
         SET_CONNECTION: ['from', 'to', 'state', 'detail', 'bidirectional'],
-        DEPART_ASSET: ['asset_id', 'route_id', 'to_site', 'travel_minutes', 'purpose'],
+        DEPART_ASSET: ['asset_id', 'route_id', 'to_site', 'travel_minutes', 'purpose', 'travel_posture'],
     };
     if (op) {
         const extras = unknownKeys(operation, [...common, ...(byOperation[op] || [])]);
@@ -2649,6 +2649,7 @@ export function applyDungeonMapTransaction(document, transaction, options = {}) 
                 errors.push(mapError('PURPOSE_TOO_LONG', `${path}.purpose`, purpose, 'Keep purpose to 500 characters.'));
             }
             const travelMinutes = operation.travel_minutes;
+            const rawPosture = operation.travel_posture;
             const cause = readCausalCause(operation, path, errors);
             const transit = options?.transitContext || null;
             if (!transit || !transit.siteId) {
@@ -2663,6 +2664,17 @@ export function applyDungeonMapTransaction(document, transaction, options = {}) 
             const link = route || gateway;
             const connectionKind = gateway ? 'gateway' : 'route';
             const minTravel = connectionKind === 'gateway' ? 0 : 1;
+            let travelPosture = 'normal';
+            let postureInvalid = false;
+            if (rawPosture !== undefined && rawPosture !== null && String(rawPosture).trim() !== '') {
+                const candidate = String(rawPosture).trim().toLowerCase();
+                if (!['conspicuous', 'normal', 'cautious', 'evasive'].includes(candidate)) {
+                    errors.push(mapError('INVALID_TRAVEL_POSTURE', `${path}.travel_posture`, rawPosture, 'Optional travel_posture must be one of: conspicuous, normal, cautious, evasive.'));
+                    postureInvalid = true;
+                } else {
+                    travelPosture = connectionKind === 'gateway' ? 'normal' : candidate;
+                }
+            }
             if (!Number.isSafeInteger(travelMinutes) || travelMinutes < minTravel || travelMinutes > 525600) {
                 errors.push(mapError(
                     'INVALID_TRAVEL_MINUTES',
@@ -2691,7 +2703,7 @@ export function applyDungeonMapTransaction(document, transaction, options = {}) 
                 errors.push(mapError('ENTITY_ALREADY_IN_TRANSIT', `${path}.asset_id`, carrier.entity_id, 'This entity is already in transit on another journey.'));
                 continue;
             }
-            if (!routeId || !toSiteId || !purpose || purpose.length > 500 || !cause
+            if (!routeId || !toSiteId || !purpose || purpose.length > 500 || !cause || postureInvalid
                 || !Number.isSafeInteger(travelMinutes) || travelMinutes < minTravel || travelMinutes > 525600) {
                 continue;
             }
@@ -2730,6 +2742,7 @@ export function applyDungeonMapTransaction(document, transaction, options = {}) 
                 distanceKm: connectionKind === 'gateway' ? 0 : (Number.isFinite(link.distance) ? link.distance : null),
                 entryAreaId,
                 travelMinutes,
+                travelPosture,
                 cause,
                 purpose,
                 threadStatus: normalizeThreadStatus(operation.thread_status) || 'transformed',

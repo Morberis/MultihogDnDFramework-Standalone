@@ -10,7 +10,9 @@ import {
 import { generateUuid } from '../../multihog/uuid.js';
 
 export const MAX_STORED_ARRIVED_JOURNEYS = 50;
+export const MAX_CHECKED_JOURNEY_IDS = 50;
 export const MAX_OVERLAND_TRAVEL_MINUTES = 525600;
+export const TRAVEL_POSTURES = Object.freeze(['conspicuous', 'normal', 'cautious', 'evasive']);
 const COMPASS_16 = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
 
 function clone(value) {
@@ -54,13 +56,28 @@ export function normalizeJourney(raw) {
     const fromSiteId = String(raw.fromSiteId || '').trim();
     const toSiteId = String(raw.toSiteId || '').trim();
     const entityId = String(raw.entityId || '').trim();
-    const status = raw.status === 'arrived' ? 'arrived' : 'in_transit';
+    const status = raw.status === 'arrived' || raw.status === 'destroyed' ? raw.status : 'in_transit';
     if (!id || !fromSiteId || !toSiteId || !entityId) return null;
     const departedAtMinutes = Number.isFinite(raw.departedAtMinutes) ? Math.floor(raw.departedAtMinutes) : null;
     const travelMinutes = Number.isFinite(raw.travelMinutes) ? Math.floor(raw.travelMinutes) : null;
     const arrivesAtMinutes = Number.isFinite(raw.arrivesAtMinutes) ? Math.floor(raw.arrivesAtMinutes) : null;
     if (departedAtMinutes === null || travelMinutes === null || arrivesAtMinutes === null) return null;
     const entryAreaId = raw.entryAreaId ? String(raw.entryAreaId).trim() : null;
+    const rawPosture = String(raw.travelPosture || '').trim().toLowerCase();
+    const travelPosture = TRAVEL_POSTURES.includes(rawPosture) ? rawPosture : 'normal';
+    const startProgress = Number.isFinite(raw.startProgress)
+        ? Math.max(0, Math.min(0.999, Number(raw.startProgress)))
+        : 0;
+    const checkedJourneyIds = [];
+    if (Array.isArray(raw.checkedJourneyIds)) {
+        const seenChecked = new Set();
+        for (const item of raw.checkedJourneyIds) {
+            const checkedId = String(item || '').trim();
+            if (!checkedId || seenChecked.has(checkedId)) continue;
+            seenChecked.add(checkedId);
+            checkedJourneyIds.push(checkedId);
+        }
+    }
     const handoffRaw = raw.handoff && typeof raw.handoff === 'object' ? raw.handoff : {};
     const sourceThreadIds = Array.isArray(handoffRaw.sourceThreadIds)
         ? handoffRaw.sourceThreadIds.map(item => String(item || '').trim()).filter(Boolean).slice(0, 12)
@@ -87,6 +104,9 @@ export function normalizeJourney(raw) {
         travelMinutes,
         arrivesAtMinutes,
         arrivesAtLabel: String(raw.arrivesAtLabel || '').trim(),
+        travelPosture,
+        startProgress,
+        checkedJourneyIds: checkedJourneyIds.slice(-MAX_CHECKED_JOURNEY_IDS),
         entityId,
         payload,
         handoff: {
@@ -121,7 +141,7 @@ function truncateAtWord(text, maxLen) {
     return `${cut.replace(/[\s,;:.—-]+$/, '')}…`;
 }
 
-function describeCarrierForObservable(carrier, cargo, { fromSiteLabel = '', routeName = '', connectionKind = 'route' } = {}) {
+export function describeCarrierForObservable(carrier, cargo, { fromSiteLabel = '', routeName = '', connectionKind = 'route' } = {}) {
     const count = Number.isInteger(carrier?.count) && carrier.count > 1 ? carrier.count : 0;
     const head = count ? `${count} ${carrier.name}` : String(carrier?.name || 'An arriving group').trim();
     const cargoNames = (Array.isArray(cargo) ? cargo : [])
@@ -183,6 +203,9 @@ export function buildJourneyFromDeparture(departure, {
         travelMinutes: departure.travelMinutes,
         arrivesAtMinutes,
         arrivesAtLabel,
+        travelPosture: departure.travelPosture || 'normal',
+        startProgress: 0,
+        checkedJourneyIds: [],
         entityId: departure.entityId || carrier.entity_id,
         payload: { carrier, cargo },
         handoff: {
@@ -211,10 +234,10 @@ export function appendJourneys(existing, incoming, { maxArrived = MAX_STORED_ARR
         merged.push(next);
     }
     const active = merged.filter(j => j.status === 'in_transit');
-    const arrived = merged.filter(j => j.status === 'arrived');
+    const retired = merged.filter(j => j.status !== 'in_transit');
     const boundedLimit = Math.max(0, Math.floor(Number(maxArrived) || 0));
-    const keptArrived = boundedLimit === 0 ? [] : arrived.slice(-boundedLimit);
-    return [...active, ...keptArrived];
+    const keptRetired = boundedLimit === 0 ? [] : retired.slice(-boundedLimit);
+    return [...active, ...keptRetired];
 }
 
 /**
@@ -261,7 +284,7 @@ export function applyJourneyArrivalToDocument(document, journeyRaw, { currentTim
         return { ok: false, error: 'Invalid journey record.' };
     }
     const arrivalOperationId = `arrive:${journey.id}`;
-    if (journey.status === 'arrived' || !journey.payload?.carrier) {
+    if (journey.status !== 'in_transit' || !journey.payload?.carrier) {
         return {
             ok: true,
             alreadyApplied: true,

@@ -37,7 +37,16 @@ import { EVOLUTION_AUTHORITY_CONTRACT, initialUserPrompt } from '../public/scrip
 import {
     buildHostedGatewaysForSites,
     formatOutgoingRoutesForEvolution,
+    normalizeJourney,
 } from '../public/scripts/extensions/multihog/map-transit-lib.js';
+import {
+    buildRoadsideDocumentForEncounter,
+    findEnRouteCrossings,
+} from '../public/scripts/extensions/multihog/map-enroute-lib.js';
+import {
+    DEFAULT_MAP_ENROUTE_SYSTEM_PROMPT,
+    buildEnRouteUserPrompt,
+} from '../public/scripts/extensions/multihog/map-enroute-prompt.js';
 import { locationRows } from '../src/lorebooks/spatial-world.js';
 import { formatCampaignTime } from '../src/multihog/campaign-time.js';
 
@@ -66,7 +75,7 @@ const { values: args } = parseArgs({
 });
 
 if (args.help) {
-    console.log('Usage: node scripts/test-transit-prompt.js [--suite all|baseline|mechanical|siege|long|tristram|combined] [--case <name>] [--dry-run] [--base-url <url>] [--model <id>] [--compress-threshold <n>] [--retries <n>] [--cot] [--save <path>] [--verbose]');
+    console.log('Usage: node scripts/test-transit-prompt.js [--suite all|baseline|mechanical|siege|long|tristram|combined|enroute] [--case <name>] [--dry-run] [--base-url <url>] [--model <id>] [--compress-threshold <n>] [--retries <n>] [--cot] [--save <path>] [--verbose]');
     process.exit(0);
 }
 
@@ -254,9 +263,10 @@ function createFixture({ barricaded = false, partyLocation = 'Cindermouth March'
         mutationId,
         options: { siteIds },
     });
-    const runWith = dispatchFn => new GenerationCoordinator(state, {
+    const runWith = (dispatchFn, { testHooks = {} } = {}) => new GenerationCoordinator(state, {
         chats, lore, directories,
         readSecret: () => 'dyno-secret',
+        testHooks,
         provider: { async *dispatch(req) { yield* dispatchFn(req); } },
     }).waitForIdle();
     const refreshChat = () => { chat = chats.getChat(chat.chatId); };
@@ -1045,9 +1055,10 @@ function createTristramFixture({ barricaded = false, partyLocation = 'Weald Road
         mutationId,
         options: { siteIds },
     });
-    const runWith = dispatchFn => new GenerationCoordinator(state, {
+    const runWith = (dispatchFn, { testHooks = {} } = {}) => new GenerationCoordinator(state, {
         chats, lore, directories,
         readSecret: () => 'dyno-secret',
+        testHooks,
         provider: { async *dispatch(req) { yield* dispatchFn(req); } },
     }).waitForIdle();
     const cleanup = () => { close(); fs.rmSync(root, { recursive: true, force: true }); };
@@ -1540,9 +1551,10 @@ function createCombinedFixture({ partyLocation = 'Weald March', startMinutes = 8
         mutationId,
         options: { siteIds },
     });
-    const runWith = dispatchFn => new GenerationCoordinator(state, {
+    const runWith = (dispatchFn, { testHooks = {} } = {}) => new GenerationCoordinator(state, {
         chats, lore, directories,
         readSecret: () => 'dyno-secret',
+        testHooks,
         provider: { async *dispatch(req) { yield* dispatchFn(req); } },
     }).waitForIdle();
     const cleanup = () => { close(); fs.rmSync(root, { recursive: true, force: true }); };
@@ -1683,6 +1695,8 @@ async function runCombinedArcCase(endpoint) {
                 prunedAssets: stages.reduce((sum, s) => sum + (s.prunedAssets || 0), 0),
                 totalClashes: stages.reduce((sum, s) => sum + (s.clashCount || 0), 0),
                 totalClashAdjustments: stages.reduce((sum, s) => sum + (s.clashAdjustments?.length || 0), 0),
+                totalEnRouteChecks: stages.reduce((sum, s) => sum + (s.encounters?.length || 0), 0),
+                totalEnRouteMeetings: stages.reduce((sum, s) => sum + (s.encounters?.filter(e => e.status === 'met').length || 0), 0),
                 roadStrongholdToTown: allJourneys.filter(j => j.connectionKind === 'route' && j.fromSiteId === fx.strongholdId && j.toSiteId === fx.townId).length,
                 roadTownToStronghold: allJourneys.filter(j => j.connectionKind === 'route' && j.fromSiteId === fx.townId && j.toSiteId === fx.strongholdId).length,
                 gwUp: allJourneys.filter(j => j.connectionKind === 'gateway' && j.fromSiteId === fx.undercroftId && j.toSiteId === fx.townId).length,
@@ -1707,11 +1721,13 @@ async function runCombinedArcCase(endpoint) {
             const evoJob = Array.isArray(run?.jobs) ? run.jobs.find(j => j.kind === 'map-evolution') : null;
             const siteOut = evoJob?.output?.sites?.find(item => item.entryId === siteId) || {};
             const clashAdjustments = Array.isArray(siteOut.clashAdjustments) ? siteOut.clashAdjustments : [];
+            const encounters = Array.isArray(evoJob?.output?.encounters) ? evoJob.output.encounters : [];
             const summary = {
                 ...summarizeStage(stageName, run, trace),
                 compactedAssets: siteOut.compactedAssets || 0,
                 prunedAssets: siteOut.prunedAssets || 0,
                 clashAdjustments,
+                encounters,
             };
             stages.push(summary);
             const sDoc = fx.lore.getMap(fx.strongholdId).document;
@@ -1728,7 +1744,11 @@ async function runCombinedArcCase(endpoint) {
             const clashTag = summary.clashCount > 0
                 ? `, clashes=${summary.clashCount}${clashAdjustments.length ? `/adj=${clashAdjustments.length}` : ''}`
                 : '';
-            console.log(`  [${name}] ${stageName} @ ${formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes)} -> ${summary.runStatus} (att=${summary.attempts}, first=${summary.firstShot}, pTok=${firstEntry?.promptTokens ?? '?'}, cmp=${summary.compressionCalls}/+${summary.compactedAssets}d/-${summary.prunedAssets}p${clashTag}, gob=${pop.goblins.total}[s:${pop.goblins.stronghold},t:${pop.goblins.town},tr:${pop.goblins.inTransit}], und=${pop.undead.total}[u:${pop.undead.undercroft},t:${pop.undead.town}], hum=${pop.humans.total}[t:${pop.humans.town},u:${pop.humans.undercroft},s:${pop.humans.stronghold},tr:${pop.humans.inTransit}]${crit}, road=${rST}/${rTS}, gw=${gwU}u/${gwD}d, ${summary.latencyMs}ms)`);
+            const encMet = encounters.filter(e => e.status === 'met');
+            const encTag = encounters.length > 0
+                ? `, enc=${encMet.length}/${encounters.length}${encMet.length ? `[${encMet.map(e => e.outcome).join(',')}]` : ''}`
+                : '';
+            console.log(`  [${name}] ${stageName} @ ${formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes)} -> ${summary.runStatus} (att=${summary.attempts}, first=${summary.firstShot}, pTok=${firstEntry?.promptTokens ?? '?'}, cmp=${summary.compressionCalls}/+${summary.compactedAssets}d/-${summary.prunedAssets}p${clashTag}${encTag}, gob=${pop.goblins.total}[s:${pop.goblins.stronghold},t:${pop.goblins.town},tr:${pop.goblins.inTransit}], und=${pop.undead.total}[u:${pop.undead.undercroft},t:${pop.undead.town}], hum=${pop.humans.total}[t:${pop.humans.town},u:${pop.humans.undercroft},s:${pop.humans.stronghold},tr:${pop.humans.inTransit}]${crit}, road=${rST}/${rTS}, gw=${gwU}u/${gwD}d, ${summary.latencyMs}ms)`);
             return summary;
         };
 
@@ -1796,12 +1816,226 @@ async function runCombinedArcCase(endpoint) {
     }
 }
 
+function buildEnRouteScenarioJourneys(fx, scenarioName) {
+    const start = 8 * 60;
+    const arrive = 11 * 60;
+    const mk = ({ id, from, to, entryAreaId, posture, carrier, cargo = [], observable, actorIntent }) => normalizeJourney({
+        id,
+        status: 'in_transit',
+        departureOperationId: `dep-${id}`,
+        fromSiteId: from,
+        toSiteId: to,
+        connectionKind: 'route',
+        routeId: fx.routeId,
+        distanceKm: 18,
+        entryAreaId,
+        departedAtMinutes: start,
+        departedAtLabel: formatCampaignTime(fx.state.database, fx.chat.chatId, start),
+        travelMinutes: arrive - start,
+        arrivesAtMinutes: arrive,
+        arrivesAtLabel: formatCampaignTime(fx.state.database, fx.chat.chatId, arrive),
+        travelPosture: posture,
+        startProgress: 0,
+        checkedJourneyIds: [],
+        entityId: carrier.entity_id,
+        payload: { carrier, cargo },
+        handoff: { observable, actorIntent, sourceThreadIds: [] },
+    });
+    if (scenarioName === 'enroute_hostile_clash') {
+        return [
+            mk({
+                id: 'j-raiders',
+                from: fx.strongholdId, to: fx.villageId, entryAreaId: 'north-gate-approach', posture: 'conspicuous',
+                carrier: {
+                    id: 'raider-band', entity_id: 'ent-dyno-raiders', kind: 'GROUP', name: 'Goblin raiders',
+                    location: 'stronghold-gate', state: 'ACTIVE', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION',
+                    count: 8, faction: 'Goblin Stronghold', behavior: 'Aggressive raiding party',
+                    detail: 'Armed with notched spears and torches, loudly marching south to pillage Millbrook granary.',
+                },
+                observable: '8 Goblin raiders left Goblin Stronghold via The North Road.',
+                actorIntent: 'Raid Millbrook granary and haul grain back north.',
+            }),
+            mk({
+                id: 'j-outriders',
+                from: fx.villageId, to: fx.strongholdId, entryAreaId: 'stronghold-gate', posture: 'normal',
+                carrier: {
+                    id: 'mounted-outriders', entity_id: 'ent-dyno-outriders', kind: 'GROUP', name: 'Mounted outriders',
+                    location: 'north-gate-approach', state: 'ALERT', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION',
+                    count: 4, faction: 'Millbrook Village', behavior: 'Disciplined patrol intercepting goblin threats',
+                    detail: 'Armored militia riders carrying spears and lanterns, ordered to stop goblin raiders from reaching Millbrook.',
+                },
+                observable: '4 Mounted outriders left Millbrook Village via The North Road.',
+                actorIntent: 'Intercept and drive back any goblin warband marching on Millbrook.',
+            }),
+        ];
+    }
+    if (scenarioName === 'enroute_friendly_parley') {
+        return [
+            mk({
+                id: 'j-outriders',
+                from: fx.strongholdId, to: fx.villageId, entryAreaId: 'north-gate-approach', posture: 'normal',
+                carrier: {
+                    id: 'returning-outriders', entity_id: 'ent-dyno-ret-outriders', kind: 'GROUP', name: 'Mounted outriders',
+                    location: 'stronghold-gate', state: 'ALERT', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION',
+                    count: 4, faction: 'Millbrook Village', behavior: 'Scout patrol returning with urgent warning',
+                    detail: 'Exhausted riders from Millbrook carrying news that a larger goblin band is gathering to strike at dusk.',
+                },
+                observable: '4 Mounted outriders rode south along The North Road.',
+                actorIntent: 'Warn the Millbrook garrison of the gathering goblin threat before dusk.',
+            }),
+            mk({
+                id: 'j-guards',
+                from: fx.villageId, to: fx.strongholdId, entryAreaId: 'stronghold-gate', posture: 'normal',
+                carrier: {
+                    id: 'millbrook-guards', entity_id: 'ent-dyno-guards', kind: 'GROUP', name: 'Millbrook watch patrol',
+                    location: 'north-gate-approach', state: 'ACTIVE', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION',
+                    count: 6, faction: 'Millbrook Village', behavior: 'Allied village foot patrol',
+                    detail: 'Six spear-and-lantern watchmen marching north on routine road sweep.',
+                },
+                observable: '6 Millbrook watch patrol marched north along The North Road.',
+                actorIntent: 'Sweep the road and link up with the outriders.',
+            }),
+        ];
+    }
+    // enroute_evasive_pass
+    return [
+        mk({
+            id: 'j-smuggler',
+            from: fx.villageId, to: fx.strongholdId, entryAreaId: 'stronghold-gate', posture: 'evasive',
+            carrier: {
+                id: 'smuggler-courier', entity_id: 'ent-dyno-smuggler', kind: 'CREATURE', name: 'Tavin the courier',
+                location: 'north-gate-approach', state: 'ACTIVE', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION',
+                behavior: 'Cautious loner avoiding attention',
+                detail: 'Cloaked smuggler keeping off the packed track in the ditch brush, wanting no witnesses or trouble.',
+            },
+            cargo: [{
+                id: 'wax-parcel', entity_id: 'ent-dyno-parcel', kind: 'OBJECT', name: 'Wax-sealed parcel',
+                location: 'smuggler-courier', state: 'INTACT', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION',
+                detail: 'Small oilskin bundle of unmarked letters.',
+            }],
+            observable: 'Tavin the courier left Millbrook carrying Wax-sealed parcel.',
+            actorIntent: 'Slip past everyone unseen and deliver the parcel quietly.',
+        }),
+        mk({
+            id: 'j-drovers',
+            from: fx.strongholdId, to: fx.villageId, entryAreaId: 'north-gate-approach', posture: 'cautious',
+            carrier: {
+                id: 'salt-drovers', entity_id: 'ent-dyno-drovers', kind: 'GROUP', name: 'Merchant drovers',
+                location: 'stronghold-gate', state: 'ACTIVE', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION',
+                count: 3, behavior: 'Wary travelers keeping to the road',
+                detail: 'Unarmed teamsters hurrying south to reach Millbrook market before dark; uninterested in chasing shadows.',
+            },
+            observable: '3 Merchant drovers headed south along The North Road.',
+            actorIntent: 'Reach Millbrook safely before nightfall with their cart.',
+        }),
+    ];
+}
+
+async function runEnRouteMechanical() {
+    const fx = createFixture({ barricaded: false, startMinutes: 8 * 60 });
+    try {
+        fx.setField('map', 'mapEvolutionJourneys', buildEnRouteScenarioJourneys(fx, 'enroute_friendly_parley'));
+        fx.setTime(10 * 60, 'enroute-mech-mid');
+        let llmCalls = 0;
+        const q1 = fx.queueSites([fx.villageId], 'enroute-mech-1');
+        await fx.runWith(async function* () {
+            llmCalls++;
+            yield { type: 'delta', text: JSON.stringify({ noop: true }) };
+        }, { testHooks: { rollEnRouteDie: () => 99 } });
+        const run1 = fx.state.getGenerationRun(q1.runId);
+        const enc1 = run1.jobs.find(j => j.kind === 'map-evolution')?.output?.encounters || [];
+        assert(enc1.length === 1 && enc1[0].status === 'missed', 'Expected single missed en-route encounter check.');
+        assert(llmCalls === 1, 'Expected no encounter LLM call on missed roll.');
+
+        // Advance past crossing with forced low roll: pair must NOT reroll.
+        fx.setTime(10 * 60 + 30, 'enroute-mech-mid-2');
+        llmCalls = 0;
+        const q2 = fx.queueSites([fx.villageId], 'enroute-mech-2');
+        await fx.runWith(async function* () {
+            llmCalls++;
+            yield { type: 'delta', text: JSON.stringify({ noop: true }) };
+        }, { testHooks: { rollEnRouteDie: () => 1 } });
+        const run2 = fx.state.getGenerationRun(q2.runId);
+        const enc2 = run2.jobs.find(j => j.kind === 'map-evolution')?.output?.encounters || [];
+        assert(enc2.length === 0, 'Expected checked pair never to reroll.');
+        assert(llmCalls === 1, 'Expected only site evolution LLM call on replay.');
+        return { name: 'enroute_mechanical', suite: 'mechanical', passed: true, missedRoll: enc1[0].roll, replayedChecks: enc2.length };
+    } finally {
+        fx.cleanup();
+    }
+}
+
+async function runEnRouteLiveCase(caseName, endpoint) {
+    const fx = createFixture({ barricaded: false, startMinutes: 8 * 60 });
+    try {
+        const journeys = buildEnRouteScenarioJourneys(fx, caseName);
+        fx.setField('map', 'mapEvolutionJourneys', journeys);
+        const routes = fx.lore.getScopeState(fx.chat.chatId).value.spatial.routes;
+        const siteLabels = { [fx.strongholdId]: 'Goblin Stronghold', [fx.villageId]: 'Millbrook Village' };
+        if (args['dry-run']) {
+            const [crossing] = findEnRouteCrossings(journeys, routes, 11 * 60);
+            const roadside = buildRoadsideDocumentForEncounter(crossing, { siteLabels });
+            const atLabel = formatCampaignTime(fx.state.database, fx.chat.chatId, crossing.atMinutes);
+            const userPrompt = buildEnRouteUserPrompt({ crossing, roadside, siteLabels, atLabel });
+            return {
+                name: caseName,
+                suite: 'enroute',
+                dryRun: true,
+                chancePct: crossing.chancePct,
+                distanceFromStartKm: crossing.distanceFromStartKm,
+                systemChars: DEFAULT_MAP_ENROUTE_SYSTEM_PROMPT.length,
+                userChars: userPrompt.length,
+                ...(args.verbose ? { userPrompt } : {}),
+            };
+        }
+        fx.setTime(10 * 60, `${caseName}-mid`);
+        const trace = [];
+        const stageRef = { current: caseName };
+        const live = makeLiveProvider(endpoint, trace, stageRef);
+        const q = fx.queueSites([fx.villageId], `${caseName}-q`);
+        const startedAt = Date.now();
+        await fx.runWith(live, { testHooks: { rollEnRouteDie: () => 1 } });
+        const latencyMs = Date.now() - startedAt;
+        const run = fx.state.getGenerationRun(q.runId);
+        const evoJob = run.jobs.find(j => j.kind === 'map-evolution');
+        const enc = evoJob?.output?.encounters?.[0] || null;
+        const diceLeak = enc ? /\b(?:2d6|d20|ResolveClash|ratio_mod|net_mod)\b/i.test(`${enc.summary || ''} ${JSON.stringify(enc.partyA || {})} ${JSON.stringify(enc.partyB || {})}`) : false;
+        const firstShot = trace.filter(e => !e.toolCalls?.length && e.wasCorrectionRetry).length === 0;
+        const usedClash = Array.isArray(enc?.clashes) && enc.clashes.length > 0;
+        console.log(`  [${caseName}] outcome=${enc?.outcome ?? 'NONE'} clashes=${enc?.clashes?.length ?? 0} firstShot=${firstShot} diceLeak=${diceLeak} ${latencyMs}ms — "${enc?.summary || ''}"`);
+        return {
+            name: caseName,
+            suite: 'enroute',
+            runStatus: run?.status || 'unknown',
+            firstShot,
+            latencyMs,
+            outcome: enc?.outcome || null,
+            summary: enc?.summary || null,
+            chancePct: enc?.chancePct ?? null,
+            usedClash,
+            clashes: enc?.clashes || [],
+            clashAdjustments: enc?.clashAdjustments || [],
+            partyA: enc?.partyA || null,
+            partyB: enc?.partyB || null,
+            cargoTransfers: enc?.cargoTransfers || [],
+            diceLeak,
+            trace,
+        };
+    } finally {
+        fx.cleanup();
+    }
+}
+
 const REGISTRY = [
     { name: 'baseline_legacy_left', suite: 'baseline', run: runBaseline },
     { name: 'roundtrip_short_steps', suite: 'mechanical', run: runRoundtripShortSteps },
     { name: 'long_advance_equivalence', suite: 'mechanical', run: runLongAdvanceEquivalence },
     { name: 'adversarial_invariants', suite: 'mechanical', run: runAdversarialInvariants },
     { name: 'gateway_mechanical', suite: 'mechanical', run: runGatewayMechanical },
+    { name: 'enroute_mechanical', suite: 'mechanical', run: runEnRouteMechanical },
+    { name: 'enroute_hostile_clash', suite: 'enroute', run: ep => runEnRouteLiveCase('enroute_hostile_clash', ep) },
+    { name: 'enroute_friendly_parley', suite: 'enroute', run: ep => runEnRouteLiveCase('enroute_friendly_parley', ep) },
+    { name: 'enroute_evasive_pass', suite: 'enroute', run: ep => runEnRouteLiveCase('enroute_evasive_pass', ep) },
     { name: 'siege_from_approach_open', suite: 'siege', run: ep => runSiegeCase('siege_from_approach_open', { barricaded: false, startAtApproach: true }, ep) },
     { name: 'siege_from_approach_barricaded', suite: 'siege', run: ep => runSiegeCase('siege_from_approach_barricaded', { barricaded: true, startAtApproach: true }, ep) },
     { name: 'siege_from_stronghold_open', suite: 'siege', run: ep => runSiegeCase('siege_from_stronghold_open', { barricaded: false }, ep) },
@@ -1823,11 +2057,11 @@ if (!selected.length) {
     process.exit(1);
 }
 
-const needsLive = !args['dry-run'] && selected.some(entry => entry.suite === 'siege' || entry.suite === 'long' || entry.suite === 'tristram' || entry.suite === 'combined');
+const needsLive = !args['dry-run'] && selected.some(entry => entry.suite === 'siege' || entry.suite === 'long' || entry.suite === 'tristram' || entry.suite === 'combined' || entry.suite === 'enroute');
 const endpoint = needsLive ? await discoverEndpoint() : null;
 const results = [];
 for (const entry of selected) {
-    if (args['dry-run'] && entry.suite !== 'siege' && entry.suite !== 'long' && entry.suite !== 'tristram' && entry.suite !== 'combined') {
+    if (args['dry-run'] && entry.suite !== 'siege' && entry.suite !== 'long' && entry.suite !== 'tristram' && entry.suite !== 'combined' && entry.suite !== 'enroute') {
         const fx = createFixture({ barricaded: true });
         try {
             const preview = buildDryRunPrompt(fx, fx.strongholdId);
@@ -1839,7 +2073,7 @@ for (const entry of selected) {
     }
     const result = await entry.run(endpoint);
     results.push(result);
-    if ((result.suite === 'siege' || result.suite === 'long' || result.suite === 'tristram' || result.suite === 'combined') && !result.dryRun) {
+    if ((result.suite === 'siege' || result.suite === 'long' || result.suite === 'tristram' || result.suite === 'combined' || result.suite === 'enroute') && !result.dryRun) {
         const { trace: _trace, narratorSnapshot: _snap, villageThreads: _threads, strongholdSnapshot: _sSnap, villageSnapshot: _vSnap, townSnapshot: _tSnap, undercroftSnapshot: _uSnap, hamletSnapshot: _hSnap, ...compact } = result;
         void _trace; void _snap; void _threads; void _sSnap; void _vSnap; void _tSnap; void _uSnap; void _hSnap;
         console.log(JSON.stringify(compact));
