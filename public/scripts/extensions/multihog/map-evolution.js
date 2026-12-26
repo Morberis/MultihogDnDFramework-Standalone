@@ -3,8 +3,7 @@ import { readStateComponent } from './src/state/sqlite-state-store.js';
 import { getChatIdentity, getChatViewSignal } from '../../chat-state-client.js';
 import { submitEvolutionTask, stopEvolutionTask } from '../../chat-submission-service.js';
 import { isLocationMappingEnabled } from './src/state/section-enabled.js';
-import { evolutionSiteId } from './map-evolution-lib.js';
-import { annotateEvolutionSitePresence } from './map-evolution-lib.js';
+import { annotateEvolutionSitePresence, evolutionSiteId, filterSitesByIds, normalizeEvolutionTickScope } from './map-evolution-lib.js';
 import { normalizeMapSiteKind, pickActiveSiteForLocation } from './dungeon-reality.js';
 import { readCampaignMaps } from '../../multihog/campaign-lore-views.js';
 
@@ -60,10 +59,20 @@ export async function runMapEvolutionPass({ trigger = 'manual', isManual = false
         if (stopSignal?.aborted) return { ok: false, skipped: 'stopped' };
         const sites = loaded?.sites || [];
         const active = pickActiveSiteForLocation(sites, loaded?.currentLocation || '');
-        const ids = Array.isArray(siteIds) ? siteIds : active ? [active.entryId] : [];
+        let ids = siteIds;
+        if (!Array.isArray(ids)) {
+            const scheduler = readStateComponent('scheduler', {
+                chatId: identity.chatId,
+                fields: ['mapEvolutionTickScope', 'mapEvolutionSelectedSiteIds'],
+            }).value || {};
+            const scope = normalizeEvolutionTickScope(scheduler.mapEvolutionTickScope);
+            if (scope === 'active') ids = active ? [active.entryId] : [];
+            else if (scope === 'selected') ids = filterSitesByIds(sites, scheduler.mapEvolutionSelectedSiteIds).map(site => site.entryId);
+            else ids = sites.map(site => site.entryId);
+        }
         const selected = ids.map(id => sites.find(site => site.entryId === id));
         if (!selected.length || selected.some(site => !site?.entryId)) return { ok: false, code: 'MAP_SITE_REQUIRED',
-            error: 'Select an existing mapped site in this campaign.' };
+            error: !sites.length ? 'This campaign has no mapped sites.' : 'Select an existing mapped site in this campaign.' };
         const result = await submitEvolutionTask({ siteIds: [...new Set(selected.map(site => site.entryId))],
             instruction: String(directInstruction || ''), lookback, advanceMinutes, historyGroupId }, { stopSignal });
         if (result.detached) return { ...result, ok: false, skipped: 'detached' };

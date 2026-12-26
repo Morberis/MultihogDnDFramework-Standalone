@@ -5,8 +5,9 @@ const mocks = vi.hoisted(() => ({
     load: vi.fn(),
     submit: vi.fn(),
     controller: new AbortController(),
+    readComponent: vi.fn(() => ({ value: {} })),
 }));
-vi.mock('../src/state/sqlite-state-store.js', () => ({ readStateComponent: () => ({ value: {} }) }));
+vi.mock('../src/state/sqlite-state-store.js', () => ({ readStateComponent: mocks.readComponent }));
 vi.mock('../../../chat-state-client.js', () => ({
     getChatIdentity: () => mocks.identity,
     getChatViewSignal: () => mocks.controller.signal,
@@ -18,7 +19,13 @@ vi.mock('../src/state/section-enabled.js', () => ({ isLocationMappingEnabled: ()
 import { listMappedEvolutionSites, loadMappedEvolutionSite, runMapEvolutionPass } from '../map-evolution.js';
 
 describe('Evolution picker startup', () => {
-    beforeEach(() => { mocks.load.mockReset(); mocks.identity = { state: 'loading' }; mocks.controller = new AbortController(); });
+    beforeEach(() => {
+        mocks.load.mockReset();
+        mocks.submit.mockReset();
+        mocks.readComponent.mockReset().mockReturnValue({ value: {} });
+        mocks.identity = { state: 'loading' };
+        mocks.controller = new AbortController();
+    });
 
     it.each(['loading', 'failed', 'idle'])('does not query a lore scope while chat state is %s', async state => {
         mocks.identity = { state };
@@ -75,5 +82,31 @@ describe('Evolution picker startup', () => {
         load.resolve({ sites: [{ siteRoot: 'Old Ward', entryId: 'LOC:1', document: {} }] });
         expect(await pass).toMatchObject({ ok: false, skipped: 'stopped' });
         expect(mocks.submit).not.toHaveBeenCalled();
+    });
+
+    it('uses the configured tick scope when Evolve Now omits explicit siteIds', async () => {
+        mocks.identity = { state: 'loaded', chatId: 'A' };
+        mocks.submit.mockResolvedValue({ status: 'finalized', jobResults: [] });
+        mocks.load.mockResolvedValue({
+            currentLocation: 'The Watch-Tower > Lock-Room',
+            sites: [
+                { entryId: 'LOC:1', siteRoot: 'River Cities', document: {} },
+                { entryId: 'LOC:2', siteRoot: 'Haskhold', document: {} },
+            ],
+        });
+
+        mocks.readComponent.mockImplementation(component => component === 'scheduler'
+            ? { value: { mapEvolutionTickScope: 'all' } } : { value: {} });
+        expect((await runMapEvolutionPass({ isManual: true })).ok).toBe(true);
+        expect(mocks.submit).toHaveBeenLastCalledWith(expect.objectContaining({ siteIds: ['LOC:1', 'LOC:2'] }), { stopSignal: undefined });
+
+        mocks.readComponent.mockImplementation(component => component === 'scheduler'
+            ? { value: { mapEvolutionTickScope: 'selected', mapEvolutionSelectedSiteIds: ['LOC:2'] } } : { value: {} });
+        expect((await runMapEvolutionPass({ isManual: true })).ok).toBe(true);
+        expect(mocks.submit).toHaveBeenLastCalledWith(expect.objectContaining({ siteIds: ['LOC:2'] }), { stopSignal: undefined });
+
+        mocks.readComponent.mockImplementation(component => component === 'scheduler'
+            ? { value: { mapEvolutionTickScope: 'active' } } : { value: {} });
+        expect(await runMapEvolutionPass({ isManual: true })).toMatchObject({ ok: false, code: 'MAP_SITE_REQUIRED' });
     });
 });
