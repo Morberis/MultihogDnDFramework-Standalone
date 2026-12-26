@@ -15208,3 +15208,19 @@ html.rt-cyoa-active #send_textarea::placeholder {
 }
 .mh-world details { margin:12px 0; }
 .mh-world summary { cursor:pointer; }
+
+.rt-world-import-estimate {
+    font-size: 0.85em;
+    line-height: 1.4;
+    margin: 6px 0;
+    padding: 6px 9px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.04);
+}
+
+.rt-world-import-estimate-warn {
+    background: rgba(235, 175, 50, 0.16);
+    border-color: rgba(235, 175, 50, 0.45);
+    color: #ffd98a;
+}

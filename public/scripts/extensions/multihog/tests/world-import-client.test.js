@@ -6,7 +6,7 @@ vi.mock('../../../multihog/image-file.js', () => ({ fileToDataUrl: vi.fn() }));
 vi.mock('../../../multihog/lore-catalog.js', () => ({ readCampaignLoreCatalog: vi.fn() }));
 vi.mock('../../../multihog/visual-reference-editor.js', () => ({ createVisualReferenceEditor: vi.fn() }));
 
-import { createWorldImportControls, readWorldFiles } from '../../../multihog/world-import-client.js';
+import { createWorldImportControls, readWorldFiles, WORLD_IMPORT_LARGE_CHUNK_WARNING } from '../../../multihog/world-import-client.js';
 import { WORLD_IMPORT_BOOK_LIMIT, WORLD_IMPORT_SOURCE_LIMIT } from '../../../multihog/world-import-limits.js';
 
 function makeWorldInfoFile(name, entries) {
@@ -35,12 +35,19 @@ function makeCardFile(name, cardName) {
 
 function makeElement(initial = {}) {
     const listeners = new Map();
+    const classes = new Set();
     return {
         style: {},
         disabled: false,
+        hidden: false,
         value: '',
         textContent: '',
         files: [],
+        classList: {
+            add: cls => classes.add(cls),
+            remove: cls => classes.delete(cls),
+            contains: cls => classes.has(cls),
+        },
         ...initial,
         addEventListener(type, fn) {
             if (!listeners.has(type)) listeners.set(type, []);
@@ -60,6 +67,7 @@ function makeControlsRoot() {
     const sourceLabel = makeElement();
     const chunkTokens = makeElement({ value: '4000', valueAsNumber: 4000 });
     const instructions = makeElement();
+    const estimate = makeElement({ hidden: true });
     const status = makeElement();
     const selectors = new Map([
         ['[data-browse]', browse],
@@ -69,10 +77,11 @@ function makeControlsRoot() {
         ['[data-source-label]', sourceLabel],
         ['[data-chunk-tokens]', chunkTokens],
         ['[data-instructions]', instructions],
+        ['[data-estimate]', estimate],
         ['[data-status]', status],
     ]);
     return {
-        elements: { browse, clearBtn, file, source, sourceLabel, chunkTokens, instructions, status },
+        elements: { browse, clearBtn, file, source, sourceLabel, chunkTokens, instructions, estimate, status },
         root: {
             innerHTML: '',
             querySelector: selector => selectors.get(selector) || null,
@@ -149,5 +158,38 @@ describe('world import additive file selection', () => {
         controls.clear();
         expect(controls.getValue().worldBooks).toBeNull();
         expect(elements.browse.textContent).toBe('Choose files');
+    });
+
+    it('displays a live sequential LLM pass estimate and warns for large imports', async () => {
+        const { root, elements } = makeControlsRoot();
+        const controls = createWorldImportControls(root);
+
+        expect(elements.estimate.hidden).toBe(true);
+        expect(elements.estimate.textContent).toBe('');
+
+        elements.source.value = 'A compact tavern setting.';
+        await elements.source.dispatch('input');
+        expect(elements.estimate.hidden).toBe(false);
+        expect(elements.estimate.textContent).toContain('~1 sequential Lorebook Agent LLM pass');
+        expect(elements.estimate.classList.contains('rt-world-import-estimate-warn')).toBe(false);
+
+        const largeEntry = 'L'.repeat(200 * 1024);
+        elements.file.files = [makeWorldInfoFile('huge.json', [largeEntry])];
+        await elements.file.dispatch('change');
+        expect(WORLD_IMPORT_LARGE_CHUNK_WARNING).toBe(12);
+        expect(elements.estimate.hidden).toBe(false);
+        expect(elements.estimate.classList.contains('rt-world-import-estimate-warn')).toBe(true);
+        expect(elements.estimate.textContent).toContain('native SillyTavern World Info');
+
+        elements.chunkTokens.value = '16000';
+        elements.chunkTokens.valueAsNumber = 16000;
+        await elements.chunkTokens.dispatch('input');
+        expect(elements.estimate.classList.contains('rt-world-import-estimate-warn')).toBe(false);
+        expect(elements.estimate.textContent).toContain((16000).toLocaleString());
+
+        controls.clear();
+        expect(elements.estimate.hidden).toBe(true);
+        expect(elements.estimate.textContent).toBe('');
+        expect(elements.estimate.classList.contains('rt-world-import-estimate-warn')).toBe(false);
     });
 });

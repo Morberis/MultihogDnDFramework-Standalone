@@ -15,6 +15,7 @@ import {
 const TITLE = 'Expand World';
 const FILE_LIMIT = 8 * 1024 * 1024;
 const MAX_CHUNK_CHARACTERS = 64 * 1024;
+export const WORLD_IMPORT_LARGE_CHUNK_WARNING = 12;
 const encoder = new TextEncoder();
 
 function measureBookBytes(book) {
@@ -146,7 +147,8 @@ export function createWorldImportControls(root, {
             <input type="number" class="text_pole" data-chunk-tokens min="${WORLD_IMPORT_MIN_CHUNK_TOKENS}" max="${WORLD_IMPORT_MAX_CHUNK_TOKENS}"
                 step="1" value="${WORLD_IMPORT_DEFAULT_CHUNK_TOKENS}" style="width:10ch">
         </label>
-        ${showNote ? '<p>Books are processed one at a time. Each completed chunk is saved as it finishes.</p>' : ''}
+        ${showNote ? '<p>Each chunk runs as a sequential Lorebook Agent LLM pass and saves as it finishes. For large static SillyTavern lorebooks, leaving them attached as native World Info avoids import time and token cost.</p>' : ''}
+        <p class="rt-world-import-estimate" data-estimate hidden></p>
         <p data-status role="status"></p>`;
 
     const browse = /** @type {HTMLButtonElement} */ (root.querySelector('[data-browse]'));
@@ -156,6 +158,7 @@ export function createWorldImportControls(root, {
     const sourceLabel = /** @type {HTMLElement} */ (root.querySelector('[data-source-label]'));
     const chunkTokens = /** @type {HTMLInputElement} */ (root.querySelector('[data-chunk-tokens]'));
     const instructions = /** @type {HTMLTextAreaElement} */ (root.querySelector('[data-instructions]'));
+    const estimate = /** @type {HTMLElement|null} */ (root.querySelector('[data-estimate]'));
     const status = /** @type {HTMLElement} */ (root.querySelector('[data-status]'));
 
     let artwork = null;
@@ -174,11 +177,40 @@ export function createWorldImportControls(root, {
 
     const hasSource = () => Boolean(worldBooks?.length || source.value.trim());
 
+    const syncEstimate = () => {
+        if (!estimate) return;
+        const value = getValue();
+        const { chunks } = estimateWorldImportChunks(value);
+        if (!chunks) {
+            estimate.hidden = true;
+            estimate.textContent = '';
+            estimate.classList?.remove('rt-world-import-estimate-warn');
+            return;
+        }
+        const ceiling = Math.max(
+            WORLD_IMPORT_MIN_CHUNK_TOKENS,
+            Math.min(WORLD_IMPORT_MAX_CHUNK_TOKENS, Number(value.chunkTokens) || WORLD_IMPORT_DEFAULT_CHUNK_TOKENS),
+        );
+        const passWord = chunks === 1 ? 'pass' : 'passes';
+        const base = `Estimated work: ~${chunks} sequential Lorebook Agent LLM ${passWord} (up to ${ceiling.toLocaleString()} source tokens/chunk).`;
+        estimate.hidden = false;
+        if (chunks >= WORLD_IMPORT_LARGE_CHUNK_WARNING) {
+            estimate.classList?.add('rt-world-import-estimate-warn');
+            estimate.textContent = `${base} Large imports take significant time and tokens because the Lorebook Agent reads the growing campaign index on every chunk. Consider raising "Source tokens per chunk", importing smaller batches, or keeping static reference books as native SillyTavern World Info.`;
+        } else {
+            estimate.classList?.remove('rt-world-import-estimate-warn');
+            estimate.textContent = base;
+        }
+    };
+
     const syncVisibility = () => {
         sourceLabel.style.display = worldBooks ? 'none' : '';
         clearBtn.style.display = (worldBooks || artwork || source.value.trim()) ? '' : 'none';
         browse.textContent = worldBooks?.length ? 'Add files' : 'Choose files';
+        syncEstimate();
     };
+
+    syncVisibility();
 
     const emitChange = () => {
         syncVisibility();

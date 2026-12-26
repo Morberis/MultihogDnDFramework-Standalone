@@ -1228,3 +1228,17 @@ body.rt-theme-light-active .rt-story-levelup-ok:focus-visible {
     background: rgba(217, 165, 32, 0.28);
     border-color: rgba(161, 98, 7, 0.78);
 }
+
+body.rt-theme-light-active .rt-world-import-estimate,
+.rpg-tracker-panel.rt-theme-light .rt-world-import-estimate {
+    border-color: rgba(15, 17, 21, 0.14);
+    background: rgba(15, 17, 21, 0.04);
+    color: #253244;
+}
+
+body.rt-theme-light-active .rt-world-import-estimate-warn,
+.rpg-tracker-panel.rt-theme-light .rt-world-import-estimate-warn {
+    background: rgba(217, 148, 12, 0.14);
+    border-color: rgba(180, 120, 10, 0.45);
+    color: #6e4400;
+}

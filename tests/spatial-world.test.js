@@ -604,3 +604,29 @@ test('spatialScene surfaces known routes to known-only sites, resolves occupied 
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('applyGeography reports specific diagnostics for invalid route endpoints, name, and knowledge', () => {
+    const withLocality = [...locations.slice(0, 3), { id: 'LOC:6', tier: 'T3', parentId: 'LOC:2', label: 'East Gate' }];
+    const base = applyGeography(emptyWorld(), {
+        territories: [{ id: 'LOC:1', radius: 40, unit: 'km', state: 'visited' }],
+        sites: [
+            { id: 'LOC:2', placement: { relativeTo: 'LOC:1', bearing: 'W', distance: 5, unit: 'km' }, state: 'visited' },
+            { id: 'LOC:3', placement: { relativeTo: 'LOC:1', bearing: 'E', distance: 5, unit: 'km' }, state: 'visited' },
+        ],
+    }, withLocality);
+
+    const routeErr = route => () => applyGeography(base, { routes: [route] }, withLocality);
+
+    expect(routeErr({ from: 'LOC:1', to: 'LOC:2', name: 'Bad T1', distance: 12, unit: 'km', known: true }))
+        .toThrow(/routes\[0\]\.from \(LOC:1, "North"\) is a T1 location, not a T2 site\./);
+    expect(routeErr({ from: 'LOC:2', to: 'LOC:6', name: 'Bad T3', distance: 12, unit: 'km', known: true }))
+        .toThrow(/routes\[0\]\.to \(LOC:6, "East Gate"\) is a T3 location, not a T2 site\./);
+    expect(routeErr({ from: 'LOC:2', to: 'LOC:999', name: 'Missing', distance: 12, unit: 'km', known: true }))
+        .toThrow(/routes\[0\]\.to \("LOC:999"\) is not a known T2 site ID\./);
+    expect(routeErr({ from: 'LOC:2', to: 'LOC:2', name: 'Loop', distance: 1, unit: 'km', known: true }))
+        .toThrow(/routes\[0\] needs two different T2 sites \(from and to are both LOC:2\)\./);
+    expect(routeErr({ from: 'LOC:2', to: 'LOC:3', name: '   ', distance: 12, unit: 'km', known: true }))
+        .toThrow(/routes\[0\]\.name must be a nonempty route name string/);
+    expect(routeErr({ from: 'LOC:2', to: 'LOC:3', name: 'King Road', distance: 12, unit: 'km', known: 'yes' }))
+        .toThrow(/routes\[0\]\.known must be a boolean\./);
+});

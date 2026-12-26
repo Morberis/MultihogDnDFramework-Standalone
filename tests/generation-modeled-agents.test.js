@@ -14,6 +14,7 @@ import { MultihogRepository } from '../src/multihog/repository.js';
 import { executeMapEvolutionJob } from '../src/multihog/map-evolution-executor.js';
 import { executeMapUpdaterJob } from '../src/multihog/map-updater-executor.js';
 import { executeLorebookAgentJob } from '../src/multihog/lorebook-agent-executor.js';
+import { prepareInitialNpcRelationships } from '../src/multihog/lorebook-initial-relationships.js';
 
 const SECRET = 'sk-modeled-agent-test';
 
@@ -823,6 +824,65 @@ describe('complete server-owned modeled-agent pipeline', () => {
         expect(spatial.routes).toEqual([expect.objectContaining({ from: siltId, to: haskId, name: 'Bluff Road', distance: 3, known: true })]);
         const tracker = multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER).value;
         expect(tracker.npcRelationshipValues[sableId]).toMatchObject({ friendship: 15, affection: 0 });
+    });
+
+    test('prepareInitialNpcRelationships reports specific diagnostics for each rejection reason', () => {
+        const enabled = { npcRelationshipBars: true, npcRelationshipMax: 100 };
+        const disabled = { npcRelationshipBars: false, npcRelationshipMax: 100 };
+        const record = [
+            { category: 'NPC', label: 'Sable Maeryn' },
+            { category: 'LOC', label: 'Siltmouth' },
+        ];
+
+        const expectInvalid = (fn, pattern, path) => {
+            expect(fn).toThrow(expect.objectContaining({
+                code: 'LOREBOOK_AGENT_INVALID_ACTION',
+                message: expect.stringMatching(pattern),
+                details: expect.objectContaining({ rule: 'commit_shape', path }),
+            }));
+        };
+
+        expectInvalid(
+            () => prepareInitialNpcRelationships({ record, rel: [{ id: '$record:0', field: 'friendship', delta: 10 }] }, disabled),
+            /disabled/i,
+            'rel',
+        );
+        expectInvalid(
+            () => prepareInitialNpcRelationships({ record, rel: [{ id: 'NPC:12', field: 'friendship', delta: 10 }] }, enabled),
+            /^(?!.*disabled).*rel\[0\]\.id \(NPC:12\) refers to an existing NPC.*omit existing NPCs from rel/i,
+            'rel[0].id',
+        );
+        expectInvalid(
+            () => prepareInitialNpcRelationships({ record, rel: [{ id: '$record:1', field: 'friendship', delta: 10 }] }, enabled),
+            /rel\[0\]\.id \(\$record:1\) points to a LOC record, not an NPC/i,
+            'rel[0].id',
+        );
+        expectInvalid(
+            () => prepareInitialNpcRelationships({ record, rel: [{ id: '$record:5', field: 'friendship', delta: 10 }] }, enabled),
+            /rel\[0\]\.id \(\$record:5\) is out of range for record\[\] \(length 2/i,
+            'rel[0].id',
+        );
+        expectInvalid(
+            () => prepareInitialNpcRelationships({
+                record,
+                rel: [
+                    { id: '$record:0', field: 'friendship', delta: 10 },
+                    { id: '$record:0', field: 'friendship', delta: 5 },
+                ],
+            }, enabled),
+            /rel\[1\] duplicates "friendship" for \$record:0/i,
+            'rel[1]',
+        );
+        expectInvalid(
+            () => prepareInitialNpcRelationships({ record, rel: [{ id: '$record:0', field: 'trust', delta: 10 }] }, enabled),
+            /rel\[0\]\.field must be "friendship" or "affection"/i,
+            'rel[0].field',
+        );
+        expectInvalid(
+            () => prepareInitialNpcRelationships({ record, rel: [{ id: '$record:0', field: 'friendship', delta: 20000 }] }, enabled),
+            /rel\[0\]\.delta must be an integer from -10000 to 10000/i,
+            'rel[0].delta',
+        );
     });
 
     test('Lorebook Agent skips auto-activation when untiered LOC entries already exist', async () => {

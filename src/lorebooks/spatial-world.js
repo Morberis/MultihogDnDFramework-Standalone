@@ -172,6 +172,7 @@ export function applyGeography(previous, changes, locations, before = [], manual
     const world = structuredClone(previous);
     const ids = new Set(locations.filter(row => row.tier === 'T2').map(row => row.id));
     const territoryIds = new Set(locations.filter(row => row.tier === 'T1').map(row => row.id));
+    const locById = new Map(locations.map(row => [row.id, row]));
     const { territories = [], sites = [], routes = [], transfers = [] } = changes;
     check([territories, sites, routes, transfers].every(list => Array.isArray(list) && list.length <= 2000), 'Invalid geography batch.');
     world.territories ??= territoryGeometry(world, before.length ? before : locations);
@@ -245,7 +246,7 @@ export function applyGeography(previous, changes, locations, before = [], manual
         }
         if (learned !== undefined) site.learned = detail(learned);
     }
-    for (const change of routes) {
+    for (const [routeIndex, change] of routes.entries()) {
         const index = world.routes.findIndex(row => row.id === change.id);
         const old = world.routes[index];
         check(!change.id || old, 'Unknown route ID.');
@@ -254,7 +255,22 @@ export function applyGeography(previous, changes, locations, before = [], manual
             continue;
         }
         const { from = old?.from, to = old?.to, name = old?.name, known = old?.known ?? false, learned = old?.learned } = change;
-        check(ids.has(from) && ids.has(to) && detail(name) && typeof known === 'boolean', 'Invalid route endpoints, name or knowledge.');
+        const checkRouteEndpoint = (value, field) => {
+            if (ids.has(value)) return;
+            if (typeof value !== 'string' || !value.trim()) {
+                check(false, `routes[${routeIndex}].${field} is required and must be a T2 site ID (never a T1 territory or T3 locality).`);
+            }
+            const loc = locById.get(value);
+            if (loc) {
+                check(false, `routes[${routeIndex}].${field} (${value}, "${loc.label}") is a ${loc.tier || 'non-T2'} location, not a T2 site. Routes connect two T2 sites only; anchor the route to its parent T2 site or omit it.`);
+            }
+            check(false, `routes[${routeIndex}].${field} (${JSON.stringify(value)}) is not a known T2 site ID. Use an existing T2 LOC ID from the catalog or "$record:N" for a T2 LOC created in record[].`);
+        };
+        checkRouteEndpoint(from, 'from');
+        checkRouteEndpoint(to, 'to');
+        check(from !== to, `routes[${routeIndex}] needs two different T2 sites (from and to are both ${from}).`);
+        check(typeof name === 'string' && Boolean(detail(name)), `routes[${routeIndex}].name must be a nonempty route name string (max 1000 characters).`);
+        check(typeof known === 'boolean', `routes[${routeIndex}].known must be a boolean.`);
         const distance = change.distance === undefined && old ? old.distance : kilometers(change);
         check(!old || manual || (from === old.from && to === old.to && name === old.name && distance === old.distance && (!old.known || known)), 'Preserve established routes.');
         const route = { id: old?.id || randomUUID(), from, to, name: name.trim(), distance, known, learned: detail(learned) };
