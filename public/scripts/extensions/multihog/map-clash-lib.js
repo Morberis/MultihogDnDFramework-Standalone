@@ -498,3 +498,127 @@ export function formatClashReceiptsForCorrection(receipts) {
     );
     return `\n\nRESOLVED CLASHES (BINDING — DO NOT REROLL OR OVERRIDE; use evidence "EVOLVED" and keep dice/roll math out of detail and cause)\n${lines.join('\n')}`;
 }
+
+function livingHeadcount(asset) {
+    if (!asset) return 0;
+    const state = String(asset.state || '').toUpperCase();
+    if (NON_LIVING_STATES.has(state)) return 0;
+    return Number.isInteger(asset.count) && asset.count > 0 ? asset.count : 1;
+}
+
+/**
+ * Authoritatively enforce `ResolveClash` casualty ceilings on the committed
+ * map document and any `DEPART_ASSET` payloads produced in the same pass.
+ *
+ * Uses a ceiling (`Math.min(current, surviving_count)`) rather than blind
+ * subtraction so model-applied `SET_ASSET count` edits are never double-deducted.
+ * When `surviving_count === 0`, forces `DEAD` and blocks ghost departures,
+ * restoring carried cargo at the carrier's death location.
+ */
+export function reconcileClashCasualties(document, departures = [], clashReceipts = [], { currentTime = '' } = {}) {
+    const working = normalizeDungeonMapDocument(structuredClone(document), document?.site);
+    const nextDepartures = Array.isArray(departures) ? departures.map(dep => structuredClone(dep)) : [];
+    const adjustments = [];
+    if (!Array.isArray(clashReceipts) || !clashReceipts.length) {
+        return { changed: false, document: working, departures: nextDepartures, adjustments };
+    }
+
+    const findEntry = (id) => {
+        const mapAsset = working.assets.find(asset => asset.id === id);
+        if (mapAsset) return { kind: 'map', asset: mapAsset };
+        const depIndex = nextDepartures.findIndex(dep => dep && (dep.assetId === id || dep.carrier?.id === id));
+        if (depIndex >= 0) return { kind: 'departure', depIndex, dep: nextDepartures[depIndex], asset: nextDepartures[depIndex].carrier };
+        return null;
+    };
+
+    const markDead = (entry, opposingActor) => {
+        const fromCount = livingHeadcount(entry.asset);
+        if (entry.kind === 'departure') {
+            const dep = entry.dep;
+            nextDepartures.splice(entry.depIndex, 1);
+            const deadCarrier = {
+                ...dep.carrier,
+                state: 'DEAD',
+                actor: dep.carrier.actor || opposingActor,
+                cause: dep.carrier.cause || 'Wiped out in combat.',
+                ...(currentTime ? { changed_at: currentTime } : {}),
+            };
+            delete deadCarrier.count;
+            const dropLocation = deadCarrier.location || working.areas[0]?.id || null;
+            working.assets.push(deadCarrier);
+            for (const item of (Array.isArray(dep.cargo) ? dep.cargo : [])) {
+                if (dropLocation) {
+                    working.assets.push({ ...item, location: dropLocation });
+                } else {
+                    working.assets.push({ ...item });
+                }
+            }
+            adjustments.push({ assetId: deadCarrier.id, action: 'blocked_ghost_departure', fromCount, toCount: 0 });
+            return;
+        }
+        entry.asset.state = 'DEAD';
+        delete entry.asset.count;
+        if (!entry.asset.actor) entry.asset.actor = opposingActor;
+        if (!entry.asset.cause) entry.asset.cause = 'Wiped out in combat.';
+        if (currentTime) entry.asset.changed_at = currentTime;
+        adjustments.push({ assetId: entry.asset.id, action: 'marked_dead', fromCount, toCount: 0 });
+    };
+
+    const applySideCeiling = (side, opposingSide) => {
+        if (!side || !Array.isArray(side.asset_ids)) return;
+        const survivingCeiling = Math.max(0, Number.isFinite(side.surviving_count) ? Math.floor(side.surviving_count) : 0);
+        const opposingActor = opposingSide?.asset_ids?.[0] || 'combat';
+        const liveEntries = [];
+        for (const id of side.asset_ids) {
+            const entry = findEntry(id);
+            if (entry && livingHeadcount(entry.asset) > 0) liveEntries.push(entry);
+        }
+        const currentTotal = liveEntries.reduce((sum, entry) => sum + livingHeadcount(entry.asset), 0);
+        if (currentTotal <= survivingCeiling) return;
+
+        if (survivingCeiling === 0) {
+            // Remove highest depIndex first so splice() indices stay valid.
+            const ordered = [...liveEntries].sort((a, b) => (b.depIndex ?? -1) - (a.depIndex ?? -1));
+            for (const entry of ordered) {
+                markDead(entry, opposingActor);
+            }
+            return;
+        }
+
+        let excess = currentTotal - survivingCeiling;
+        // First pass: trim multi-member GROUPs down to at least 1 survivor.
+        const sortedForTrim = [...liveEntries].sort((a, b) => livingHeadcount(b.asset) - livingHeadcount(a.asset));
+        for (const entry of sortedForTrim) {
+            if (excess <= 0) break;
+            const cur = livingHeadcount(entry.asset);
+            if (cur <= 1) continue;
+            const canTrim = Math.min(excess, cur - 1);
+            const nextCount = cur - canTrim;
+            entry.asset.count = nextCount;
+            excess -= canTrim;
+            adjustments.push({ assetId: entry.asset.id, action: 'clamped_count', fromCount: cur, toCount: nextCount });
+        }
+        // Second pass: if excess still remains, mark remaining solo entries DEAD.
+        if (excess > 0) {
+            const remaining = sortedForTrim.filter(entry => livingHeadcount(entry.asset) > 0).slice(-excess);
+            const ordered = [...remaining].sort((a, b) => (b.depIndex ?? -1) - (a.depIndex ?? -1));
+            for (const entry of ordered) {
+                markDead(entry, opposingActor);
+            }
+        }
+    };
+
+    for (const receipt of clashReceipts) {
+        if (!receipt) continue;
+        applySideCeiling(receipt.attacker, receipt.defender);
+        applySideCeiling(receipt.defender, receipt.attacker);
+    }
+
+    const changed = adjustments.length > 0;
+    return {
+        changed,
+        document: normalizeDungeonMapDocument(working, working.site),
+        departures: nextDepartures,
+        adjustments,
+    };
+}

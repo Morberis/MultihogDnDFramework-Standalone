@@ -1259,6 +1259,8 @@ async function runTristramArcCase(endpoint, { name = 'tristram_undercroft_arc', 
                 compressionCalls: stages.reduce((sum, s) => sum + (s.compressionCalls || 0), 0),
                 compactedAssets: stages.reduce((sum, s) => sum + (s.compactedAssets || 0), 0),
                 prunedAssets: stages.reduce((sum, s) => sum + (s.prunedAssets || 0), 0),
+                totalClashes: stages.reduce((sum, s) => sum + (s.clashCount || 0), 0),
+                totalClashAdjustments: stages.reduce((sum, s) => sum + (s.clashAdjustments?.length || 0), 0),
                 crossingsUp: allJourneys.filter(j => j.fromSiteId === fx.undercroftId && j.toSiteId === fx.hamletId).length,
                 crossingsDown: allJourneys.filter(j => j.fromSiteId === fx.hamletId && j.toSiteId === fx.undercroftId).length,
                 totalDurationHours: Number(((currentMinutes - 8 * 60) / 60).toFixed(2)),
@@ -1679,6 +1681,8 @@ async function runCombinedArcCase(endpoint) {
                 compressionCalls: stages.reduce((sum, s) => sum + (s.compressionCalls || 0), 0),
                 compactedAssets: stages.reduce((sum, s) => sum + (s.compactedAssets || 0), 0),
                 prunedAssets: stages.reduce((sum, s) => sum + (s.prunedAssets || 0), 0),
+                totalClashes: stages.reduce((sum, s) => sum + (s.clashCount || 0), 0),
+                totalClashAdjustments: stages.reduce((sum, s) => sum + (s.clashAdjustments?.length || 0), 0),
                 roadStrongholdToTown: allJourneys.filter(j => j.connectionKind === 'route' && j.fromSiteId === fx.strongholdId && j.toSiteId === fx.townId).length,
                 roadTownToStronghold: allJourneys.filter(j => j.connectionKind === 'route' && j.fromSiteId === fx.townId && j.toSiteId === fx.strongholdId).length,
                 gwUp: allJourneys.filter(j => j.connectionKind === 'gateway' && j.fromSiteId === fx.undercroftId && j.toSiteId === fx.townId).length,
@@ -1702,10 +1706,12 @@ async function runCombinedArcCase(endpoint) {
             const run = fx.state.getGenerationRun(queued.runId);
             const evoJob = Array.isArray(run?.jobs) ? run.jobs.find(j => j.kind === 'map-evolution') : null;
             const siteOut = evoJob?.output?.sites?.find(item => item.entryId === siteId) || {};
+            const clashAdjustments = Array.isArray(siteOut.clashAdjustments) ? siteOut.clashAdjustments : [];
             const summary = {
                 ...summarizeStage(stageName, run, trace),
                 compactedAssets: siteOut.compactedAssets || 0,
                 prunedAssets: siteOut.prunedAssets || 0,
+                clashAdjustments,
             };
             stages.push(summary);
             const sDoc = fx.lore.getMap(fx.strongholdId).document;
@@ -1719,7 +1725,10 @@ async function runCombinedArcCase(endpoint) {
             const gwD = journeys.filter(j => j.connectionKind === 'gateway' && j.fromSiteId === fx.townId).length;
             const firstEntry = trace.find(e => e.stage === stageName && e.purpose === 'map-evolution' && e.attemptIndex === 1);
             const crit = pop.critters.total > 0 ? `, crit=${pop.critters.total}` : '';
-            console.log(`  [${name}] ${stageName} @ ${formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes)} -> ${summary.runStatus} (att=${summary.attempts}, first=${summary.firstShot}, pTok=${firstEntry?.promptTokens ?? '?'}, cmp=${summary.compressionCalls}/+${summary.compactedAssets}d/-${summary.prunedAssets}p, gob=${pop.goblins.total}[s:${pop.goblins.stronghold},t:${pop.goblins.town},tr:${pop.goblins.inTransit}], und=${pop.undead.total}[u:${pop.undead.undercroft},t:${pop.undead.town}], hum=${pop.humans.total}[t:${pop.humans.town},u:${pop.humans.undercroft},s:${pop.humans.stronghold},tr:${pop.humans.inTransit}]${crit}, road=${rST}/${rTS}, gw=${gwU}u/${gwD}d, ${summary.latencyMs}ms)`);
+            const clashTag = summary.clashCount > 0
+                ? `, clashes=${summary.clashCount}${clashAdjustments.length ? `/adj=${clashAdjustments.length}` : ''}`
+                : '';
+            console.log(`  [${name}] ${stageName} @ ${formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes)} -> ${summary.runStatus} (att=${summary.attempts}, first=${summary.firstShot}, pTok=${firstEntry?.promptTokens ?? '?'}, cmp=${summary.compressionCalls}/+${summary.compactedAssets}d/-${summary.prunedAssets}p${clashTag}, gob=${pop.goblins.total}[s:${pop.goblins.stronghold},t:${pop.goblins.town},tr:${pop.goblins.inTransit}], und=${pop.undead.total}[u:${pop.undead.undercroft},t:${pop.undead.town}], hum=${pop.humans.total}[t:${pop.humans.town},u:${pop.humans.undercroft},s:${pop.humans.stronghold},tr:${pop.humans.inTransit}]${crit}, road=${rST}/${rTS}, gw=${gwU}u/${gwD}d, ${summary.latencyMs}ms)`);
             return summary;
         };
 

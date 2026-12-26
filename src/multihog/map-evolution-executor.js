@@ -43,6 +43,7 @@ import {
     RESOLVE_CLASH_TOOL,
     RESOLVE_CLASH_TOOL_NAME,
     executeResolveClashBatch,
+    reconcileClashCasualties,
 } from '../../public/scripts/extensions/multihog/map-clash-lib.js';
 import {
     appendJourneys,
@@ -536,7 +537,8 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
             let raw = '';
             const maxRounds = tools ? MAX_CLASH_TOOL_ROUNDS : 0;
             for (let round = 0; round <= maxRounds; round++) {
-                const offerTools = Boolean(tools && round < MAX_CLASH_TOOL_ROUNDS);
+                // One valid ResolveClash batch round per site pass; only allow a second round if the first had a tool error.
+                const offerTools = Boolean(tools && !clashReceipts.length && round < MAX_CLASH_TOOL_ROUNDS);
                 const turn = await collectTurn(provider, {
                     ...request,
                     messages: loopMessages,
@@ -634,11 +636,27 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
             userPrompt = correctionPrompt({ ...prompt.options, priorOutput: raw, errors: committed.errors, attempt: attempt + 1, clashReceipts });
             repository.renewJobLease({ jobId: job.id, leaseToken: job.leaseToken, leaseMs: MAP_EVOLUTION_LEASE_MS });
         }
-        if (committed.document) {
-            recordSiteDoc(site, committed.document, committed.operationIds || []);
+        let finalDocument = committed.document || null;
+        let finalDepartures = Array.isArray(committed.departures) ? committed.departures : [];
+        let clashAdjustments = [];
+        if (clashReceipts.length && !committed.alreadyApplied) {
+            const reconciled = reconcileClashCasualties(
+                finalDocument || activeDocument,
+                finalDepartures,
+                clashReceipts,
+                { currentTime: windowEndTime },
+            );
+            if (reconciled.changed) {
+                finalDocument = reconciled.document;
+                finalDepartures = reconciled.departures;
+                clashAdjustments = reconciled.adjustments;
+            }
         }
-        if (Array.isArray(committed.departures) && committed.departures.length && !committed.alreadyApplied) {
-            const newJourneys = committed.departures.map(dep => {
+        if (finalDocument) {
+            recordSiteDoc(site, finalDocument, committed.operationIds || []);
+        }
+        if (finalDepartures.length && !committed.alreadyApplied) {
+            const newJourneys = finalDepartures.map(dep => {
                 const arrivesAtMinutes = windowEndMinutes + dep.travelMinutes;
                 const arrivesAtLabel = formatCampaignTime(repository.database, run.chatId, arrivesAtMinutes);
                 return buildJourneyFromDeparture(dep, {
@@ -702,7 +720,7 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
         results.push({ siteRoot: site.siteRoot, entryId: site.entryId, trigger: manual ? 'manual' : trigger,
             changed: !isEvolutionNoop(transaction) && !committed.alreadyApplied,
             operationId: committed.operationId || null,
-            departed: Array.isArray(committed.departures) ? committed.departures.length : 0,
+            departed: finalDepartures.length,
             ...(compressed?.compactedAssetIds?.length ? { compactedAssets: compressed.compactedAssetIds.length } : {}),
             ...(compressed?.prunedAssetIds?.length ? { prunedAssets: compressed.prunedAssetIds.length } : {}),
             ...(clashReceipts.length ? { clashes: clashReceipts.map(({ clash_id, objective, outcome, attacker, defender, rolls }) => ({
@@ -713,6 +731,7 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
                 attackerKilled: attacker.killed,
                 defenderKilled: defender.killed,
             })) } : {}),
+            ...(clashAdjustments.length ? { clashAdjustments } : {}),
             ...(skippedFrozen.length ? { skippedFrozen } : {}) });
     };
     try {

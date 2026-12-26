@@ -978,7 +978,7 @@ describe('Step 3 combined threats — simultaneous overland + gateway arrivals',
 });
 
 describe('Map Evolution ResolveClash autoresolve tool', () => {
-    test('executes ResolveClash round-trip, pins receipt on validation retry, and prevents rerolling the same clash', async () => {
+    test('enforces 1-round tool cap, pins receipt on retry, and reconciles forgotten counts authoritatively', async () => {
         const localRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'map-clash-exec-'));
         const localDirs = {
             root: localRoot,
@@ -1038,7 +1038,8 @@ describe('Map Evolution ResolveClash autoresolve tool', () => {
 
             let step = 0;
             let firstReceipt = null;
-            let secondToolResponse = null;
+            let round1Tools = 'unset';
+            let retryTools = 'unset';
             let retryPrompt = '';
             const coord = new GenerationCoordinator(lState, {
                 chats: lChats, lore: lLore, directories: localDirs, readSecret: () => 'x',
@@ -1060,6 +1061,8 @@ describe('Map Evolution ResolveClash autoresolve tool', () => {
                         return;
                     }
                     if (step === 2) {
+                        // 1-round tool cap: tools must NOT be offered after a valid batch already resolved.
+                        round1Tools = req.tools;
                         const toolMsg = req.messages.find(m => m.role === 'tool');
                         firstReceipt = JSON.parse(toolMsg.content).clashes[0];
                         expect(firstReceipt.clash_id).toBe('clash-1');
@@ -1070,46 +1073,38 @@ describe('Map Evolution ResolveClash autoresolve tool', () => {
                         }) };
                         return;
                     }
-                    if (step === 3) {
-                        retryPrompt = req.messages[1].content;
-                        // Try to reroll the exact same pair — executor must return cached receipt!
-                        yield {
-                            type: 'tool_call', id: 'call-2', name: 'ResolveClash',
-                            arguments: JSON.stringify({
-                                clashes: [{
-                                    attacker_ids: ['raiders'], defender_ids: ['militia'],
-                                    attacker_quality: 'elite', defender_quality: 'rabble',
-                                    fortification: 'none', engagement: 'desperate',
-                                    objective: 'attempting to reroll',
-                                }],
-                            }),
-                        };
-                        return;
-                    }
-                    const toolMsg2 = req.messages.find(m => m.role === 'tool');
-                    secondToolResponse = JSON.parse(toolMsg2.content).clashes[0];
-                    const attSurv = firstReceipt.attacker.surviving_count;
-                    const defSurv = firstReceipt.defender.surviving_count;
+                    retryTools = req.tools;
+                    retryPrompt = req.messages[1].content;
+                    // Deliberately omit SET_ASSET count updates so Option 2 reconciliation enforces the exact ceilings!
                     yield { type: 'delta', text: JSON.stringify({
                         operation_id: 'evo-clash-1',
                         operations: [
-                            attSurv > 0
-                                ? { op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'raiders', count: attSurv, cause: `Outcome: ${firstReceipt.outcome}.` }
-                                : { op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'raiders', state: 'DEAD', actor: 'militia', cause: `Outcome: ${firstReceipt.outcome}.` },
-                            defSurv > 0
-                                ? { op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'militia', count: defSurv, cause: `Outcome: ${firstReceipt.outcome}.` }
-                                : { op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'militia', state: 'DEAD', actor: 'raiders', cause: `Outcome: ${firstReceipt.outcome}.` },
+                            { op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'raiders', detail: 'Battered after the gate fight.', cause: 'After the clash.' },
+                            { op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'militia', detail: 'Reforming at the gate.', cause: 'After the clash.' },
                         ],
                     }) };
                 } },
             });
             await coord.waitForIdle();
 
+            expect(round1Tools).toBeUndefined();
+            expect(retryTools).toBeUndefined();
             expect(retryPrompt).toContain('RESOLVED CLASHES (BINDING');
-            expect(secondToolResponse.cached).toBe(true);
-            expect(secondToolResponse.rolls).toEqual(firstReceipt.rolls);
-            expect(secondToolResponse.attacker).toEqual(firstReceipt.attacker);
-            expect(secondToolResponse.defender).toEqual(firstReceipt.defender);
+
+            const afterDoc = lLore.getMap(siteId).document;
+            const raiders = afterDoc.assets.find(a => a.id === 'raiders');
+            const militia = afterDoc.assets.find(a => a.id === 'militia');
+            if (firstReceipt.attacker.surviving_count === 0) {
+                expect(raiders.state).toBe('DEAD');
+            } else {
+                expect(raiders.count).toBeLessThanOrEqual(firstReceipt.attacker.surviving_count);
+                expect(raiders.count).toBe(firstReceipt.attacker.surviving_count);
+            }
+            if (firstReceipt.defender.surviving_count === 0) {
+                expect(militia.state).toBe('DEAD');
+            } else {
+                expect(militia.count).toBe(firstReceipt.defender.surviving_count);
+            }
 
             const run = lState.getGenerationRun(queued.runId);
             const evoJob = run.jobs.find(j => j.kind === 'map-evolution');

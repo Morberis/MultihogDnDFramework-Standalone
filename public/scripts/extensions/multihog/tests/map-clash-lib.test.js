@@ -7,6 +7,7 @@ import {
     executeResolveClash,
     executeResolveClashBatch,
     formatClashReceiptsForCorrection,
+    reconcileClashCasualties,
 } from '../map-clash-lib.js';
 
 function makeDie(sequence) {
@@ -181,5 +182,57 @@ describe('map-clash-lib (ResolveClash autoresolve)', () => {
         }
         expect(defWins).toBeGreaterThan(attWins * 2);
         expect(attWins).toBeGreaterThan(100); // Upsets remain genuinely possible
+    });
+
+    it('reconciles casualties with a ceiling, blocks ghost departures on 0 survivors, and avoids double-deducting', () => {
+        const doc = sampleDoc();
+        const receipts = [{
+            clash_id: 'clash-1',
+            objective: 'storm gate',
+            attacker: { asset_ids: ['raiders'], starting_count: 8, killed: 5, wounded: 2, surviving_count: 3, morale: 'broken' },
+            defender: { asset_ids: ['militia', 'captain'], starting_count: 7, killed: 2, wounded: 1, surviving_count: 5, morale: 'pressed' },
+        }];
+
+        // Case 1: Model already applied SET_ASSET count=3 on raiders and count=4 on militia (no double-deduction!).
+        const alreadyReduced = structuredClone(doc);
+        alreadyReduced.assets.find(a => a.id === 'raiders').count = 3;
+        alreadyReduced.assets.find(a => a.id === 'militia').count = 3;
+        const noopRes = reconcileClashCasualties(alreadyReduced, [], receipts, { currentTime: 'Day 1, 16:00' });
+        expect(noopRes.changed).toBe(false);
+        expect(noopRes.document.assets.find(a => a.id === 'raiders').count).toBe(3);
+        expect(noopRes.document.assets.find(a => a.id === 'militia').count).toBe(3);
+
+        // Case 2: Model forgot count on militia AND departed raiders with stale count=8.
+        const mapWithDeparted = structuredClone(doc);
+        const departedCarrier = mapWithDeparted.assets.find(a => a.id === 'raiders');
+        mapWithDeparted.assets = mapWithDeparted.assets.filter(a => a.id !== 'raiders');
+        const clamped = reconcileClashCasualties(mapWithDeparted, [{
+            assetId: 'raiders',
+            carrier: departedCarrier,
+            cargo: [{ id: 'satchel', kind: 'OBJECT', name: 'Satchel', location: 'raiders', state: 'INTACT', knowledge: 'UNREVEALED', detail: '' }],
+        }], receipts, { currentTime: 'Day 1, 16:00' });
+        expect(clamped.changed).toBe(true);
+        expect(clamped.departures).toHaveLength(1);
+        expect(clamped.departures[0].carrier.count).toBe(3);
+        expect(clamped.document.assets.find(a => a.id === 'militia').count).toBe(4); // 4 + captain(1) = 5
+        expect(clamped.document.assets.find(a => a.id === 'captain').state).toBe('ACTIVE');
+
+        // Case 3: Total wipe (surviving_count=0) blocks ghost departure and restores dead carrier + dropped cargo.
+        const wiped = reconcileClashCasualties(mapWithDeparted, [{
+            assetId: 'raiders',
+            carrier: departedCarrier,
+            cargo: [{ id: 'satchel', kind: 'OBJECT', name: 'Satchel', location: 'raiders', state: 'INTACT', knowledge: 'UNREVEALED', detail: '' }],
+        }], [{
+            clash_id: 'clash-2',
+            objective: 'last stand',
+            attacker: { asset_ids: ['raiders'], starting_count: 8, killed: 8, wounded: 0, surviving_count: 0, morale: 'broken' },
+            defender: { asset_ids: ['militia'], starting_count: 6, killed: 0, wounded: 0, surviving_count: 6, morale: 'steady' },
+        }], { currentTime: 'Day 1, 18:00' });
+        expect(wiped.changed).toBe(true);
+        expect(wiped.departures).toHaveLength(0);
+        expect(wiped.document.assets.find(a => a.id === 'raiders')).toMatchObject({ state: 'DEAD', location: 'approach' });
+        expect(wiped.document.assets.find(a => a.id === 'raiders').count).toBeUndefined();
+        expect(wiped.document.assets.find(a => a.id === 'satchel')).toMatchObject({ location: 'approach' });
+        expect(wiped.adjustments).toEqual([{ assetId: 'raiders', action: 'blocked_ghost_departure', fromCount: 8, toCount: 0 }]);
     });
 });
