@@ -263,7 +263,7 @@ describe('Slice 1 cross-map transit (Stronghold <-> Village)', () => {
         }).waitForIdle();
         expect(villagePrompts).toHaveLength(1);
         expect(villagePrompts[0].messages[1].content).toContain('2 hours');
-        expect(villagePrompts[0].messages[1].content).toContain('ACTOR INTENT');
+        expect(villagePrompts[0].messages[1].content).toContain('[PRIVATE INTENT:');
         expect(lore.getMap(villageId).document.assets.map(a => a.id)).toEqual(['village-militia']);
 
         // Return journey arrives at Stronghold at 22:00 with 6 survivors + satchel + grain sack, same entity_id.

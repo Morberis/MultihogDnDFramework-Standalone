@@ -192,7 +192,7 @@ Use earlier commits and quiet time to explain current developments. Do not repea
 ## OPEN CAUSAL THREADS (THIS SITE)
 ${formatEvolutionThreads(threads || { open: [], entries: [] })}
 
-Skip live threads whose actors are dormant. Close completed observations and spent threads on the same subject with thread_status "resolved".
+Skip live threads whose actors are dormant. Close completed observations and spent threads on the same subject with thread_status "resolved". A [PRIVATE INTENT: ...] tag on an arrival thread is known only to the arriving group, never to local defenders unless observed.
 
 ## PLAYER BUBBLE (FROZEN)
 ${partyIsHere ? bubbleLine : '(Party is not inside this site. No freeze.)'}
@@ -208,7 +208,7 @@ ${formatRecentStoryBlock(recentStory)}
 ${outgoingRoutes ? `
 ## OUTGOING ROUTES
 ${outgoingRoutes}
-These are physical routes from this site and brief regional overviews of destinations (never live interior conditions or player-only secrets). When a CREATURE or GROUP leaves along a MAPPED route, use DEPART_ASSET with exact route_id, to_site, travel_minutes (inferred from distance in km and circumstances), cause, purpose, and thread_status "transformed". Carried items travel automatically. Reserve SET_ASSET state LEFT for unmapped/off-world departures.
+These are physical routes from this site and brief regional overviews of destinations (never live interior conditions or player-only secrets). When a CREATURE or GROUP leaves along a MAPPED route, use DEPART_ASSET with exact route_id, to_site, travel_minutes (inferred from distance in km and circumstances), cause, purpose, and thread_status "transformed". Estimate travel_minutes realistically from distance in km and group circumstances (ordinary marching on foot is roughly 3–5 km/h; faster if mounted or light scouts, slower if encumbered, wounded, stealthing, or in rough terrain). Carried items travel automatically; do not follow DEPART_ASSET with operations on the departed carrier or its cargo. Never use ADD_ASSET to spawn arrivals, scouts, or reinforcements from a MAPPED site listed above — they must actually depart from that site via DEPART_ASSET and arrive through transit. Keep geography distinct: obstacles or landmarks reported in an arrival handoff belong to the named origin/destination site, not this site's gate. Reserve SET_ASSET state LEFT for unmapped/off-world departures.
 ` : ''}
 ## WORLD REPORT PRESSURES
 ${reportBlock}
@@ -244,7 +244,7 @@ Requested site: ${site.siteRoot}
 VALIDATION ERRORS
 ${formatFailure(errors)}
 
-Field reminder: Every operation needs cause. DEAD/DESTROYED also needs actor ("party", an asset id, or a short off-map name). Packs are one GROUP with count (2-99), not many singleton CREATUREs. SET_ASSET count for attrition. MOVE_ASSET uses "to" and optional "from", never "location". SET_AREA geometry_append is an array of strings. ADD_ASSET uses "location" for the destination area. DEPART_ASSET uses "asset_id", "route_id", "to_site", "travel_minutes" (integer 1-525600), "purpose", and "cause".
+Field reminder: Every operation needs cause (max 240 chars). Use "thread_status" (never "thread"). DEAD/DESTROYED also needs actor ("party", an asset id, or a short off-map name). Packs are one GROUP with count (2-99), not many singleton CREATUREs. SET_ASSET count for attrition. MOVE_ASSET uses "to" and optional "from", never "location". SET_CONNECTION uses "from", "to", "state", and "detail" (never "asset_id", "connection_id", or "direction"). SET_AREA uses "area_id" (never "asset_id") and "geometry_append" (array of strings). ADD_ASSET uses "location" for the destination area. DEPART_ASSET uses "asset_id", "route_id", "to_site", "travel_minutes" (integer 1-525600), "purpose", and "cause" (no "state" or "detail").
 
 PREVIOUS OUTPUT EXCERPT (up to 1000 characters)
 ${String(priorOutput || '').slice(0, 1000)}

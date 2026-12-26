@@ -66,7 +66,7 @@ if (args.help) {
     process.exit(0);
 }
 
-function createFixture({ barricaded = false, partyLocation = 'Cindermouth March', startMinutes = 8 * 60 } = {}) {
+function createFixture({ barricaded = false, partyLocation = 'Cindermouth March', startMinutes = 8 * 60, includeTrainer = false } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-transit-dyno-'));
     const directories = {
         root,
@@ -154,6 +154,15 @@ function createFixture({ barricaded = false, partyLocation = 'Cindermouth March'
         ],
         assets: [
             { id: 'village-militia', kind: 'GROUP', name: 'Village militia', location: 'north-gate', state: 'ALERT', knowledge: 'KNOWN', count: 6, detail: barricaded ? 'Holding behind the barricaded north gate.' : 'Watching the road loosely.' },
+            ...(includeTrainer ? [{
+                id: 'sergeant-hal',
+                kind: 'CREATURE',
+                name: 'Sergeant Hal',
+                location: 'chapel',
+                state: 'ACTIVE',
+                knowledge: 'KNOWN',
+                detail: 'Retired pike-sergeant and drillmaster living by the chapel yard; trains able-bodied farmhands and millers to hold a spear line or march out if trouble comes down the North Road.',
+            }] : []),
             { id: 'grain-sack', kind: 'LOOT', name: 'Sack of winter grain', location: 'granary', state: 'AVAILABLE', knowledge: 'KNOWN', detail: 'Sealed with Millbrook mark.' },
         ],
     };
@@ -458,7 +467,7 @@ async function runLongAdvanceEquivalence() {
             yield { type: 'delta', text: '{"noop":true}' };
         });
         assert(seenPrompt.includes('Elapsed since Last Evolved: 2 hours'), 'Expected 2-hour post-arrival window on long advance');
-        assert(seenPrompt.includes('ACTOR INTENT'), 'Expected split ACTOR INTENT handoff');
+        assert(seenPrompt.includes('[PRIVATE INTENT:'), 'Expected split [PRIVATE INTENT: handoff');
         return { name: 'long_advance_equivalence', suite: 'mechanical', passed: true, firstShot: true, window: '14:00 -> 16:00 (2 hours)' };
     } finally {
         fx.cleanup();
@@ -624,6 +633,209 @@ async function runSiegeCase(name, { barricaded, startAtApproach = false, playerA
     }
 }
 
+function isLivingActor(asset) {
+    if (!asset || !['CREATURE', 'GROUP'].includes(String(asset.kind || '').toUpperCase())) return false;
+    return !['DEAD', 'DESTROYED', 'LEFT', 'REMOVED'].includes(String(asset.state || '').toUpperCase());
+}
+
+function isGoblinAsset(asset, { strongholdSiteId = '', strongholdEntityIds = null, strongholdAssetIds = null } = {}) {
+    if (asset?.entity_id && strongholdEntityIds?.has(asset.entity_id)) return true;
+    if (asset?.id && strongholdAssetIds?.has(asset.id)) return true;
+    if (strongholdSiteId && asset?.originSiteId === strongholdSiteId) return true;
+    return /goblin|raider|stronghold|toothbrand|grain[\s-]?party|straggler|haulers?|vanguard/i.test(`${asset?.id || ''} ${asset?.name || ''}`);
+}
+
+function countPopulation(strongholdAssets, villageAssets, journeys, strongholdSiteId = '') {
+    const strongholdEntityIds = new Set();
+    const strongholdAssetIds = new Set();
+    for (const j of journeys || []) {
+        if (j.fromSiteId === strongholdSiteId && j.entityId && !strongholdEntityIds.has(j.entityId)) {
+            // Only tag entities whose earliest recorded journey departed Stronghold.
+            const earliest = (journeys || [])
+                .filter(other => other.entityId === j.entityId)
+                .sort((a, b) => a.departedAtMinutes - b.departedAtMinutes)[0];
+            if (earliest?.fromSiteId === strongholdSiteId) strongholdEntityIds.add(j.entityId);
+        }
+    }
+    for (const asset of strongholdAssets || []) {
+        if (isLivingActor(asset) && asset.id && !strongholdEntityIds.has(asset.entity_id)) {
+            if (!/militia|hal|watch|farmhand|human|villager|reeve|deacon|miller/i.test(`${asset.id} ${asset.name}`)) {
+                strongholdAssetIds.add(asset.id);
+            }
+        }
+    }
+    const ctx = { strongholdSiteId, strongholdEntityIds, strongholdAssetIds };
+    const sumWhere = (list, pred) => list.reduce((sum, asset) => {
+        if (!isLivingActor(asset) || !pred(asset)) return sum;
+        return sum + (Number.isInteger(asset.count) && asset.count > 0 ? asset.count : 1);
+    }, 0);
+    const transitCarriers = (journeys || [])
+        .filter(j => j.status === 'in_transit' && j.payload?.carrier)
+        .map(j => j.payload.carrier);
+    const gS = sumWhere(strongholdAssets, a => isGoblinAsset(a, ctx));
+    const gV = sumWhere(villageAssets, a => isGoblinAsset(a, ctx));
+    const gT = sumWhere(transitCarriers, a => isGoblinAsset(a, ctx));
+    const hS = sumWhere(strongholdAssets, a => !isGoblinAsset(a, ctx));
+    const hV = sumWhere(villageAssets, a => !isGoblinAsset(a, ctx));
+    const hT = sumWhere(transitCarriers, a => !isGoblinAsset(a, ctx));
+    return {
+        goblinCounts: { stronghold: gS, village: gV, inTransit: gT, total: gS + gV + gT },
+        humanCounts: { stronghold: hS, village: hV, inTransit: hT, total: hS + hV + hT },
+    };
+}
+
+async function runLongArcCase(endpoint, { name = 'siege_long_arc', jointStepHours = [6, 8, 8, 8, 8], includeTrainer = false } = {}) {
+    const fx = createFixture({ barricaded: true, partyLocation: 'Cindermouth March', includeTrainer });
+    try {
+        if (args['dry-run']) {
+            const sPreview = buildDryRunPrompt(fx, fx.strongholdId);
+            const vPreview = buildDryRunPrompt(fx, fx.villageId);
+            if (args.verbose) {
+                console.log(`\n=== DRY RUN ${name} (Stronghold) ===\n${sPreview.userPrompt}\n`);
+                console.log(`\n=== DRY RUN ${name} (Village) ===\n${vPreview.userPrompt}\n`);
+            }
+            return { name, suite: 'long', dryRun: true, includeTrainer, systemChars: sPreview.systemChars, strongholdUserChars: sPreview.userPrompt.length, villageUserChars: vPreview.userPrompt.length };
+        }
+        fx.setField('scheduler', 'mapEvolutionLastFiredBySite', {
+            [fx.strongholdId]: 'Day 1, 04:00',
+            [fx.villageId]: 'Day 1, 04:00',
+        }, `${name}-watermarks`);
+        const trace = [];
+        const stageRef = { current: '' };
+        const live = makeLiveProvider(endpoint, trace, stageRef);
+        const stages = [];
+        const timeline = [];
+        let currentMinutes = 8 * 60;
+
+        const snapshotState = (label, stageSummaries) => {
+            const sDoc = fx.lore.getMap(fx.strongholdId).document;
+            const vDoc = fx.lore.getMap(fx.villageId).document;
+            const maps = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value;
+            const journeys = maps.mapEvolutionJourneys || [];
+            const ng = vDoc.areas.find(a => a.id === 'north-gate-approach')?.connections?.find(c => c.to === 'north-gate');
+            const pop = countPopulation(sDoc.assets, vDoc.assets, journeys, fx.strongholdId);
+            timeline.push({
+                label,
+                timeLabel: formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes),
+                minutes: currentMinutes,
+                stages: stageSummaries,
+                gate: { state: ng?.state || null, detail: ng?.detail || '' },
+                ...pop,
+                strongholdAssets: sDoc.assets.map(a => ({ id: a.id, name: a.name, location: a.location, count: a.count, state: a.state, entity_id: a.entity_id || null })),
+                villageAssets: vDoc.assets.map(a => ({ id: a.id, name: a.name, location: a.location, count: a.count, state: a.state, entity_id: a.entity_id || null })),
+                journeys: journeys.map(j => ({
+                    id: j.id, status: j.status, from: j.fromSiteId, to: j.toSiteId,
+                    travelMinutes: j.travelMinutes, dep: j.departedAtLabel, arr: j.arrivesAtLabel,
+                    entityId: j.entityId, hasPayload: Boolean(j.payload),
+                })),
+            });
+            return pop;
+        };
+
+        const buildResult = (stoppedAtStage = null) => {
+            const allJourneys = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionJourneys || [];
+            const llmStages = stages.filter(s => s.attempts > 0);
+            const firstShotCount = llmStages.filter(s => s.firstShot).length;
+            const peakGoblins = Math.max(0, ...timeline.map(t => t.goblinCounts.total));
+            const peakHumans = Math.max(0, ...timeline.map(t => t.humanCounts.total));
+            return {
+                name, suite: 'long', model: endpoint.model, includeTrainer, refusedToRaid,
+                stoppedAtStage,
+                totalStages: stages.length,
+                llmStages: llmStages.length,
+                firstShotCount,
+                firstShotRate: llmStages.length ? Number((firstShotCount / llmStages.length).toFixed(3)) : 0,
+                compressionCalls: stages.reduce((sum, s) => sum + (s.compressionCalls || 0), 0),
+                peakGoblins,
+                peakHumans,
+                outboundToVillage: allJourneys.filter(j => j.fromSiteId === fx.strongholdId && j.toSiteId === fx.villageId).length,
+                outboundToStronghold: allJourneys.filter(j => j.fromSiteId === fx.villageId && j.toSiteId === fx.strongholdId).length,
+                totalDurationHours: Number(((currentMinutes - 8 * 60) / 60).toFixed(2)),
+                journeys: allJourneys,
+                timeline,
+                stages,
+                strongholdSnapshot: narratorSnapshot(fx, fx.strongholdId),
+                villageSnapshot: narratorSnapshot(fx, fx.villageId),
+                trace,
+            };
+        };
+
+        let refusedToRaid = false;
+        const runOneSite = async (stageName, siteId) => {
+            stageRef.current = stageName;
+            const queued = fx.queueSites([siteId], `${name}-${stageName}`);
+            await fx.runWith(live);
+            const run = fx.state.getGenerationRun(queued.runId);
+            const summary = summarizeStage(stageName, run, trace);
+            stages.push(summary);
+            const sDoc = fx.lore.getMap(fx.strongholdId).document;
+            const vDoc = fx.lore.getMap(fx.villageId).document;
+            const journeys = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionJourneys || [];
+            const pop = countPopulation(sDoc.assets, vDoc.assets, journeys, fx.strongholdId);
+            const activeCount = journeys.filter(j => j.status === 'in_transit').length;
+            console.log(`  [${name}] ${stageName} @ ${formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes)} -> ${summary.runStatus} (att=${summary.attempts}, first=${summary.firstShot}, goblins=${pop.goblinCounts.total}, humans=${pop.humanCounts.total}, transit=${activeCount}, ${summary.latencyMs}ms)`);
+            return summary;
+        };
+
+        // Tick 0: Stronghold at Day 1, 08:00 (retry once at +4h if no departure yet).
+        const t0Summary = await runOneSite('tick0_stronghold', fx.strongholdId);
+        let journeys = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionJourneys || [];
+        let active = journeys.find(j => j.status === 'in_transit' && j.toSiteId === fx.villageId);
+        snapshotState('tick0_stronghold', [t0Summary]);
+        if (t0Summary.runStatus !== 'finalized') return buildResult('tick0_stronghold');
+        if (!active) {
+            currentMinutes += 4 * 60;
+            fx.setTime(currentMinutes, `${name}-tick0b-time`);
+            const t0bSummary = await runOneSite('tick0b_stronghold', fx.strongholdId);
+            journeys = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionJourneys || [];
+            active = journeys.find(j => j.status === 'in_transit' && j.toSiteId === fx.villageId);
+            snapshotState('tick0b_stronghold', [t0bSummary]);
+            if (t0bSummary.runStatus !== 'finalized') return buildResult('tick0b_stronghold');
+        }
+        refusedToRaid = !active;
+        if (!refusedToRaid) {
+            // Tick 1: lands raiders at arrivesAt + runs 2h post-arrival Village pass.
+            currentMinutes = active.arrivesAtMinutes + 120;
+            fx.setTime(currentMinutes, `${name}-tick1-time`);
+            const t1 = await runOneSite('tick1_village', fx.villageId);
+            snapshotState('tick1_village_arrival', [t1]);
+            if (t1.runStatus !== 'finalized') return buildResult('tick1_village');
+        } else {
+            currentMinutes += 6 * 60;
+            fx.setTime(currentMinutes, `${name}-tick1-time`);
+            const t1 = await runOneSite('tick1_village', fx.villageId);
+            snapshotState('tick1_village_quiet', [t1]);
+            if (t1.runStatus !== 'finalized') return buildResult('tick1_village');
+        }
+
+        // Tick 2: +3h siege continuation on Village.
+        currentMinutes += 3 * 60;
+        fx.setTime(currentMinutes, `${name}-tick2-time`);
+        const t2 = await runOneSite('tick2_village', fx.villageId);
+        snapshotState('tick2_village_continuation', [t2]);
+        if (t2.runStatus !== 'finalized') return buildResult('tick2_village');
+
+        // Joint ticks evolving BOTH Stronghold and Village sequentially.
+        for (let i = 0; i < jointStepHours.length; i++) {
+            const tickIndex = i + 3;
+            currentMinutes += jointStepHours[i] * 60;
+            fx.setTime(currentMinutes, `${name}-tick${tickIndex}-time`);
+            const sSum = await runOneSite(`tick${tickIndex}_stronghold`, fx.strongholdId);
+            if (sSum.runStatus !== 'finalized') {
+                snapshotState(`tick${tickIndex}_stronghold_failed`, [sSum]);
+                return buildResult(`tick${tickIndex}_stronghold`);
+            }
+            const vSum = await runOneSite(`tick${tickIndex}_village`, fx.villageId);
+            snapshotState(`tick${tickIndex}_both`, [sSum, vSum]);
+            if (vSum.runStatus !== 'finalized') return buildResult(`tick${tickIndex}_village`);
+        }
+
+        return buildResult(null);
+    } finally {
+        fx.cleanup();
+    }
+}
+
 const REGISTRY = [
     { name: 'baseline_legacy_left', suite: 'baseline', run: runBaseline },
     { name: 'roundtrip_short_steps', suite: 'mechanical', run: runRoundtripShortSteps },
@@ -634,10 +846,12 @@ const REGISTRY = [
     { name: 'siege_from_stronghold_open', suite: 'siege', run: ep => runSiegeCase('siege_from_stronghold_open', { barricaded: false }, ep) },
     { name: 'siege_from_stronghold_barricaded', suite: 'siege', run: ep => runSiegeCase('siege_from_stronghold_barricaded', { barricaded: true }, ep) },
     { name: 'siege_player_at_gate', suite: 'siege', run: ep => runSiegeCase('siege_player_at_gate', { barricaded: true, playerAtGate: true }, ep) },
+    { name: 'siege_long_arc', suite: 'long', run: ep => runLongArcCase(ep, { name: 'siege_long_arc', jointStepHours: [6, 8, 8, 8, 8], includeTrainer: false }) },
+    { name: 'siege_week_arc', suite: 'long', run: ep => runLongArcCase(ep, { name: 'siege_week_arc', jointStepHours: Array(13).fill(12), includeTrainer: true }) },
 ];
 
 const selected = REGISTRY.filter(entry =>
-    (args.suite === 'all' || entry.suite === args.suite)
+    (args.case !== 'all' || args.suite === 'all' || entry.suite === args.suite)
     && (args.case === 'all' || entry.name === args.case));
 
 if (!selected.length) {
@@ -645,11 +859,11 @@ if (!selected.length) {
     process.exit(1);
 }
 
-const needsLive = !args['dry-run'] && selected.some(entry => entry.suite === 'siege');
+const needsLive = !args['dry-run'] && selected.some(entry => entry.suite === 'siege' || entry.suite === 'long');
 const endpoint = needsLive ? await discoverEndpoint() : null;
 const results = [];
 for (const entry of selected) {
-    if (args['dry-run'] && entry.suite !== 'siege') {
+    if (args['dry-run'] && entry.suite !== 'siege' && entry.suite !== 'long') {
         const fx = createFixture({ barricaded: true });
         try {
             const preview = buildDryRunPrompt(fx, fx.strongholdId);
@@ -661,9 +875,9 @@ for (const entry of selected) {
     }
     const result = await entry.run(endpoint);
     results.push(result);
-    if (result.suite === 'siege' && !result.dryRun) {
-        const { trace: _trace, narratorSnapshot: _snap, villageThreads: _threads, ...compact } = result;
-        void _trace; void _snap; void _threads;
+    if ((result.suite === 'siege' || result.suite === 'long') && !result.dryRun) {
+        const { trace: _trace, narratorSnapshot: _snap, villageThreads: _threads, strongholdSnapshot: _sSnap, villageSnapshot: _vSnap, ...compact } = result;
+        void _trace; void _snap; void _threads; void _sSnap; void _vSnap;
         console.log(JSON.stringify(compact));
     } else {
         console.log(JSON.stringify(result));

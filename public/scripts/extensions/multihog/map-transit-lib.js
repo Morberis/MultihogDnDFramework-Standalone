@@ -110,6 +110,17 @@ export function normalizeJourneysList(raw) {
     return out;
 }
 
+function truncateAtWord(text, maxLen) {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (maxLen <= 0) return '';
+    if (clean.length <= maxLen) return clean;
+    if (maxLen <= 1) return '…'.slice(0, maxLen);
+    const slice = clean.slice(0, maxLen - 1);
+    const lastSpace = slice.lastIndexOf(' ');
+    const cut = lastSpace >= Math.floor((maxLen - 1) * 0.5) ? slice.slice(0, lastSpace) : slice;
+    return `${cut.replace(/[\s,;:.—-]+$/, '')}…`;
+}
+
 function describeCarrierForObservable(carrier, cargo, { fromSiteLabel = '', routeName = '' } = {}) {
     const count = Number.isInteger(carrier?.count) && carrier.count > 1 ? carrier.count : 0;
     const head = count ? `${count} ${carrier.name}` : String(carrier?.name || 'An arriving group').trim();
@@ -117,9 +128,8 @@ function describeCarrierForObservable(carrier, cargo, { fromSiteLabel = '', rout
         .map(item => String(item?.name || '').trim())
         .filter(Boolean);
     const carrying = cargoNames.length ? ` carrying ${cargoNames.join(', ')}` : '';
-    const origin = fromSiteLabel ? ` from ${fromSiteLabel}` : '';
-    const road = routeName ? ` via ${routeName}` : '';
-    return `${head}${carrying} arrived${origin}${road}.`;
+    const road = routeName ? ` via ${routeName}` : (fromSiteLabel ? ` from ${fromSiteLabel}` : '');
+    return `${head}${carrying} arrived${road}.`;
 }
 
 export function buildJourneyFromDeparture(departure, {
@@ -140,11 +150,16 @@ export function buildJourneyFromDeparture(departure, {
         fromSiteLabel: String(fromSiteLabel || '').trim(),
         routeName: resolvedRouteName,
     });
-    const intentParts = [
-        String(departure.purpose || '').trim(),
-        String(departure.cause || '').trim(),
-    ].filter(Boolean);
-    const actorIntent = intentParts.join(' — ');
+    const purpose = String(departure.purpose || '').trim();
+    const cause = String(departure.cause || '').trim();
+    let actorIntent = purpose || cause;
+    if (purpose && cause) {
+        const pLow = purpose.toLowerCase();
+        const cLow = cause.toLowerCase();
+        if (pLow.includes(cLow)) actorIntent = purpose;
+        else if (cLow.includes(pLow)) actorIntent = cause;
+        else actorIntent = `${purpose} — ${cause}`;
+    }
     return normalizeJourney({
         id: idGenerator(),
         status: 'in_transit',
@@ -327,9 +342,18 @@ export function applyJourneyArrivalToDocument(document, journeyRaw, { currentTim
     working.assets.push(arrivedCarrier, ...arrivedCargo);
     const nextDocument = normalizeDungeonMapDocument(working, working.site);
     const at = journey.arrivesAtLabel || currentTime || '';
-    const cause = journey.handoff.actorIntent
-        ? `${journey.handoff.observable} [ACTOR INTENT — private to arriving group, not known to defenders unless observed: ${journey.handoff.actorIntent}]`
-        : journey.handoff.observable;
+    const MAX_THREAD_CAUSE = 240;
+    const INTENT_PREFIX = ' [PRIVATE INTENT: ';
+    const INTENT_SUFFIX = ']';
+    let cause;
+    if (journey.handoff.actorIntent) {
+        const obs = truncateAtWord(journey.handoff.observable, 110);
+        const remaining = MAX_THREAD_CAUSE - obs.length - INTENT_PREFIX.length - INTENT_SUFFIX.length;
+        const intent = remaining > 0 ? truncateAtWord(journey.handoff.actorIntent, remaining) : '';
+        cause = intent ? `${obs}${INTENT_PREFIX}${intent}${INTENT_SUFFIX}` : truncateAtWord(journey.handoff.observable, MAX_THREAD_CAUSE);
+    } else {
+        cause = truncateAtWord(journey.handoff.observable, MAX_THREAD_CAUSE);
+    }
     const thread = {
         id: arrivalOperationId,
         at,

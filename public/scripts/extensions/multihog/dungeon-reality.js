@@ -2562,7 +2562,11 @@ export function applyDungeonMapTransaction(document, transaction, options = {}) 
             if (operation.state != null) {
                 const state = validateEnumField(coerceAssetState(operation.state), ASSET_STATES, `${path}.state`, errors);
                 if (state) {
-                    if (evidence === 'EVOLVED' && isPlayCanonLockedState(asset.state) && !isPlayCanonLockedState(state)) {
+                    const currentLockedState = coerceAssetState(asset.state);
+                    const permanentlyLocked = ['DEAD', 'DESTROYED', 'REMOVED'].includes(currentLockedState);
+                    const evolutionOwnedUnrevealed = asset.origin === 'MAP_EVOLUTION' && asset.knowledge === 'UNREVEALED';
+                    if (evidence === 'EVOLVED' && isPlayCanonLockedState(asset.state) && !isPlayCanonLockedState(state)
+                        && (permanentlyLocked || !evolutionOwnedUnrevealed)) {
                         errors.push(mapError('PLAY_CANON_LOCKED', `${path}.state`, state, `Asset state is ${asset.state}. Map Evolution cannot revive play-established outcomes; add a new distinct entity instead.`));
                         continue;
                     }

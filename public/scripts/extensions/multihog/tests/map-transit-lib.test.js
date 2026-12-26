@@ -183,7 +183,35 @@ describe('map-transit-lib & DEPART_ASSET', () => {
         expect(arrivedCarrier.knowledge).toBe('UNREVEALED');
         expect(arrivedCargo.location).toBe('goblin-raiders-2');
         expect(arrivedCargo.entity_id).toBe('ent-2');
-        expect(landed.thread.cause).toContain('ACTOR INTENT');
+        expect(landed.thread.cause).toContain('[PRIVATE INTENT:');
+        expect(landed.thread.cause.endsWith(']')).toBe(true);
+        expect(landed.thread.cause.length).toBeLessThanOrEqual(240);
+
+        // Verbose observable + long purpose/cause stays <= 240 chars with balanced brackets and clean word boundaries.
+        const verboseJourney = buildJourneyFromDeparture({
+            ...departed.departures[0],
+            routeName: 'The Long Winding Muddy Northern Causeway Past the Old Quarry',
+            cause: 'Provisions at the stronghold are down to moldy turnip skins and stagnant cistern water after three days of cold sleet.',
+            purpose: 'Raid the fortified Millbrook stone granary for winter grain sacks and haul whatever can be carried back before dawn.',
+            carrier: { ...departed.departures[0].carrier, name: 'Starving goblin warband raiders' },
+            cargo: [
+                { ...departed.departures[0].cargo[0], name: 'Branded yellow-tooth leather satchel' },
+                { id: 'rope', kind: 'OBJECT', name: 'Coiled hemp climbing rope and grappling hooks', location: 'goblin-raiders', state: 'INTACT', knowledge: 'UNREVEALED', detail: '' },
+            ],
+        }, {
+            operationId: 'evo-dep-verbose',
+            departedAtMinutes: 480,
+            departedAtLabel: 'Day 1, 08:00 AM',
+            arrivesAtMinutes: 840,
+            arrivesAtLabel: 'Day 1, 02:00 PM',
+            fromSiteLabel: 'Goblin Stronghold',
+            idGenerator: () => 'jrn-verbose',
+        });
+        const verboseLanded = applyJourneyArrivalToDocument(villageDoc(), verboseJourney, { currentTime: 'Day 1, 02:00 PM' });
+        expect(verboseLanded.thread.cause.length).toBeLessThanOrEqual(240);
+        expect(verboseLanded.thread.cause).toContain('[PRIVATE INTENT:');
+        expect(verboseLanded.thread.cause.endsWith(']')).toBe(true);
+        expect(verboseLanded.thread.cause).toContain('…]');
 
         // Replaying arrival onto the same document deduplicates by entity_id.
         const replay = applyJourneyArrivalToDocument(landed.document, journey);
@@ -231,5 +259,32 @@ describe('map-transit-lib & DEPART_ASSET', () => {
         expect(text).toContain('A small farming village with a granary and chapel.');
         expect(text).not.toContain('hidden relic');
         expect(text).not.toContain('Player-only rumor');
+    });
+
+    it('allows Evolution to reactivate its own unrevealed non-kill props while keeping DEAD/DESTROYED/KNOWN locked', () => {
+        const doc = normalizeDungeonMapDocument({
+            version: 3,
+            site: 'Goblin Stronghold',
+            kind: 'DUNGEON',
+            areas: [{ id: 'gate', name: 'Gate', knowledge: 'UNREVEALED', geometry: [], connections: [] }],
+            assets: [
+                { id: 'bramble-plug', kind: 'OBJECT', name: 'Bramble Plug', location: 'gate', state: 'DEACTIVATED', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION', detail: 'Hauled aside.' },
+                { id: 'known-trap', kind: 'TRAP', name: 'Known Trap', location: 'gate', state: 'DEACTIVATED', knowledge: 'KNOWN', origin: 'MAP_EVOLUTION', detail: 'Disarmed by party.' },
+                { id: 'dead-scout', kind: 'CREATURE', name: 'Dead Scout', location: 'gate', state: 'DEAD', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION', detail: 'Killed.' },
+                { id: 'smashed-door', kind: 'BARRIER', name: 'Smashed Door', location: 'gate', state: 'DESTROYED', knowledge: 'UNREVEALED', origin: 'MAP_EVOLUTION', detail: 'Broken.' },
+            ],
+        });
+        expect(applyDungeonMapTransaction(doc, {
+            operation_id: 'evo-reset-plug',
+            operations: [{ op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: 'bramble-plug', state: 'INTACT', cause: 'Hauled back across the passage.' }],
+        }).ok).toBe(true);
+        for (const [id, nextState] of [['known-trap', 'ARMED'], ['dead-scout', 'ACTIVE'], ['smashed-door', 'INTACT']]) {
+            const res = applyDungeonMapTransaction(doc, {
+                operation_id: `evo-block-${id}`,
+                operations: [{ op: 'SET_ASSET', evidence: 'EVOLVED', asset_id: id, state: nextState, cause: 'Should stay locked.' }],
+            });
+            expect(res.ok).toBe(false);
+            expect(res.errors[0].code).toBe('PLAY_CANON_LOCKED');
+        }
     });
 });
