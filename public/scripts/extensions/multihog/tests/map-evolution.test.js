@@ -1305,7 +1305,7 @@ describe('Map Evolution', () => {
         expect(browserEvolution).toContain('submitEvolutionTask');
         expect(evolution).toContain('OPEN CAUSAL THREADS (THIS SITE)');
         expect(evolution).toContain('settings.mapEvolutionThreadsBySite');
-        expect(evolution).toContain('Field reminder: Every operation needs a short cause');
+        expect(evolution).toContain('Field reminder: Every operation MUST include "evidence": "EVOLVED" and a short cause');
         expect(evolution).not.toContain('groundMapsAfterWorldProgression');
         expect(browserEvolution).not.toContain('maybeRunMapEvolution');
         expect(browserEvolution).not.toContain('persistMapEvolutionState');

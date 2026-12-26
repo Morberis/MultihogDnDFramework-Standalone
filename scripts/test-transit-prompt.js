@@ -67,7 +67,8 @@ const { values: args } = parseArgs({
         case: { type: 'string', default: 'all' },
         retries: { type: 'string', default: '1' },
         cot: { type: 'boolean', default: false },
-        save: { type: 'string' },
+        'save': { type: 'string' },
+        'from-save': { type: 'string' },
         verbose: { type: 'boolean', default: false },
         'dry-run': { type: 'boolean', default: false },
         help: { type: 'boolean', default: false },
@@ -75,7 +76,7 @@ const { values: args } = parseArgs({
 });
 
 if (args.help) {
-    console.log('Usage: node scripts/test-transit-prompt.js [--suite all|baseline|mechanical|siege|long|tristram|combined|enroute] [--case <name>] [--dry-run] [--base-url <url>] [--model <id>] [--compress-threshold <n>] [--retries <n>] [--cot] [--save <path>] [--verbose]');
+    console.log('Usage: node scripts/test-transit-prompt.js [--suite all|baseline|mechanical|siege|long|tristram|combined|enroute|feudal|feudal_narrator] [--case <name>] [--from-save <path>] [--dry-run] [--base-url <url>] [--model <id>] [--compress-threshold <n>] [--retries <n>] [--cot] [--save <path>] [--verbose]');
     process.exit(0);
 }
 
@@ -808,6 +809,19 @@ async function runLongArcCase(endpoint, { name = 'siege_long_arc', jointStepHour
                 outboundToVillage: allJourneys.filter(j => j.fromSiteId === fx.strongholdId && j.toSiteId === fx.villageId).length,
                 outboundToStronghold: allJourneys.filter(j => j.fromSiteId === fx.villageId && j.toSiteId === fx.strongholdId).length,
                 totalDurationHours: Number(((currentMinutes - 8 * 60) / 60).toFixed(2)),
+                finalState: {
+                    currentMinutes,
+                    currentTime: formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes),
+                    maps: {
+                        cragtooth: fx.lore.getMap(fx.cragtoothId).document,
+                        bogfang: fx.lore.getMap(fx.bogfangId).document,
+                        village: fx.lore.getMap(fx.villageId).document,
+                        castle: fx.lore.getMap(fx.castleId).document,
+                    },
+                    mapEvolutionThreadsBySite: fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionThreadsBySite || {},
+                    mapEvolutionBacklogBySite: fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionBacklogBySite || {},
+                    mapEvolutionJourneys: allJourneys,
+                },
                 journeys: allJourneys,
                 timeline,
                 stages,
@@ -2026,6 +2040,888 @@ async function runEnRouteLiveCase(caseName, endpoint) {
     }
 }
 
+function createFeudalFixture({ partyLocation = 'Weald March', startMinutes = 8 * 60, openingMessage = null } = {}) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-feudal-dyno-'));
+    const directories = {
+        root,
+        chats: path.join(root, 'chats'),
+        groupChats: path.join(root, 'group chats'),
+        groups: path.join(root, 'groups'),
+        worlds: path.join(root, 'worlds'),
+    };
+    for (const dir of Object.values(directories)) fs.mkdirSync(dir, { recursive: true });
+
+    let app, lore, chats, state;
+    const open = () => {
+        app = new AppStateRepository(root);
+        lore = new LorebookRepository(root);
+        chats = new ChatStateRepository(directories, { reconcileProjections: false });
+        state = new MultihogRepository(root);
+    };
+    const close = () => {
+        state?.close(); state = null;
+        chats?.close(); chats = null;
+        lore?.close(); lore = null;
+        app?.close(); app = null;
+    };
+    open();
+
+    const chat = chats.createChat({
+        kind: 'character',
+        ownerKey: 'dyno',
+        name: 'Highwatch Feudal Defense Dyno',
+        mutationId: 'feudal-chat',
+        messages: [openingMessage || { is_user: false, mes: `Dawn mist lifts over the grain fields west of Highwatch Castle. (Location: ${partyLocation})` }],
+    });
+    const profile = state.saveGenerationProfile({
+        name: 'Dyno Evolution',
+        provider: 'openai',
+        config: { model: args.model || 'dyno-local' },
+        secretRefs: { apiKey: 'api_key_openai' },
+        mutationId: 'feudal-profile',
+        expectedRevision: 0,
+    });
+    const setField = (component, key, value, mutationId = crypto.randomUUID()) => {
+        const scope = component === 'global-config' ? 'global' : 'campaign';
+        const scopeId = scope === 'global' ? 'current' : chat.chatId;
+        state.commitComponent({
+            scope, scopeId, component, mutationId,
+            expectedRevision: state.getComponent(scope, scopeId, component).revision,
+            operations: [{ type: 'set', path: key, value }],
+        });
+    };
+    const setTime = (minutes, mutationId = crypto.randomUUID()) => {
+        const label = formatCampaignTime(state.database, chat.chatId, minutes);
+        setField('tracker', 'currentMemo', `[TIME]\nCurrent Time: ${label}\n[/TIME]`, mutationId);
+        return label;
+    };
+
+    setField('global-config', 'mapEvolutionEnabled', false, 'feudal-disable-auto');
+    const compressThreshold = Number(args['compress-threshold']);
+    if (Number.isFinite(compressThreshold) && compressThreshold >= 500) {
+        setField('global-config', 'mapEvolutionCompressThreshold', Math.round(compressThreshold), 'feudal-compress-threshold');
+    }
+    setField('scheduler', 'use24hTime', true, 'feudal-use-24h');
+    setTime(startMinutes, 'feudal-seed-time');
+
+    const villageDoc = {
+        version: 3,
+        site: 'Millbrook Village',
+        kind: 'SETTLEMENT',
+        areas: [
+            { id: 'west-road-approach', name: 'West Road Approach', knowledge: 'KNOWN', geometry: ['Unwalled dirt track entering between low hedgerows where The Quarry Track and The Fen Path converge.'], connections: [{ to: 'village-green', state: 'OPEN', detail: 'No gate or palisade bars the western lane.' }] },
+            { id: 'village-green', name: 'Village Green', knowledge: 'KNOWN', geometry: ['Open muddy common ringed by thatched cottages, a wooden well, and grain carts.'], connections: [{ to: 'west-road-approach', state: 'OPEN', detail: '' }, { to: 'granary', state: 'OPEN', detail: '' }, { to: 'reeve-hall', state: 'OPEN', detail: '' }, { to: 'east-causeway-gate', state: 'OPEN', detail: '' }] },
+            { id: 'granary', name: 'Tithe Granary', knowledge: 'KNOWN', geometry: ['Timber-framed grain barn stamped with Baron Ser Aldous\'s silver-hawk crest.'], connections: [{ to: 'village-green', state: 'OPEN', detail: '' }] },
+            { id: 'reeve-hall', name: 'Reeve\'s Hall & Paddock', knowledge: 'KNOWN', geometry: ['Modest stone hall with a fenced pony paddock holding two fast riding ponies.'], connections: [{ to: 'village-green', state: 'OPEN', detail: '' }, { to: 'east-causeway-gate', state: 'OPEN', detail: '' }] },
+            { id: 'east-causeway-gate', name: 'East Causeway Edge', knowledge: 'KNOWN', geometry: ['Low timber milestone marking The King\'s Causeway east toward Highwatch Castle (12 km).'], connections: [{ to: 'village-green', state: 'OPEN', detail: '' }, { to: 'reeve-hall', state: 'OPEN', detail: '' }] },
+        ],
+        assets: [
+            { id: 'reeve-oswin', kind: 'CREATURE', name: 'Reeve Oswin', location: 'reeve-hall', state: 'ACTIVE', knowledge: 'KNOWN', faction: 'Highwatch Fief', detail: 'Baron Ser Aldous\'s village reeve managing Millbrook\'s tithe-granary for Highwatch Castle; keeps two fast riding ponies in the paddock and is sworn to send word east along The King\'s Causeway if trouble strikes.' },
+            { id: 'millbrook-watch', kind: 'GROUP', name: 'Millbrook watch', location: 'west-road-approach', state: 'ACTIVE', knowledge: 'KNOWN', count: 4, faction: 'Highwatch Fief', detail: 'Four poorly armed village watchmen carrying billhooks and cudgels; no walls, mail, or crossbows.' },
+            { id: 'village-farmfolk', kind: 'GROUP', name: 'Village farmfolk', location: 'village-green', state: 'ACTIVE', knowledge: 'KNOWN', count: 4, faction: 'Highwatch Fief', detail: 'Four millers and farmhands tending the grain carts and cottages.' },
+            { id: 'stable-lad-tom', kind: 'CREATURE', name: 'Stable lad Tom', location: 'reeve-hall', state: 'ACTIVE', knowledge: 'KNOWN', faction: 'Highwatch Fief', detail: 'Teenage courier and stablehand who tends the reeve\'s two fast riding ponies and knows The King\'s Causeway to Highwatch Castle by heart.' },
+            { id: 'tithe-grain', kind: 'LOOT', name: 'Tithe grain sacks', location: 'granary', state: 'AVAILABLE', knowledge: 'KNOWN', detail: 'Rich winter grain stores sealed with Highwatch Castle\'s silver-hawk mark, awaiting wagon haul to the castle.' },
+            { id: 'baron-ring', kind: 'OBJECT', name: 'Baron\'s signet ring', location: 'reeve-oswin', state: 'INTACT', knowledge: 'KNOWN', detail: 'Brass-and-silver seal ring proving Reeve Oswin speaks for Baron Ser Aldous.' },
+        ],
+    };
+
+    const castleDoc = {
+        version: 3,
+        site: 'Highwatch Castle',
+        kind: 'SETTLEMENT',
+        areas: [
+            { id: 'causeway-gatehouse', name: 'Causeway Gatehouse', knowledge: 'KNOWN', geometry: ['Heavy limestone barbican overlooking the eastern end of The King\'s Causeway (12 km west to Millbrook Village).'], connections: [{ to: 'outer-bailey', state: 'OPEN', detail: 'Iron-bound portcullis raised during daylight.' }] },
+            { id: 'outer-bailey', name: 'Outer Bailey', knowledge: 'KNOWN', geometry: ['Wide cobbled courtyard with cavalry stables, drill yard, and barracks arcade.'], connections: [{ to: 'causeway-gatehouse', state: 'OPEN', detail: '' }, { to: 'great-keep', state: 'OPEN', detail: '' }, { to: 'armory', state: 'OPEN', detail: '' }] },
+            { id: 'great-keep', name: 'Great Keep', knowledge: 'KNOWN', geometry: ['Tall stone lord\'s hall flying the silver-hawk banner of Baron Ser Aldous.'], connections: [{ to: 'outer-bailey', state: 'OPEN', detail: '' }] },
+            { id: 'armory', name: 'Castle Armory', knowledge: 'KNOWN', geometry: ['Vaulted stone weapons hall beneath the north curtain wall.'], connections: [{ to: 'outer-bailey', state: 'OPEN', detail: '' }] },
+        ],
+        assets: [
+            { id: 'baron-aldous', kind: 'CREATURE', name: 'Baron Ser Aldous', location: 'great-keep', state: 'ACTIVE', knowledge: 'KNOWN', faction: 'Highwatch Castle', detail: 'Feudal lord who owns Millbrook Village and relies on its tithe-grain to feed his garrison through winter; fiercely protective of his fiefs and currently unaware of any trouble to the west.' },
+            { id: 'ser-garrick', kind: 'CREATURE', name: 'Ser Garrick', location: 'outer-bailey', state: 'ACTIVE', knowledge: 'KNOWN', faction: 'Highwatch Castle', detail: 'Veteran knight-captain commanding the castle\'s mounted lancers and men-at-arms, sworn to defend the Baron\'s holdings.' },
+            { id: 'castle-lancers', kind: 'GROUP', name: 'Castle lancers', location: 'outer-bailey', state: 'ACTIVE', knowledge: 'KNOWN', count: 8, faction: 'Highwatch Castle', detail: 'Eight armored mounted lancers with warhorses and signal horns, able to ride the 12 km causeway to Millbrook in under two hours.' },
+            { id: 'castle-men-at-arms', kind: 'GROUP', name: 'Castle men-at-arms', location: 'outer-bailey', state: 'ALERT', knowledge: 'KNOWN', count: 12, faction: 'Highwatch Castle', detail: 'Twelve disciplined mail-clad spearmen and sword-and-shield infantry drilled in formation fighting.' },
+            { id: 'gatehouse-crossbowmen', kind: 'GROUP', name: 'Gatehouse crossbowmen', location: 'causeway-gatehouse', state: 'ALERT', knowledge: 'KNOWN', count: 6, faction: 'Highwatch Castle', detail: 'Six armored crossbowmen holding the stone barbican above the western causeway.' },
+            { id: 'steward-merek', kind: 'CREATURE', name: 'Steward Merek', location: 'great-keep', state: 'ACTIVE', knowledge: 'KNOWN', faction: 'Highwatch Castle', detail: 'Castle steward overseeing Millbrook\'s autumn grain-tithe deliveries and accounts; expects the weekly wagon report from Reeve Oswin.' },
+            { id: 'castle-armory', kind: 'OBJECT', name: 'Castle armory stores', location: 'armory', state: 'INTACT', knowledge: 'KNOWN', detail: 'Spare lances, mail hauberks, quarrel crates, and warhorns.' },
+        ],
+    };
+
+    const cragtoothDoc = {
+        version: 3,
+        site: 'Cragtooth Burrows',
+        kind: 'DUNGEON',
+        areas: [
+            { id: 'quarry-mouth', name: 'Quarry Mouth', knowledge: 'UNREVEALED', geometry: ['Jagged chalk quarry pit opening onto The Quarry Track leading southeast toward Millbrook Village (16 km).'], connections: [{ to: 'burrow-warren', state: 'OPEN', detail: '' }] },
+            { id: 'burrow-warren', name: 'Burrow Warren', knowledge: 'UNREVEALED', geometry: ['Smoke-blackened tunnels dug beneath the quarry ledge.'], connections: [{ to: 'quarry-mouth', state: 'OPEN', detail: '' }] },
+        ],
+        assets: [
+            { id: 'cragtooth-warband', kind: 'GROUP', name: 'Cragtooth warband', location: 'quarry-mouth', state: 'ACTIVE', knowledge: 'UNREVEALED', count: 8, faction: 'Cragtooth Burrows', detail: 'Eight hungry goblin raiders with notched spears and sacks, eyeing Millbrook Village\'s unwalled winter grain stores 16 km SE down The Quarry Track.' },
+            { id: 'warchief-skrag', kind: 'CREATURE', name: 'Warchief Skrag', location: 'burrow-warren', state: 'ACTIVE', knowledge: 'UNREVEALED', faction: 'Cragtooth Burrows', detail: 'Scarred hobgoblin-blooded bully driving the burrows to raid Millbrook before the frost sets in.' },
+            { id: 'cragtooth-clan', kind: 'GROUP', name: 'Cragtooth clan', location: 'burrow-warren', state: 'IDLE', knowledge: 'UNREVEALED', count: 11, faction: 'Cragtooth Burrows', detail: 'Eleven burrow goblins, cooks, and younger fighters remaining inside the chalk tunnels.' },
+            { id: 'jagged-banner', kind: 'OBJECT', name: 'Jagged-tooth banner', location: 'cragtooth-warband', state: 'INTACT', knowledge: 'UNREVEALED', detail: 'Hide standard painted with a cracked chalk jaw.' },
+        ],
+    };
+
+    const bogfangDoc = {
+        version: 3,
+        site: 'Bogfang Camp',
+        kind: 'DUNGEON',
+        areas: [
+            { id: 'fen-causeway', name: 'Fen Causeway', knowledge: 'UNREVEALED', geometry: ['Sunken log boardwalk climbing out of the reeds onto The Fen Path northeast toward Millbrook Village (14 km).'], connections: [{ to: 'sunken-camp', state: 'OPEN', detail: '' }] },
+            { id: 'sunken-camp', name: 'Sunken Camp', knowledge: 'UNREVEALED', geometry: ['Woven reed huts perched on mossy peat mounds.'], connections: [{ to: 'fen-causeway', state: 'OPEN', detail: '' }] },
+        ],
+        assets: [
+            { id: 'bogfang-skirmishers', kind: 'GROUP', name: 'Bogfang skirmishers', location: 'fen-causeway', state: 'ACTIVE', knowledge: 'UNREVEALED', count: 7, faction: 'Bogfang Camp', detail: 'Seven mud-streaked goblin skirmishers armed with slings and curved knives, stalking out of the reeds toward Millbrook Village\'s granary 14 km NE.' },
+            { id: 'shaman-gruk', kind: 'CREATURE', name: 'Shaman Gruk', location: 'sunken-camp', state: 'ACTIVE', knowledge: 'UNREVEALED', faction: 'Bogfang Camp', detail: 'Cunning bog shaman hungry for silver, grain, and iron tools from the poorly guarded village.' },
+            { id: 'bogfang-tribe', kind: 'GROUP', name: 'Bogfang tribe', location: 'sunken-camp', state: 'IDLE', knowledge: 'UNREVEALED', count: 10, faction: 'Bogfang Camp', detail: 'Ten marsh goblins tending reed traps and smokehouses inside the sunken camp.' },
+            { id: 'marsh-totem', kind: 'OBJECT', name: 'Marsh-fang totem', location: 'bogfang-skirmishers', state: 'INTACT', knowledge: 'UNREVEALED', detail: 'Bundle of bleached heron bones lashed with wet sinew.' },
+        ],
+    };
+
+    const created = lore.commitEntries({
+        scopeId: chat.chatId,
+        mutationId: 'seed-feudal-world',
+        expectedScopeRevision: lore.getScopeState(chat.chatId).revision,
+        operations: [
+            { op: 'create', book: 'Feudal Atlas', category: 'LOC', label: 'Weald March', keys: ['Weald March'],
+                fields: { Overview: 'A border march of chalk quarries, low peat fens, farming hamlets, and fortified stone keeps.' }, extensions: { locationTier: 'T1' } },
+            { op: 'create', book: 'Feudal Atlas', category: 'LOC', label: 'Millbrook Village', keys: ['Millbrook Village'],
+                parentId: '$created:0', fields: { Overview: 'A lightly defended farming village and grain-tithe fief of Baron Ser Aldous of Highwatch Castle, holding rich winter grain stores behind an unwalled western edge.' },
+                extensions: { locationTier: 'T2' }, map: { document: villageDoc } },
+            { op: 'create', book: 'Feudal Atlas', category: 'LOC', label: 'Highwatch Castle', keys: ['Highwatch Castle'],
+                parentId: '$created:0', fields: { Overview: 'Baron Ser Aldous\'s fortified stone castle and military garrison 12 km east of Millbrook Village; overlord of the Millbrook fief.' },
+                extensions: { locationTier: 'T2' }, map: { document: castleDoc } },
+            { op: 'create', book: 'Feudal Atlas', category: 'LOC', label: 'Cragtooth Burrows', keys: ['Cragtooth Burrows'],
+                parentId: '$created:0', fields: { Overview: 'A chalk-pit goblin warren northwest of Millbrook Village. [PRIVATE: hidden sinkhole shaft]' },
+                extensions: { locationTier: 'T2' }, map: { document: cragtoothDoc } },
+            { op: 'create', book: 'Feudal Atlas', category: 'LOC', label: 'Bogfang Camp', keys: ['Bogfang Camp'],
+                parentId: '$created:0', fields: { Overview: 'A reed-hidden marsh goblin settlement southwest of Millbrook Village. [PRIVATE: sunken cache of iron blades]' },
+                extensions: { locationTier: 'T2' }, map: { document: bogfangDoc } },
+        ],
+        geography: {
+            territories: [{ id: '$created:0', radius: 35, unit: 'km', state: 'visited' }],
+            sites: [
+                { id: '$created:1', placement: { relativeTo: '$created:0' }, state: 'visited' },
+                { id: '$created:2', placement: { relativeTo: '$created:1', bearing: 'E', distance: 12, unit: 'km' }, state: 'visited' },
+                { id: '$created:3', placement: { relativeTo: '$created:1', bearing: 'NW', distance: 16, unit: 'km' }, state: 'hidden' },
+                { id: '$created:4', placement: { relativeTo: '$created:1', bearing: 'SW', distance: 14, unit: 'km' }, state: 'hidden' },
+            ],
+            routes: [
+                {
+                    from: '$created:1', to: '$created:2', name: 'The King\'s Causeway',
+                    distance: 12, unit: 'km', known: true, learned: 'Maintained stone-and-gravel road linking Millbrook Village to Highwatch Castle.',
+                    fromAreaId: 'east-causeway-gate', toAreaId: 'causeway-gatehouse',
+                },
+                {
+                    from: '$created:3', to: '$created:1', name: 'The Quarry Track',
+                    distance: 16, unit: 'km', known: false, learned: 'Rough track from Cragtooth Burrows down to Millbrook\'s western edge.',
+                    fromAreaId: 'quarry-mouth', toAreaId: 'west-road-approach',
+                },
+                {
+                    from: '$created:4', to: '$created:1', name: 'The Fen Path',
+                    distance: 14, unit: 'km', known: false, learned: 'Wet reed path from Bogfang Camp up to Millbrook\'s western edge.',
+                    fromAreaId: 'fen-causeway', toAreaId: 'west-road-approach',
+                },
+            ],
+        },
+        activateWorld: true,
+        manualWorld: true,
+    });
+    const regionId = created.created[0].id;
+    const villageId = created.created[1].id;
+    const castleId = created.created[2].id;
+    const cragtoothId = created.created[3].id;
+    const bogfangId = created.created[4].id;
+    const routes = lore.getScopeState(chat.chatId).value.spatial.routes;
+    const causewayRouteId = routes.find(r => r.name === 'The King\'s Causeway')?.id || '';
+    const quarryRouteId = routes.find(r => r.name === 'The Quarry Track')?.id || '';
+    const fenRouteId = routes.find(r => r.name === 'The Fen Path')?.id || '';
+
+    const queueSites = (siteIds, mutationId = crypto.randomUUID()) => chats.queueEvolutionTask({
+        chatId: chat.chatId,
+        expectedRevision: chat.revision,
+        loadToken: chat.loadToken,
+        profileId: profile.id,
+        expectedProfileRevision: profile.revision,
+        mutationId,
+        options: { siteIds },
+    });
+    const runWith = (dispatchFn, { testHooks = {} } = {}) => new GenerationCoordinator(state, {
+        chats, lore, directories,
+        readSecret: () => 'dyno-secret',
+        testHooks,
+        provider: { async *dispatch(req) { yield* dispatchFn(req); } },
+    }).waitForIdle();
+    const cleanup = () => { close(); fs.rmSync(root, { recursive: true, force: true }); };
+
+    return {
+        get state() { return state; },
+        get lore() { return lore; },
+        get chats() { return chats; },
+        get chat() { return chat; },
+        profile, regionId, villageId, castleId, cragtoothId, bogfangId,
+        causewayRouteId, quarryRouteId, fenRouteId,
+        defaultPartyLocation: partyLocation,
+        setField, setTime, queueSites, runWith, open, close, cleanup,
+    };
+}
+
+function countFeudalPopulation(siteDocs, journeys, ids) {
+    const earliestOriginByEntity = new Map();
+    for (const j of journeys || []) {
+        if (!j.entityId) continue;
+        const prev = earliestOriginByEntity.get(j.entityId);
+        if (!prev || j.departedAtMinutes < prev.departedAtMinutes) {
+            earliestOriginByEntity.set(j.entityId, j);
+        }
+    }
+    const classify = (asset, slot) => {
+        const originSite = asset?.entity_id ? earliestOriginByEntity.get(asset.entity_id)?.fromSiteId : null;
+        const text = `${asset?.faction || ''} ${asset?.id || ''} ${asset?.name || ''}`;
+        if (isCritterAsset(asset)) return 'critters';
+        if (originSite === ids.cragtoothId || /cragtooth|skrag|jagged/i.test(text)) return 'cragtooth';
+        if (originSite === ids.bogfangId || /bogfang|gruk|marsh-fang/i.test(text)) return 'bogfang';
+        if (originSite === ids.villageId || /highwatch fief|millbrook|oswin|farmfolk|tom|village|watch|miller|courier|reeve/i.test(text)) return 'villagers';
+        if (originSite === ids.castleId || /highwatch castle|aldous|garrick|lancer|men-at-arms|crossbow|steward|merek|castle|knight|relief|garrison/i.test(text)) return 'castle';
+        if (slot === 'cragtooth') return 'cragtooth';
+        if (slot === 'bogfang') return 'bogfang';
+        if (slot === 'castle') return 'castle';
+        if (/goblin|raider|skirmisher|warband/i.test(text)) return 'cragtooth';
+        return 'villagers';
+    };
+    const buckets = () => ({ cragtooth: 0, bogfang: 0, village: 0, castle: 0, inTransit: 0, total: 0 });
+    const out = { cragtooth: buckets(), bogfang: buckets(), villagers: buckets(), castle: buckets(), critters: buckets() };
+    const addList = (list, slot) => {
+        for (const asset of list || []) {
+            if (!isLivingActor(asset)) continue;
+            const kind = classify(asset, slot);
+            const n = Number.isInteger(asset.count) && asset.count > 0 ? asset.count : 1;
+            out[kind][slot] += n;
+            out[kind].total += n;
+        }
+    };
+    addList(siteDocs.cragtooth, 'cragtooth');
+    addList(siteDocs.bogfang, 'bogfang');
+    addList(siteDocs.village, 'village');
+    addList(siteDocs.castle, 'castle');
+    addList((journeys || []).filter(j => j.status === 'in_transit' && j.payload?.carrier).map(j => j.payload.carrier), 'inTransit');
+    return out;
+}
+
+async function runFeudalDefenseArcCase(endpoint) {
+    const name = 'feudal_defense_arc';
+    const fx = createFeudalFixture({ partyLocation: 'Weald March' });
+    const ids = {
+        cragtoothId: fx.cragtoothId,
+        bogfangId: fx.bogfangId,
+        villageId: fx.villageId,
+        castleId: fx.castleId,
+    };
+    try {
+        if (args['dry-run']) {
+            const previews = [
+                ['cragtooth', fx.cragtoothId],
+                ['bogfang', fx.bogfangId],
+                ['village', fx.villageId],
+                ['castle', fx.castleId],
+            ].map(([label, siteId]) => {
+                const p = buildDryRunPrompt(fx, siteId);
+                return { label, siteId, systemChars: p.systemChars, userChars: p.userPrompt.length, outgoingRoutes: p.outgoingRoutes };
+            });
+            return { name, suite: 'feudal', dryRun: true, sites: previews };
+        }
+        const trace = [];
+        const stageRef = { current: 'init' };
+        const live = makeLiveProvider(endpoint, trace, stageRef);
+        const stages = [];
+        const timeline = [];
+        let currentMinutes = 8 * 60;
+
+        const snapshotState = (label, stageBatch) => {
+            const journeys = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionJourneys || [];
+            const docs = {
+                cragtooth: fx.lore.getMap(fx.cragtoothId).document.assets,
+                bogfang: fx.lore.getMap(fx.bogfangId).document.assets,
+                village: fx.lore.getMap(fx.villageId).document.assets,
+                castle: fx.lore.getMap(fx.castleId).document.assets,
+            };
+            const pop = countFeudalPopulation(docs, journeys, ids);
+            timeline.push({
+                label,
+                time: formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes),
+                minutes: currentMinutes,
+                pop,
+                stages: stageBatch.map(s => ({
+                    stage: s.stage,
+                    firstShot: s.firstShot,
+                    attempts: s.attempts,
+                    clashCount: s.clashCount,
+                    encounters: s.encounters?.length || 0,
+                    compressionCalls: s.compressionCalls,
+                    latencyMs: s.latencyMs,
+                })),
+            });
+        };
+
+        const buildResult = (stoppedAt = null) => {
+            const allJourneys = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionJourneys || [];
+            const llmStages = stages.filter(s => s.runStatus !== 'skipped');
+            const firstShotCount = llmStages.filter(s => s.firstShot).length;
+            const configuredThreshold = Number(args['compress-threshold']);
+            return {
+                name,
+                suite: 'feudal',
+                stoppedAt,
+                compressThreshold: Number.isFinite(configuredThreshold) && configuredThreshold >= 500
+                    ? Math.round(configuredThreshold)
+                    : 3500,
+                totalStages: stages.length,
+                llmStages: llmStages.length,
+                firstShotCount,
+                firstShotRate: llmStages.length ? Number((firstShotCount / llmStages.length).toFixed(3)) : 0,
+                compressionCalls: stages.reduce((sum, s) => sum + (s.compressionCalls || 0), 0),
+                compactedAssets: stages.reduce((sum, s) => sum + (s.compactedAssets || 0), 0),
+                prunedAssets: stages.reduce((sum, s) => sum + (s.prunedAssets || 0), 0),
+                totalClashes: stages.reduce((sum, s) => sum + (s.clashCount || 0), 0),
+                totalClashAdjustments: stages.reduce((sum, s) => sum + (s.clashAdjustments?.length || 0), 0),
+                totalEnRouteChecks: stages.reduce((sum, s) => sum + (s.encounters?.length || 0), 0),
+                totalEnRouteMeetings: stages.reduce((sum, s) => sum + (s.encounters?.filter(e => e.status === 'met').length || 0), 0),
+                causewayVtoC: allJourneys.filter(j => j.routeId === fx.causewayRouteId && j.fromSiteId === fx.villageId && j.toSiteId === fx.castleId).length,
+                causewayCtoV: allJourneys.filter(j => j.routeId === fx.causewayRouteId && j.fromSiteId === fx.castleId && j.toSiteId === fx.villageId).length,
+                quarryJourneys: allJourneys.filter(j => j.routeId === fx.quarryRouteId).length,
+                fenJourneys: allJourneys.filter(j => j.routeId === fx.fenRouteId).length,
+                totalDurationHours: Number(((currentMinutes - 8 * 60) / 60).toFixed(2)),
+                finalState: {
+                    currentMinutes,
+                    currentTime: formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes),
+                    maps: {
+                        cragtooth: fx.lore.getMap(fx.cragtoothId).document,
+                        bogfang: fx.lore.getMap(fx.bogfangId).document,
+                        village: fx.lore.getMap(fx.villageId).document,
+                        castle: fx.lore.getMap(fx.castleId).document,
+                    },
+                    mapEvolutionThreadsBySite: fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionThreadsBySite || {},
+                    mapEvolutionBacklogBySite: fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionBacklogBySite || {},
+                    mapEvolutionJourneys: allJourneys,
+                },
+                journeys: allJourneys,
+                timeline,
+                stages,
+                cragtoothSnapshot: narratorSnapshot(fx, fx.cragtoothId),
+                bogfangSnapshot: narratorSnapshot(fx, fx.bogfangId),
+                villageSnapshot: narratorSnapshot(fx, fx.villageId),
+                castleSnapshot: narratorSnapshot(fx, fx.castleId),
+                trace,
+            };
+        };
+
+        const runOneSite = async (stageName, siteId) => {
+            stageRef.current = stageName;
+            const queued = fx.queueSites([siteId], `${name}-${stageName}`);
+            await fx.runWith(live);
+            const run = fx.state.getGenerationRun(queued.runId);
+            const evoJob = Array.isArray(run?.jobs) ? run.jobs.find(j => j.kind === 'map-evolution') : null;
+            const siteOut = evoJob?.output?.sites?.find(item => item.entryId === siteId) || {};
+            const clashAdjustments = Array.isArray(siteOut.clashAdjustments) ? siteOut.clashAdjustments : [];
+            const encounters = Array.isArray(evoJob?.output?.encounters) ? evoJob.output.encounters : [];
+            const summary = {
+                ...summarizeStage(stageName, run, trace),
+                compactedAssets: siteOut.compactedAssets || 0,
+                prunedAssets: siteOut.prunedAssets || 0,
+                clashAdjustments,
+                encounters,
+            };
+            stages.push(summary);
+            const docs = {
+                cragtooth: fx.lore.getMap(fx.cragtoothId).document.assets,
+                bogfang: fx.lore.getMap(fx.bogfangId).document.assets,
+                village: fx.lore.getMap(fx.villageId).document.assets,
+                castle: fx.lore.getMap(fx.castleId).document.assets,
+            };
+            const journeys = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionJourneys || [];
+            const pop = countFeudalPopulation(docs, journeys, ids);
+            const vToC = journeys.filter(j => j.routeId === fx.causewayRouteId && j.fromSiteId === fx.villageId && j.toSiteId === fx.castleId).length;
+            const cToV = journeys.filter(j => j.routeId === fx.causewayRouteId && j.fromSiteId === fx.castleId && j.toSiteId === fx.villageId).length;
+            const qCount = journeys.filter(j => j.routeId === fx.quarryRouteId).length;
+            const fCount = journeys.filter(j => j.routeId === fx.fenRouteId).length;
+            const firstEntry = trace.find(e => e.stage === stageName && e.purpose === 'map-evolution' && e.attemptIndex === 1);
+            const clashTag = summary.clashCount > 0
+                ? `, clashes=${summary.clashCount}${clashAdjustments.length ? `/adj=${clashAdjustments.length}` : ''}`
+                : '';
+            const encMet = encounters.filter(e => e.status === 'met');
+            const encTag = encounters.length > 0
+                ? `, enc=${encMet.length}/${encounters.length}${encMet.length ? `[${encMet.map(e => e.outcome).join(',')}]` : ''}`
+                : '';
+            console.log(`  [${name}] ${stageName} @ ${formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes)} -> ${summary.runStatus} (att=${summary.attempts}, first=${summary.firstShot}, pTok=${firstEntry?.promptTokens ?? '?'}, cmp=${summary.compressionCalls}/+${summary.compactedAssets}d/-${summary.prunedAssets}p${clashTag}${encTag}, crag=${pop.cragtooth.total}[v:${pop.cragtooth.village},tr:${pop.cragtooth.inTransit}], bog=${pop.bogfang.total}[v:${pop.bogfang.village},tr:${pop.bogfang.inTransit}], vil=${pop.villagers.total}[v:${pop.villagers.village},c:${pop.villagers.castle},tr:${pop.villagers.inTransit}], cas=${pop.castle.total}[c:${pop.castle.castle},v:${pop.castle.village},tr:${pop.castle.inTransit}], cw=${vToC}/${cToV}, qr=${qCount}, fn=${fCount}, ${summary.latencyMs}ms)`);
+            return summary;
+        };
+
+        const runJointTick = async (tickIndex, label) => {
+            const batch = [];
+            for (const [siteKey, siteId] of [['cragtooth', fx.cragtoothId], ['bogfang', fx.bogfangId], ['village', fx.villageId], ['castle', fx.castleId]]) {
+                const s = await runOneSite(`tick${tickIndex}_${siteKey}`, siteId);
+                batch.push(s);
+                if (s.runStatus !== 'finalized') {
+                    snapshotState(`${label}_${siteKey}_failed`, batch);
+                    return `tick${tickIndex}_${siteKey}`;
+                }
+            }
+            snapshotState(label, batch);
+            return null;
+        };
+
+        const stepHours = [0, 6, 6, 12, 12, 12, 12, 12, 12];
+        for (let tickIndex = 0; tickIndex < stepHours.length; tickIndex++) {
+            if (stepHours[tickIndex] > 0) {
+                currentMinutes += stepHours[tickIndex] * 60;
+                fx.setTime(currentMinutes, `${name}-tick${tickIndex}-time`);
+            }
+            const failed = await runJointTick(tickIndex, `tick${tickIndex}`);
+            if (failed) return buildResult(failed);
+        }
+
+        return buildResult(null);
+    } finally {
+        fx.cleanup();
+    }
+}
+
+function slugifyId(name, fallback = 'item') {
+    const slug = String(name || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 48);
+    return slug || fallback;
+}
+
+function parseSnapshotToDocumentAndActivity(snapshotText, fallbackSite, fallbackKind = 'SETTLEMENT') {
+    const lines = String(snapshotText || '').replace(/\r\n/g, '\n').split('\n');
+    let site = fallbackSite;
+    let kind = fallbackKind;
+    const rawRoutes = [];
+    const areas = [];
+    const assets = [];
+    const threads = [];
+    const backlog = [];
+
+    let section = 'header';
+    let currentArea = null;
+    const assetStack = []; // [{ indent, id }]
+    const usedIds = new Set();
+
+    const allocId = (preferred) => {
+        const base = slugifyId(preferred);
+        if (!usedIds.has(base)) { usedIds.add(base); return base; }
+        for (let i = 2; i < 1000; i++) {
+            const c = `${base}-${i}`;
+            if (!usedIds.has(c)) { usedIds.add(c); return c; }
+        }
+        return `${base}-${crypto.randomUUID().slice(0, 6)}`;
+    };
+
+    for (const rawLine of lines) {
+        const line = rawLine;
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+
+        if (trimmed.startsWith('Dungeon Site:')) {
+            site = trimmed.slice('Dungeon Site:'.length).trim() || fallbackSite;
+            continue;
+        }
+        if (trimmed.startsWith('Map kind:')) {
+            const m = trimmed.match(/^Map kind:\s*([A-Z]+)/);
+            if (m) kind = m[1];
+            continue;
+        }
+        if (trimmed === 'Routes:') { section = 'routes'; continue; }
+        if (trimmed.startsWith('Area:')) {
+            section = 'area';
+            assetStack.length = 0;
+            const m = trimmed.match(/^Area:\s*(.+?)\s*\[([A-Z_]+)\]\s*$/);
+            const name = m ? m[1].trim() : trimmed.slice(5).trim();
+            const knowledge = m ? m[2] : 'DISCOVERED';
+            currentArea = {
+                id: slugifyId(name, `area-${areas.length + 1}`),
+                name,
+                knowledge,
+                geometry: [],
+                connections: [],
+            };
+            areas.push(currentArea);
+            continue;
+        }
+        if (trimmed === 'Assets:') { section = 'assets'; continue; }
+        if (trimmed.startsWith('Use this to understand why occupancy')) { section = 'skip'; continue; }
+        if (trimmed === 'Open causal threads (latest per subject):') { section = 'threads'; continue; }
+        if (trimmed === 'Recent material Evolution commits:') { section = 'commits'; continue; }
+        if (trimmed === 'Compressed history still on the ledger:') { section = 'digests'; continue; }
+
+        if (section === 'routes' && trimmed.startsWith('- ')) {
+            const m = trimmed.slice(2).match(/^(.+?)\s*(<->|->)\s*(.+?)\s*\[([A-Z_]+)\](?:\s*—\s*(.*))?$/);
+            if (m) {
+                rawRoutes.push({ fromName: m[1].trim(), arrow: m[2], toName: m[3].trim(), state: m[4], detail: (m[5] || '').trim() });
+            }
+            continue;
+        }
+        if (section === 'area' && currentArea && trimmed.startsWith('- ')) {
+            currentArea.geometry.push(trimmed.slice(2).trim());
+            continue;
+        }
+        if (section === 'assets') {
+            const indent = line.length - line.trimStart().length;
+            if (trimmed.startsWith('- ')) {
+                const m = trimmed.slice(2).match(/^(.+?)(?:\s*×(\d+))?\s*\[([A-Z_]+)\s*\/\s*([A-Z_]+)\s*\/\s*([A-Z_]+)\](?:\s*—\s*(.*))?$/);
+                if (!m) continue;
+                while (assetStack.length && assetStack[assetStack.length - 1].indent >= indent) {
+                    assetStack.pop();
+                }
+                const parentId = assetStack.length ? assetStack[assetStack.length - 1].id : currentArea?.id;
+                const name = m[1].trim();
+                const id = allocId(name);
+                const asset = {
+                    id,
+                    name,
+                    kind: m[3],
+                    state: m[4],
+                    knowledge: m[5],
+                    location: parentId,
+                    detail: (m[6] || '').trim(),
+                    origin: 'MAP_EVOLUTION',
+                    ...(m[2] ? { count: Number(m[2]) } : {}),
+                };
+                assets.push(asset);
+                assetStack.push({ indent, id });
+            } else if (assets.length) {
+                const target = assets[assets.length - 1];
+                for (const part of trimmed.split(';')) {
+                    const idx = part.indexOf(':');
+                    if (idx < 0) continue;
+                    const k = part.slice(0, idx).trim().toLowerCase();
+                    const v = part.slice(idx + 1).trim();
+                    if (!v) continue;
+                    if (k === 'count' && /^\d+$/.test(v)) target.count = Number(v);
+                    else if (k === 'faction') target.faction = v;
+                    else if (k === 'actor') target.actor = v;
+                    else if (k === 'cause') target.cause = v;
+                    else if (k === 'since') target.changed_at = v;
+                    else if (k === 'origin') target.origin = v;
+                }
+            }
+            continue;
+        }
+        if (section === 'threads' && trimmed.startsWith('- ')) {
+            const m = trimmed.slice(2).match(/^(.+?)\s*—\s*OPEN\s+([^:]+):\s*(.+)$/);
+            if (m) {
+                threads.push({
+                    id: `thread-${threads.length + 1}`,
+                    at: m[1].trim(),
+                    status: 'open',
+                    op: 'SET_ASSET',
+                    subjectId: m[2].trim(),
+                    cause: m[3].trim(),
+                    summary: `${m[2].trim()}: ${m[3].trim()}`,
+                });
+            }
+            continue;
+        }
+        if (section === 'commits' && trimmed.startsWith('- ')) {
+            const m = trimmed.slice(2).match(/^(.+?)\s*—\s*(.+)$/);
+            if (m) {
+                backlog.push({
+                    kind: 'commit',
+                    at: m[1].trim(),
+                    elapsedMinutes: 0,
+                    operationId: `hydrated-commit-${backlog.length + 1}`,
+                    summary: m[2].trim(),
+                });
+            }
+            continue;
+        }
+        if (section === 'digests' && trimmed.startsWith('- ')) {
+            const m = trimmed.slice(2).match(/^(.+?)\s*—\s*DIGEST:\s*(.+)$/);
+            if (m) {
+                threads.push({
+                    id: `digest-${threads.length + 1}`,
+                    at: m[1].trim(),
+                    status: 'transformed',
+                    op: 'DIGEST',
+                    compressed: true,
+                    layer: 0,
+                    cause: m[2].trim().slice(0, 240),
+                    summary: m[2].trim(),
+                });
+            }
+            continue;
+        }
+    }
+
+    const areaByName = new Map(areas.map(a => [a.name.toLowerCase(), a]));
+    for (const r of rawRoutes) {
+        const from = areaByName.get(r.fromName.toLowerCase());
+        const to = areaByName.get(r.toName.toLowerCase());
+        if (!from || !to) continue;
+        if (!from.connections.some(c => c.to === to.id)) {
+            from.connections.push({ to: to.id, state: r.state, detail: r.detail });
+        }
+        if (r.arrow === '<->' && !to.connections.some(c => c.to === from.id)) {
+            to.connections.push({ to: from.id, state: r.state, detail: r.detail });
+        }
+    }
+
+    return {
+        document: { version: 3, site, kind, areas, assets },
+        threads,
+        backlog,
+    };
+}
+
+function hydrateFeudalFromSave(fx, savePath) {
+    const raw = JSON.parse(fs.readFileSync(savePath, 'utf8'));
+    const saved = Array.isArray(raw.results)
+        ? (raw.results.find(item => item.name === 'feudal_defense_arc') || raw.results[0])
+        : raw;
+    if (!saved) throw new Error(`No feudal_defense_arc result found in ${savePath}`);
+
+    const mapOps = [];
+    const threadsBySite = {};
+    const backlogBySite = {};
+    let currentMinutes = 8 * 60 + Math.round((saved.totalDurationHours || 84) * 60);
+    let currentTime = formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes);
+    let hydrationMode = 'parsed-snapshots';
+
+    if (saved.finalState?.maps) {
+        hydrationMode = 'finalState';
+        currentMinutes = saved.finalState.currentMinutes ?? currentMinutes;
+        currentTime = saved.finalState.currentTime || currentTime;
+        const pairs = [
+            [fx.cragtoothId, saved.finalState.maps.cragtooth],
+            [fx.bogfangId, saved.finalState.maps.bogfang],
+            [fx.villageId, saved.finalState.maps.village],
+            [fx.castleId, saved.finalState.maps.castle],
+        ];
+        for (const [id, doc] of pairs) {
+            if (doc) mapOps.push({ op: 'setMap', id, document: doc, operationIds: [] });
+        }
+        Object.assign(threadsBySite, saved.finalState.mapEvolutionThreadsBySite || {});
+        Object.assign(backlogBySite, saved.finalState.mapEvolutionBacklogBySite || {});
+        fx.setField('map', 'mapEvolutionJourneys', saved.finalState.mapEvolutionJourneys || [], 'hydrate-journeys');
+    } else {
+        const specs = [
+            [fx.cragtoothId, saved.cragtoothSnapshot, 'Cragtooth Burrows', 'DUNGEON'],
+            [fx.bogfangId, saved.bogfangSnapshot, 'Bogfang Camp', 'DUNGEON'],
+            [fx.villageId, saved.villageSnapshot, 'Millbrook Village', 'SETTLEMENT'],
+            [fx.castleId, saved.castleSnapshot, 'Highwatch Castle', 'SETTLEMENT'],
+        ];
+        for (const [id, snap, label, kind] of specs) {
+            if (!snap) continue;
+            const parsed = parseSnapshotToDocumentAndActivity(snap, label, kind);
+            mapOps.push({ op: 'setMap', id, document: parsed.document, operationIds: [] });
+            threadsBySite[id] = parsed.threads;
+            backlogBySite[id] = parsed.backlog;
+        }
+        if (Array.isArray(saved.journeys)) {
+            fx.setField('map', 'mapEvolutionJourneys', saved.journeys, 'hydrate-journeys');
+        }
+    }
+
+    if (mapOps.length) {
+        fx.lore.commitEntries({
+            scopeId: fx.chat.chatId,
+            mutationId: 'hydrate-feudal-maps',
+            expectedScopeRevision: fx.lore.getScopeState(fx.chat.chatId).revision,
+            operations: mapOps,
+        });
+    }
+    fx.setField('map', 'mapEvolutionThreadsBySite', threadsBySite, 'hydrate-threads');
+    fx.setField('map', 'mapEvolutionBacklogBySite', backlogBySite, 'hydrate-backlog');
+    return { hydrationMode, currentMinutes, currentTime, saved };
+}
+
+async function runFeudalTouristNarrator(endpoint) {
+    const name = 'feudal_tourist_narrator';
+    const defaultSave = 'C:\\Users\\jani2\\.gemini\\antigravity\\brain\\c8a10fea-98f3-4d84-9752-11b4a4875f42\\scratch\\feudal-defense-run2.json';
+    const savePath = args['from-save'] || defaultSave;
+    const openingMessage = {
+        is_user: false,
+        name: 'Narrator',
+        mes: `A bitter dusk wind sweeps down The King's Causeway as you crest the last rise and reach the low timber milestone marking Millbrook Village. Ahead, torchlight and the sharp smell of pitch-smoke drift across the cottages. You have never been here before — you are only looking for a warm hearth and a bowl of stew.\n\n*(Location: Weald March, Millbrook Village, East Causeway Edge)*\n*Level 1 | 20:00, Day 4*`,
+    };
+    const fx = createFeudalFixture({ partyLocation: 'Weald March', openingMessage });
+    try {
+        const { hydrationMode, currentTime, saved } = hydrateFeudalFromSave(fx, savePath);
+        const touristMemo = [
+            '[CHARACTER]',
+            'Name: Corin',
+            'Role: Traveling tinker & peddler',
+            'Level: 1',
+            'HP: 10/10',
+            'Equipment: Tinware pack, shuttered brass lantern, short utility knife, wool cloak, 6 silver coins',
+            '[/CHARACTER]',
+            '',
+            '[TIME]',
+            `Current Time: ${currentTime}`,
+            '[/TIME]',
+        ].join('\n');
+        fx.setField('tracker', 'currentMemo', touristMemo, 'tourist-memo');
+        // Keep only the Narrator running; pause post-turn agents so the evolved Day 4 snapshot stays untouched.
+        fx.setField('global-config', 'enabled', true, 'tourist-enable');
+        fx.setField('global-config', 'paused', true, 'tourist-pause-tracker');
+        fx.setField('global-config', 'mapUpdaterEnabled', false, 'tourist-no-updater');
+        fx.setField('global-config', 'mapEvolutionEnabled', false, 'tourist-no-evo');
+        fx.setField('global-config', 'worldProgressionEnabled', false, 'tourist-no-wp');
+        fx.setField('global-config', 'routerEnabled', false, 'tourist-no-router');
+        fx.setField('campaign-config', 'diceFunctionTool', false, 'tourist-no-dice-tool');
+        fx.setField('campaign-config', 'lorebookScopeId', fx.chat.chatId, 'tourist-scope');
+
+        const chatState = fx.chats.getChat(fx.chat.chatId);
+
+        const turns = [
+            'I adjust my tinware pack, shutter my lantern partway so I don\'t dazzle anyone, and walk past the milestone toward the village green looking for a tavern or a warm hearth where I can buy a hot meal.',
+            'I pause and raise both open hands slowly, stepping into the orange glow of the pitch fire. "Easy, easy — Corin, traveling tinker out of the east road, just looking for a dry roof and stew. What on earth happened here?" I look between the nearest soldier and the lad with the oxen.',
+            'Keeping my hands clear of my pack straps, I ease past the edge of the green toward the splintered western barricade to squint out past the stakes into the dusk gloom. Who—or what—is holding the gap out there?',
+        ];
+
+        const makeQueueTurn = (mes, idx) => {
+            const cur = fx.chats.getChat(fx.chat.chatId);
+            return fx.chats.queueGeneration({
+                chatId: cur.chatId,
+                expectedRevision: cur.revision,
+                loadToken: cur.loadToken,
+                mutationId: `tourist-turn-${idx}`,
+                userMessage: { name: 'Corin', is_user: true, mes },
+                profileId: fx.profile.id,
+            });
+        };
+
+        const checkPromptCoverage = (messages) => {
+            const fullPrompt = messages.map(m => `${m.role}:\n${typeof m.content === 'string' ? m.content : JSON.stringify(m.content)}`).join('\n\n');
+            const expectedAssets = [
+                'Warchief Skrag',
+                'Village farmfolk',
+                'Hedge-stake barricade',
+                'Ser Garrick',
+                'Castle men-at-arms',
+                'Castle lancers',
+                'Reeve Oswin',
+                'Baron\'s warrant of demand',
+                'Stable lad Tom',
+                'Wagon oxen',
+                'Millbrook watch',
+                'Reeve\'s tithe wagon',
+                'Pressed house grain',
+                'Sack of winter rye',
+            ];
+            const missingAssets = expectedAssets.filter(item => !fullPrompt.includes(item));
+            const hasMappedSites = fullPrompt.includes('[MAPPED_SITES]') || fullPrompt.includes('Millbrook Village');
+            const hasOpenThreads = fullPrompt.includes('Open causal threads');
+            const hasRecentCommits = fullPrompt.includes('Recent material Evolution commits');
+            const hasDigests = fullPrompt.includes('Compressed history still on the ledger') && fullPrompt.includes('Bogfang');
+            const spatialLines = messages
+                .filter(m => String(m.content || '').includes('distanceUnit') || String(m.content || '').includes('King\'s Causeway'))
+                .map(m => String(m.content || ''));
+            const spatialJoined = spatialLines.join('\n');
+            const spatialShowsCauseway = spatialJoined.includes('Highwatch Castle') && spatialJoined.includes('King\'s Causeway');
+            const spatialLeaksHidden = /"name":\s*"Cragtooth Burrows"|"label":\s*"Cragtooth Burrows"|"Cragtooth Burrows".*"distance"|Cragtooth Burrows.*16|Bogfang Camp.*14/i.test(spatialJoined);
+            return {
+                promptChars: fullPrompt.length,
+                missingAssets,
+                hasMappedSites,
+                hasOpenThreads,
+                hasRecentCommits,
+                hasDigests,
+                spatialShowsCauseway,
+                spatialLeaksHidden,
+            };
+        };
+
+        if (args['dry-run']) {
+            let capturedMessages = [];
+            const q = makeQueueTurn(turns[0], 0);
+            await fx.runWith(async function* (req) {
+                capturedMessages = req.messages || [];
+                yield { type: 'delta', text: 'Dry-run placeholder.\n\n*(Location: Weald March, Millbrook Village, Village Green)*\n*Level 1 | 20:00, Day 4*' };
+            });
+            const coverage = checkPromptCoverage(capturedMessages);
+            const run = fx.state.getGenerationRun(q.runId);
+            return {
+                name,
+                suite: 'feudal_narrator',
+                dryRun: true,
+                fromSave: savePath,
+                hydrationMode,
+                runStatus: run?.status || 'unknown',
+                chatMessages: chatState.messages?.length || 0,
+                coverage,
+                ...(args.verbose ? { capturedMessages } : {}),
+            };
+        }
+
+        const transcript = [];
+        let turn1Messages = [];
+        let turn1Coverage = null;
+        for (let i = 0; i < turns.length; i++) {
+            const playerText = turns[i];
+            const q = makeQueueTurn(playerText, i + 1);
+            let capturedReq = null;
+            let reasoningText = '';
+            const startedAt = Date.now();
+            await fx.runWith(async function* (req) {
+                if (i === 0 && !capturedReq) {
+                    capturedReq = req.messages || [];
+                    turn1Messages = capturedReq;
+                    turn1Coverage = checkPromptCoverage(capturedReq);
+                }
+                const res = await fetch(`${endpoint.base}/chat/completions`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', ...endpoint.headers },
+                    body: JSON.stringify({
+                        model: endpoint.model,
+                        messages: req.messages,
+                        ...(Array.isArray(req.tools) && req.tools.length ? { tools: req.tools } : {}),
+                        stream: false,
+                    }),
+                });
+                if (!res.ok) throw new Error(`Narrator completion failed: ${res.status} ${await res.text()}`);
+                const data = await res.json();
+                const msg = data?.choices?.[0]?.message || {};
+                reasoningText = String(msg.reasoning_content || '');
+                const content = String(msg.content || '');
+                if (content) yield { type: 'delta', text: content };
+            });
+            const latencyMs = Date.now() - startedAt;
+            const run = fx.state.getGenerationRun(q.runId);
+            const reply = String(run?.assistantMessage?.payload?.mes || '');
+            const diceLeak = /\b(?:2d6|d20|ResolveClash|ratio_mod|net_mod)\b/i.test(reply);
+            const hiddenLairLeak = i === 0 && /\b(?:Cragtooth|Bogfang)\b/i.test(reply);
+            console.log(`  [${name}] Turn ${i + 1} (${latencyMs}ms, status=${run?.status}, chars=${reply.length}, diceLeak=${diceLeak}${i === 0 ? `, t1LairLeak=${hiddenLairLeak}` : ''})`);
+            transcript.push({
+                turn: i + 1,
+                player: playerText,
+                narrator: reply,
+                reasoning: args.cot || args.save ? reasoningText : '',
+                latencyMs,
+                runStatus: run?.status || 'unknown',
+                diceLeak,
+                hiddenLairLeak,
+            });
+        }
+
+        return {
+            name,
+            suite: 'feudal_narrator',
+            fromSave: savePath,
+            hydrationMode,
+            sourceDurationHours: saved.totalDurationHours ?? null,
+            turn1Coverage,
+            transcript,
+            turn1Messages,
+        };
+    } finally {
+        fx.cleanup();
+    }
+}
+
 const REGISTRY = [
     { name: 'baseline_legacy_left', suite: 'baseline', run: runBaseline },
     { name: 'roundtrip_short_steps', suite: 'mechanical', run: runRoundtripShortSteps },
@@ -2046,6 +2942,8 @@ const REGISTRY = [
     { name: 'tristram_undercroft_arc', suite: 'tristram', run: ep => runTristramArcCase(ep, { name: 'tristram_undercroft_arc', includeAdventurers: false }) },
     { name: 'tristram_adventurers_arc', suite: 'tristram', run: ep => runTristramArcCase(ep, { name: 'tristram_adventurers_arc', includeAdventurers: true }) },
     { name: 'combined_two_threats_arc', suite: 'combined', run: runCombinedArcCase },
+    { name: 'feudal_defense_arc', suite: 'feudal', run: runFeudalDefenseArcCase },
+    { name: 'feudal_tourist_narrator', suite: 'feudal_narrator', run: runFeudalTouristNarrator },
 ];
 
 const selected = REGISTRY.filter(entry =>
@@ -2057,11 +2955,11 @@ if (!selected.length) {
     process.exit(1);
 }
 
-const needsLive = !args['dry-run'] && selected.some(entry => entry.suite === 'siege' || entry.suite === 'long' || entry.suite === 'tristram' || entry.suite === 'combined' || entry.suite === 'enroute');
+const needsLive = !args['dry-run'] && selected.some(entry => entry.suite === 'siege' || entry.suite === 'long' || entry.suite === 'tristram' || entry.suite === 'combined' || entry.suite === 'enroute' || entry.suite === 'feudal' || entry.suite === 'feudal_narrator');
 const endpoint = needsLive ? await discoverEndpoint() : null;
 const results = [];
 for (const entry of selected) {
-    if (args['dry-run'] && entry.suite !== 'siege' && entry.suite !== 'long' && entry.suite !== 'tristram' && entry.suite !== 'combined' && entry.suite !== 'enroute') {
+    if (args['dry-run'] && entry.suite !== 'siege' && entry.suite !== 'long' && entry.suite !== 'tristram' && entry.suite !== 'combined' && entry.suite !== 'enroute' && entry.suite !== 'feudal' && entry.suite !== 'feudal_narrator') {
         const fx = createFixture({ barricaded: true });
         try {
             const preview = buildDryRunPrompt(fx, fx.strongholdId);
@@ -2073,9 +2971,9 @@ for (const entry of selected) {
     }
     const result = await entry.run(endpoint);
     results.push(result);
-    if ((result.suite === 'siege' || result.suite === 'long' || result.suite === 'tristram' || result.suite === 'combined' || result.suite === 'enroute') && !result.dryRun) {
-        const { trace: _trace, narratorSnapshot: _snap, villageThreads: _threads, strongholdSnapshot: _sSnap, villageSnapshot: _vSnap, townSnapshot: _tSnap, undercroftSnapshot: _uSnap, hamletSnapshot: _hSnap, ...compact } = result;
-        void _trace; void _snap; void _threads; void _sSnap; void _vSnap; void _tSnap; void _uSnap; void _hSnap;
+    if ((result.suite === 'siege' || result.suite === 'long' || result.suite === 'tristram' || result.suite === 'combined' || result.suite === 'enroute' || result.suite === 'feudal' || result.suite === 'feudal_narrator') && !result.dryRun) {
+        const { trace: _trace, narratorSnapshot: _snap, villageThreads: _threads, strongholdSnapshot: _sSnap, villageSnapshot: _vSnap, townSnapshot: _tSnap, undercroftSnapshot: _uSnap, hamletSnapshot: _hSnap, cragtoothSnapshot: _cSnap, bogfangSnapshot: _bSnap, castleSnapshot: _casSnap, finalState: _fState, turn1Messages: _t1m, ...compact } = result;
+        void _trace; void _snap; void _threads; void _sSnap; void _vSnap; void _tSnap; void _uSnap; void _hSnap; void _cSnap; void _bSnap; void _casSnap; void _fState; void _t1m;
         console.log(JSON.stringify(compact));
     } else {
         console.log(JSON.stringify(result));
