@@ -1,5 +1,7 @@
 # Cross-Map Entity Transit & ReAct Map Evolution — Preliminary Spec
 
+> For current scope and implementation order, follow the [Map Evolution transit and siege plan](map-evolution-transit-plan.md). This spec has been updated to reflect the existing relational map store (`src/lorebooks/map-store.js`) and world map (`src/lorebooks/spatial-world.js`). The separate lorebook `Routes` field and embedded `[MAP]` block assumptions from the original draft have been removed.
+
 **Status:** Preliminary Design  
 **Related:** [dungeon-reality-mapping-design.md](../public/scripts/extensions/multihog/docs/dungeon-reality-mapping-design.md), `src/multihog/map-evolution-executor.js`, `src/multihog/lorebook-agent-executor.js`, `src/multihog/post-turn-pipeline.js`
 
@@ -20,54 +22,46 @@ Code enforces only **uniform buckets, links, conservation, inspection-before-wri
 
 ## 2. Core Data Model
 
-### 2.1 Uniform Location Buckets (Decoupling Occupancy from Topology)
+### 2.1 Mapped vs. Unmapped Locations (Current Storage)
 
-Every Location entry in the campaign's Locations lorebook can hold `assets[]`:
+In the current codebase, private site maps are **not** embedded `[MAP]` blocks inside `entries.content` or lorebook JSON (`src/multihog/lore-entry-intents.js` rejects `[/MAP]` in `LOC` entry content with `MAP_EDITOR_REQUIRED`):
 
-- **Mapped Location (`[MAP]`):** Full v3 document (`areas[]`, `connections[]`, `assets[]`). Assets occupy specific `area.id`s or containers.
-- **Unmapped Location (Flat Bucket):** No `areas[]` or `connections[]`—just a lightweight staged `assets[]` roster using the same asset schema (with area placement omitted or set to a sentinel such as `site`).
+- **Mapped Location (`map_sites` row):** Stored in relational SQLite tables in `src/lorebooks/map-store.js`: `map_sites`, `map_areas`, `map_connections`, and `map_assets`, owned by `entries.id`. In the hydrated v3 document model (`dungeon-reality.js`), connections are nested under `areas[i].connections[]` (there is no top-level `connections[]` array).
+- **Local asset ID scope:** `map_assets` uses `PRIMARY KEY (entry_id, asset_id)`. Asset IDs are scoped **per map**, not globally unique across sites—two maps may already share the same local `asset_id`.
+- **Unmapped Location (no `map_sites` row):** Has no `areas`, `connections`, or `assets` rows today. Supporting flat staged rosters would require a new relational staging table/representation (or keeping unmapped destinations explicitly unsupported in the first transit milestone, as in the delivery plan).
 
-**Seamless Promotion:**  
-When `CreateAreaMap` is later invoked for an unmapped Location that holds staged `assets[]`, Map Architect Pass 2 (content placement) receives those staged assets as a **locked inclusion manifest**—identical in spirit to how `include[]` locks `SUBDUNGEON`/`SUBINTERIOR` gateways today. Pass 2 assigns each canonical asset to an area in the newly locked topology, preserving its ID, count, state, detail, contained items, and causal history.
+**Future Promotion:**
+If unmapped staged rosters are added later, promoting an unmapped Location via `CreateAreaMap` should pass those staged assets as a locked inclusion manifest into Map Architect Pass 2—similar in spirit to how `include[]` (`src/multihog/map-architect-inclusions.js`) locks `SUBDUNGEON`/`SUBINTERIOR` gateways for standalone `SETTLEMENT` creation today.
 
-### 2.2 Macroscopic Spatial Links (`Routes` Field)
+### 2.2 Macroscopic Spatial Links (Existing World Map)
 
-Containment (`Within`), scale, and terrain are already represented by the map/submap hierarchy and each Location's `PERMANENT` (`[CORE]`) field and are **not** duplicated.
+Horizontal/overland geography **already exists** in `scope.value.spatial` (`src/lorebooks/spatial-world.js`), managed through `src/multihog/world-map.js` and `src/multihog/lorebook-agent-executor.js` (`territories`, `sites`, `routes`, and the `neighborhood` tool):
 
-Locations gain one optional, minimal structured field—**`Routes`**—stored alongside `PERMANENT` in the entry's structured `fields` and maintained by the **Lorebook Agent**:
-
-```text
-Routes:
-- Millbrook | NE | ~3 hours on foot | main road
-- Sunken Causeway | S | ~45 min | flooded at high tide [PRIVATE: passable via low-tide ledge]
-```
-
-Rules:
-- **Self-building spatial web (controlled write authority):** Whenever Lorebook Agent records a new Location, it **must** anchor it with at least one `Routes` link to an existing Location (unless it is the very first Location in the campaign or already hosted inside a parent map via `SUB*`). When the Narrator establishes a distance, bearing, or access condition, Lorebook Agent records it faithfully. When the Narrator leaves the relation unspecified, Lorebook Agent is explicitly authorized to **infer and place** a plausible relation from context—shifting Lorebook Agent from purely reactive recording to lightweight spatial authoring for unstated geography.
-- **Narrator feedback loop:** Exposing non-`[PRIVATE]` `Routes` in Location context lets the Narrator see the distances Lorebook Agent anchored, preventing contradictions on later turns. If established play later contradicts an inferred route, play wins and Lorebook Agent reconciles the line.
-- **Travel time over raw distance:** Travel time maps directly onto Evolution's `[TIME]` window and `elapsedMinutes`.
-- **Optional access/condition:** Only recorded when non-obvious (barred, hidden, seasonal, one-way). Secrets stay behind `[PRIVATE]`.
-- **Derived symmetry:** When hydrating neighbor lists, code derives reverse links automatically (if A lists B, B sees A) unless a route is explicitly marked one-way.
-- **Vertical hosting stays authoritative:** `SUBDUNGEON` / `SUBINTERIOR` gateways and `hostSite` remain the source of truth for nested maps; `Routes` covers horizontal/overland adjacency.
+- **Tiers & coordinates:** `T1` territories are circles (`{ x, y, radius, estimated, state }`); `T2` sites have planar coordinates (`{ x, y, state, learned }`) stored in **kilometers (`km`)** (write inputs accept `km`, `m`, `mi`, `ft` and convert to km); `T3` localities inherit their ancestor `T2` site's position. Straight-line distance and compass bearing are computed dynamically via `relativePosition(a, b)`.
+- **Canonical routes (`world.routes[]`):** Each route connects two **T2 site IDs only** (`from`, `to`) with `{ id, from, to, name, distance, known, learned }`:
+  - `distance` is stored in **km** and validated against straight-line distance (`route.distance + 0.005 >= relativePosition(a, b).distance`).
+  - Routes are already treated as undirected/symmetric in `src/multihog/spatial-context.js` and duplicate checks in `applyGeography`.
+  - Routes do **not** currently store travel time, bearing, access/condition flags, or `[PRIVATE]` markers as structured fields. Player visibility is gated by `known` (boolean) and `learned` (player-safe string, max 1000 chars); `spatialScene()` filters hidden sites and routes before composing Narrator prompts.
+- **Vertical hosting stays authoritative in SQLite FKs:** `map_sites.host_entry_id` and `map_sites.host_area_id` are the authoritative links for nested maps (enforced by triggers up to `MAX_HOSTED_MAP_DEPTH = 3`). Hydrated `hostSite` and `site` strings are derived display paths, not writable authorities.
 
 ---
 
 ## 3. ReAct Map Evolution
 
-Map Evolution transitions from a one-shot JSON pass to a **bounded ReAct loop**, mirroring `src/multihog/lorebook-agent-executor.js` (`MAX_TOOL_ROUNDS = 5`, read-only inspection tools + atomic terminal `commit` / `noop`).
+Map Evolution (`src/multihog/map-evolution-executor.js`) currently runs as a **single-shot JSON pass** (`collectText` + `parseMapArchitectResponse`, up to 3 retry attempts). Transitioning it to a **bounded ReAct loop** mirrors `src/multihog/lorebook-agent-executor.js` (`MAX_TOOL_ROUNDS = 5`, read-only inspection tools + atomic terminal `commit` / `noop`).
 
 Purely local ticks remain a **single-round fast path**: 0 inspection calls → immediate `commit` or `noop`.
 
 ### 3.1 Stage 1 — Description-Level Hydration (Initial Prompt)
 
-In addition to the current site's `[MAP]` JSON, time window, backlog, causal threads, World Reports, and `RECENT STORY`, Evolution receives a compact **Known Locations Index**:
+In addition to the current site's hydrated map document, time window, backlog, causal threads, World Reports, and `RECENT STORY`, Evolution receives a compact **Known Locations Index** derived from existing `locationRows(db, scopeId)` and `scope.value.spatial` (reusing helpers in `src/multihog/spatial-context.js` such as `agentGeography` / `neighborhood`):
 
-- Compact Location ID & canonical name
-- `[MAPPED]` or `[UNMAPPED]` badge (plus hosted parent/child markers)
-- `Routes` lines (including derived reverse edges)
-- `PERMANENT` blurb (shortened/capped if needed)
+- Compact Location ID (`LOC:<n>`), canonical name, and tier (`T1`/`T2`/`T3`)
+- `hasMap` badge and hosted parent/child markers (`hostId` / `host_entry_id`)
+- Relevant `world.routes[]` edges (endpoints, name, `distance` in km, `known`, `learned`)
+- Relative bearing/straight-line distance from site coordinates (computed via `relativePosition`)
 
-This gives Evolution enough geographic and narrative context to decide *whether* any entity would plausibly leave, reinforce, raid, flee, or react across a border—without loading every `[MAP]` document in the campaign.
+This gives Evolution enough geographic and narrative context to decide *whether* any entity would plausibly leave, reinforce, raid, flee, or react across a border—without loading every site map in the campaign.
 
 ### 3.2 Stage 2 — On-Demand Granular Hydration (`inspect_location`)
 
@@ -83,8 +77,8 @@ One unified read-only tool lets Evolution inspect any Location before committing
 ```
 
 Returns:
-- **If mapped:** The target's full `[MAP]` JSON, its current open causal threads summary, and its **frozen player-bubble status** (which area IDs, if any, are currently locked by the party's presence).
-- **If unmapped:** `{ mapped: false, permanent, routes, recent_chronicles, assets }` (its flat asset roster plus recent `[Day N]` chronicles so Evolution can see live border conditions such as barred gates or active alarms).
+- **If mapped:** The target's hydrated v3 map document (from `lore.getMap(id)` / `readStoredMap`), its open causal threads summary (from the `map` component's `mapEvolutionThreadsBySite[entryId]`), and its **frozen player-bubble status** (computed via `resolvePlayerBubble(site.document, currentLocation, { combatActive })` in `map-evolution-lib.js`).
+- **If unmapped:** `{ mapped: false, permanent, routes, recent_chronicles, assets }` (with `routes` drawn from `world.routes[]`, and `assets` empty until unmapped staging exists).
 
 **Read budget:** Bounded (e.g., max 3 `inspect_location` calls per pass, `MAX_TOOL_ROUNDS = 5`) so Evolution remains local-plus-neighbors rather than crawling the whole world.
 
@@ -111,12 +105,12 @@ Inside the atomic `commit` tool, Evolution retains all existing local operations
 
 ### 4.1 Fields & Invariants
 
-- **`asset_id`:** Exact existing asset ID in `from_site` (must not be inside `from_site`'s frozen player bubble).
-- **`to_site`:** Exact Location ID.
+- **`asset_id`:** Exact existing asset ID in `from_site` (must not be inside `from_site`'s frozen player bubble). Because `map_assets` uses `PRIMARY KEY (entry_id, asset_id)`, local IDs are **not** globally unique—transfers must key identity by `(siteEntryId, assetId)` (or assign a distinct cross-site identity) and handle collisions on insertion into `to_site`.
+- **`to_site`:** Exact compact Location ID (`LOC:<n>`).
 - **`to_area`:** Required if `to_site` is mapped (must be a valid area ID on `to_site` and **not** inside `to_site`'s frozen player bubble). Omitted if `to_site` is unmapped.
 - **`inspect_location` prerequisite:** Code rejects `TRANSFER_ASSET` into any **mapped** `to_site` unless `inspect_location(to_site)` was called in the same ReAct run. (Prevents hallucinated area IDs and guarantees Evolution saw the target's player bubble and gateway states.)
 - **Physical containment:** Any `OBJECT` / `LOOT` children contained by the transferred `CREATURE` or `GROUP` move automatically with their parent container, preserving associations.
-- **Atomic persistence:** All `[MAP]` documents and unmapped asset rosters live in the campaign's Locations lorebook. Source removal and destination insertion persist in **one atomic Locations-book save** under expected book revision—no split identity or half-committed transfers.
+- **Atomic persistence:** `prepareDungeonMapTransaction` currently targets a single `entryId`. Cross-site transfers must prepare `setMap` writes for both source and destination (plus any durable journey record) and commit them together inside `repository.completeJob(...)`'s single transaction under `expectedScopeRevision` and `expectedBookRevisions` (covering every affected book if two sites sit in different books)—no split identity or half-committed transfers.
 
 ### 4.2 Causal Baggage Handoff
 
@@ -153,8 +147,8 @@ Rather than hardcoding stealth/crowd/terrain formulas in code, Map Evolution use
 
 ## 6. Pipeline & Storage Considerations
 
-- **Post-turn pipeline (`src/multihog/post-turn-pipeline.js`):** `map-evolution` currently runs before `lorebook-agent`. A brand-new Location created on turn `N` will therefore receive its `Routes` field from Lorebook Agent after turn `N`'s Evolution pass (a benign 1-turn lag for off-screen travel).
-- **Storage authority:** All Location `[MAP]` documents, unmapped staged `assets[]`, and `Routes` fields stay in the authoritative per-user SQLite lorebook store; thread ledgers stay in the campaign `MAP` / `SCHEDULER` component writes under expected revisions. No browser-storage snapshot authorities are introduced.
+- **Post-turn pipeline (`src/multihog/post-turn-pipeline.js`):** `map-evolution` currently runs before `lorebook-agent` (`'lorebook-agent': [ids['map-updater'], ids['world-progression'], ids['map-evolution']]`). A brand-new Location created on turn `N` will therefore receive its spatial placement/routes from Lorebook Agent after turn `N`'s Evolution pass (a benign 1-turn lag for off-screen travel).
+- **Storage authority:** Site maps live in relational SQLite tables (`map_sites`, `map_areas`, `map_connections`, `map_assets` in `src/lorebooks/map-store.js`), and world geography/routes live in `scope.value.spatial` (`src/lorebooks/spatial-world.js`). Evolution thread ledgers (`mapEvolutionThreadsBySite`), backlogs (`mapEvolutionBacklogBySite`), and report applications live in the campaign `map` component; per-site clocks and `mapEvolutionLastSiteId` live in `scheduler`, all written under expected revisions. No browser-storage snapshot authorities are introduced.
 - **Prompt Library & Player Guide:** Any changes to Map Evolution and Lorebook Agent prompts must stay 1:1 with the Multihog Prompt Library, and `public/scripts/extensions/multihog/docs/multihogDnDdoc.md` must be updated in the same change.
 
 ---
@@ -164,18 +158,18 @@ Rather than hardcoding stealth/crowd/terrain formulas in code, Map Evolution use
 To validate emergence and give players an immediate demonstration, a pre-baked **3-map sandbox** (quasi-Tristram + external threat) exercises every path in this spec:
 
 1. **Village (`SETTLEMENT`):** Town square, gatehouse, chapel yard, inn (`BUILDING`s), militia patrols, and a `SUBDUNGEON` gateway under the chapel.
-2. **Cathedral Undercroft (`SUBDUNGEON` hosted inside the Village):** Exercises **vertical, zero-distance transit**—hostiles emerging into the chapel yard via `inspect_location` + `TRANSFER_ASSET`, pushing the militia to barricade doors or fall back.
-3. **External Hostile Stronghold (`DUNGEON`, ~2 hours up the road via `Routes`):** Exercises **horizontal, route-based transit**—raiding parties checking the village's live state, colliding with or exploiting chaos from the undercroft, and stopping organically if the party clears the source.
+2. **Cathedral Undercroft (`SUBDUNGEON` hosted inside the Village via `host_entry_id` / `host_area_id`):** Exercises **vertical, zero-distance transit**—hostiles emerging into the chapel yard via `inspect_location` + `TRANSFER_ASSET`, pushing the militia to barricade doors or fall back.
+3. **External Hostile Stronghold (`DUNGEON`, linked via an existing T2-to-T2 `world.routes[]` edge in km):** Exercises **horizontal, route-based transit**—raiding parties checking the village's live state, colliding with or exploiting chaos from the undercroft, and stopping organically if the party clears the source.
 
-Loading this scenario into the **Testing Ground** (`map-evolution-debug.js`) and simulating `N` ticks provides an immediate regression and tuning benchmark for `inspect_location` discipline, identity conservation, causal baggage continuity, and encounter gating.
+Loading this scenario into the **Testing Ground** (`public/scripts/extensions/multihog/map-evolution-debug.js` / `src/multihog/evolution-sandbox.js`) and simulating `N` ticks provides an immediate regression and tuning benchmark for `inspect_location` discipline, identity conservation, causal baggage continuity, and encounter gating.
 
 ---
 
 ## 8. Open Questions to Resolve Before Implementation
 
-1. **Multi-tick travel time:** If a route takes 2 days and the current Evolution window is 8 hours, should we:
-   - *(a)* Require Evolution to transfer only when `elapsedMinutes + backlog` covers the trip (or hop via an intermediate Location bucket), or
-   - *(b)* Allow an optional `arrives_at` timestamp on the transferred asset in the destination bucket (reusing the existing absolute temporal-boundary pattern so the asset stays `IN_TRANSIT` until `[TIME] >= arrives_at`)?
+1. **Multi-tick travel time:** `world.routes[]` stores `distance` in km, not travel time. Should we:
+   - *(a)* Derive travel duration from distance and party/group pace (or store it on the journey record), or
+   - *(b)* Allow an optional `arrives_at` timestamp on the durable journey / transferred asset so the group stays in transit until `[TIME] >= arrives_at`?
 2. **Unmapped bucket autonomy:** Should unmapped Locations remain passive staging buckets (mutated only when a mapped neighbor transfers assets to/from them or when promoted by `CreateAreaMap`), or also be eligible for lightweight Evolution ticks?
-3. **Unmapped bucket storage format:** Store flat staged `assets[]` in a minimal `[ASSETS]` / partial `[MAP]` block on the Location entry, or as a structured column/field in the SQLite lorebook record?
-4. **Near-miss band & caching:** Confirm the exact near-miss width (e.g., `+15`) and where the per-presence-window roll cache lives (campaign `MAP` component vs. derived per-turn state).
+3. **Unmapped bucket storage format:** Because `[MAP]` blocks are forbidden in `entries.content` and site maps use relational SQLite tables (`src/lorebooks/map-store.js`), should staged assets for unmapped Locations live in a new relational staging table keyed by `entries.id` (e.g. reusing `map_assets` or a sibling table) rather than inside entry prose?
+4. **Near-miss band & caching:** Confirm the exact near-miss width (e.g., `+15`) and where the per-presence-window roll cache lives (campaign `map` component vs. derived per-turn state).

@@ -1,0 +1,401 @@
+/**
+ * Pure cross-map transit helpers shared by server execution, validators, and tests.
+ * No browser or Node-only imports so Vitest and Node share one contract.
+ */
+
+import {
+    assetOccupiesMap,
+    normalizeDungeonMapDocument,
+} from './dungeon-reality.js';
+import { generateUuid } from '../../multihog/uuid.js';
+
+export const MAX_STORED_ARRIVED_JOURNEYS = 50;
+export const MAX_OVERLAND_TRAVEL_MINUTES = 525600;
+const COMPASS_16 = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+
+function clone(value) {
+    return value === undefined ? undefined : structuredClone(value);
+}
+
+function defaultUuid() {
+    return generateUuid();
+}
+
+function bearingAndDistance(fromPoint, toPoint) {
+    if (!fromPoint || !toPoint) return null;
+    if (![fromPoint.x, fromPoint.y, toPoint.x, toPoint.y].every(Number.isFinite)) return null;
+    const dx = toPoint.x - fromPoint.x;
+    const dy = toPoint.y - fromPoint.y;
+    const degrees = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
+    return {
+        distance: Math.hypot(dx, dy),
+        bearing: COMPASS_16[Math.round(degrees / 22.5) % 16],
+    };
+}
+
+/**
+ * Strip `[PRIVATE: ...]` inline blocks and everything from `[PRIVATE]` onward
+ * so baseline regional overviews never leak GM secrets.
+ */
+export function stripPrivateMarkers(text) {
+    let source = String(text || '');
+    if (!source) return '';
+    // Remove bracketed inline [PRIVATE: ...] tags first (non-greedy).
+    source = source.replace(/\[PRIVATE\s*:[^\]]*\]/gi, '');
+    // Then truncate at a bare [PRIVATE] section marker if present.
+    const bareIdx = source.search(/\[PRIVATE\]/i);
+    if (bareIdx >= 0) source = source.slice(0, bareIdx);
+    return source.replace(/\s+/g, ' ').trim();
+}
+
+export function normalizeJourney(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const id = String(raw.id || '').trim();
+    const fromSiteId = String(raw.fromSiteId || '').trim();
+    const toSiteId = String(raw.toSiteId || '').trim();
+    const entityId = String(raw.entityId || '').trim();
+    const status = raw.status === 'arrived' ? 'arrived' : 'in_transit';
+    if (!id || !fromSiteId || !toSiteId || !entityId) return null;
+    const departedAtMinutes = Number.isFinite(raw.departedAtMinutes) ? Math.floor(raw.departedAtMinutes) : null;
+    const travelMinutes = Number.isFinite(raw.travelMinutes) ? Math.floor(raw.travelMinutes) : null;
+    const arrivesAtMinutes = Number.isFinite(raw.arrivesAtMinutes) ? Math.floor(raw.arrivesAtMinutes) : null;
+    if (departedAtMinutes === null || travelMinutes === null || arrivesAtMinutes === null) return null;
+    const entryAreaId = raw.entryAreaId ? String(raw.entryAreaId).trim() : null;
+    const handoffRaw = raw.handoff && typeof raw.handoff === 'object' ? raw.handoff : {};
+    const sourceThreadIds = Array.isArray(handoffRaw.sourceThreadIds)
+        ? handoffRaw.sourceThreadIds.map(item => String(item || '').trim()).filter(Boolean).slice(0, 12)
+        : [];
+    const payload = status === 'in_transit' && raw.payload && typeof raw.payload === 'object' && raw.payload.carrier
+        ? {
+            carrier: clone(raw.payload.carrier),
+            cargo: Array.isArray(raw.payload.cargo) ? raw.payload.cargo.map(clone) : [],
+        }
+        : null;
+    return {
+        id,
+        status,
+        departureOperationId: String(raw.departureOperationId || '').trim(),
+        arrivalOperationId: String(raw.arrivalOperationId || '').trim(),
+        fromSiteId,
+        toSiteId,
+        connectionKind: raw.connectionKind === 'gateway' ? 'gateway' : 'route',
+        routeId: String(raw.routeId || '').trim(),
+        distanceKm: Number.isFinite(raw.distanceKm) ? raw.distanceKm : null,
+        entryAreaId: entryAreaId || null,
+        departedAtMinutes,
+        departedAtLabel: String(raw.departedAtLabel || '').trim(),
+        travelMinutes,
+        arrivesAtMinutes,
+        arrivesAtLabel: String(raw.arrivesAtLabel || '').trim(),
+        entityId,
+        payload,
+        handoff: {
+            observable: String(handoffRaw.observable || '').trim(),
+            actorIntent: String(handoffRaw.actorIntent || '').trim(),
+            sourceThreadIds,
+        },
+    };
+}
+
+export function normalizeJourneysList(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const item of raw) {
+        const normalized = normalizeJourney(item);
+        if (!normalized || seen.has(normalized.id)) continue;
+        seen.add(normalized.id);
+        out.push(normalized);
+    }
+    return out;
+}
+
+function describeCarrierForObservable(carrier, cargo, { fromSiteLabel = '', routeName = '' } = {}) {
+    const count = Number.isInteger(carrier?.count) && carrier.count > 1 ? carrier.count : 0;
+    const head = count ? `${count} ${carrier.name}` : String(carrier?.name || 'An arriving group').trim();
+    const cargoNames = (Array.isArray(cargo) ? cargo : [])
+        .map(item => String(item?.name || '').trim())
+        .filter(Boolean);
+    const carrying = cargoNames.length ? ` carrying ${cargoNames.join(', ')}` : '';
+    const origin = fromSiteLabel ? ` from ${fromSiteLabel}` : '';
+    const road = routeName ? ` via ${routeName}` : '';
+    return `${head}${carrying} arrived${origin}${road}.`;
+}
+
+export function buildJourneyFromDeparture(departure, {
+    operationId,
+    departedAtMinutes,
+    departedAtLabel = '',
+    arrivesAtMinutes,
+    arrivesAtLabel = '',
+    fromSiteLabel = '',
+    routeName = '',
+    sourceThreadIds = [],
+    idGenerator = defaultUuid,
+} = {}) {
+    const carrier = clone(departure.carrier);
+    const cargo = Array.isArray(departure.cargo) ? departure.cargo.map(clone) : [];
+    const resolvedRouteName = String(routeName || departure.routeName || '').trim();
+    const observable = describeCarrierForObservable(carrier, cargo, {
+        fromSiteLabel: String(fromSiteLabel || '').trim(),
+        routeName: resolvedRouteName,
+    });
+    const intentParts = [
+        String(departure.purpose || '').trim(),
+        String(departure.cause || '').trim(),
+    ].filter(Boolean);
+    const actorIntent = intentParts.join(' — ');
+    return normalizeJourney({
+        id: idGenerator(),
+        status: 'in_transit',
+        departureOperationId: String(operationId || '').trim(),
+        arrivalOperationId: '',
+        fromSiteId: departure.fromSiteId,
+        toSiteId: departure.toSiteId,
+        connectionKind: departure.connectionKind === 'gateway' ? 'gateway' : 'route',
+        routeId: departure.routeId || '',
+        distanceKm: Number.isFinite(departure.distanceKm) ? departure.distanceKm : null,
+        entryAreaId: departure.entryAreaId || null,
+        departedAtMinutes,
+        departedAtLabel,
+        travelMinutes: departure.travelMinutes,
+        arrivesAtMinutes,
+        arrivesAtLabel,
+        entityId: departure.entityId || carrier.entity_id,
+        payload: { carrier, cargo },
+        handoff: {
+            observable,
+            actorIntent,
+            sourceThreadIds,
+        },
+    });
+}
+
+/**
+ * Append incoming journeys idempotently by `(departureOperationId, entityId)`.
+ * Keeps all `in_transit` records intact and bounds `arrived` audit records.
+ */
+export function appendJourneys(existing, incoming, { maxArrived = MAX_STORED_ARRIVED_JOURNEYS } = {}) {
+    const current = normalizeJourneysList(existing);
+    const keys = new Set(current.map(j => `${j.departureOperationId}\0${j.entityId}`));
+    const merged = [...current];
+    for (const raw of (Array.isArray(incoming) ? incoming : [])) {
+        const next = normalizeJourney(raw);
+        if (!next) continue;
+        const key = `${next.departureOperationId}\0${next.entityId}`;
+        if (next.departureOperationId && keys.has(key)) continue;
+        if (merged.some(j => j.id === next.id)) continue;
+        keys.add(key);
+        merged.push(next);
+    }
+    const active = merged.filter(j => j.status === 'in_transit');
+    const arrived = merged.filter(j => j.status === 'arrived');
+    const boundedLimit = Math.max(0, Math.floor(Number(maxArrived) || 0));
+    const keptArrived = boundedLimit === 0 ? [] : arrived.slice(-boundedLimit);
+    return [...active, ...keptArrived];
+}
+
+/**
+ * Select `in_transit` journeys due at or before `currentMinutes`,
+ * sorted deterministically by `(arrivesAtMinutes ASC, id ASC)`.
+ */
+export function dueJourneysAt(journeys, currentMinutes, { siteIds = null } = {}) {
+    if (!Number.isFinite(currentMinutes)) return [];
+    const allowedSites = Array.isArray(siteIds) ? new Set(siteIds.map(id => String(id || '').trim()).filter(Boolean)) : null;
+    return normalizeJourneysList(journeys)
+        .filter(j => j.status === 'in_transit'
+            && j.arrivesAtMinutes <= currentMinutes
+            && (!allowedSites || allowedSites.has(j.toSiteId)))
+        .sort((a, b) => (a.arrivesAtMinutes - b.arrivesAtMinutes) || a.id.localeCompare(b.id));
+}
+
+function allocateUniqueAssetId(usedIds, preferredId) {
+    const base = String(preferredId || 'asset').trim() || 'asset';
+    if (!usedIds.has(base)) {
+        usedIds.add(base);
+        return base;
+    }
+    for (let suffix = 2; suffix < 10000; suffix++) {
+        const candidate = `${base}-${suffix}`;
+        if (!usedIds.has(candidate)) {
+            usedIds.add(candidate);
+            return candidate;
+        }
+    }
+    const fallback = `${base}-${defaultUuid().slice(0, 8)}`;
+    usedIds.add(fallback);
+    return fallback;
+}
+
+/**
+ * Deterministically land an `in_transit` journey into a destination map document.
+ * Enforces idempotency, `entity_id` deduplication, collision-safe local IDs,
+ * and recursive cargo location remapping.
+ */
+export function applyJourneyArrivalToDocument(document, journeyRaw, { currentTime = '' } = {}) {
+    const journey = normalizeJourney(journeyRaw);
+    const working = normalizeDungeonMapDocument(clone(document), document?.site);
+    if (!journey) {
+        return { ok: false, error: 'Invalid journey record.' };
+    }
+    const arrivalOperationId = `arrive:${journey.id}`;
+    if (journey.status === 'arrived' || !journey.payload?.carrier) {
+        return {
+            ok: true,
+            alreadyApplied: true,
+            document: working,
+            arrivalOperationId,
+            localCarrierId: '',
+            localCargoIds: [],
+            thread: null,
+        };
+    }
+    const existingByEntity = working.assets.find(asset =>
+        asset.entity_id && asset.entity_id === journey.entityId && assetOccupiesMap(asset));
+    if (existingByEntity) {
+        return {
+            ok: true,
+            alreadyApplied: true,
+            document: working,
+            arrivalOperationId,
+            localCarrierId: existingByEntity.id,
+            localCargoIds: [],
+            thread: null,
+        };
+    }
+
+    const areaExists = working.areas.some(area => area.id === journey.entryAreaId);
+    const resolvedAreaId = areaExists ? journey.entryAreaId : working.areas[0]?.id;
+    if (!resolvedAreaId) {
+        return { ok: false, error: 'Destination map has no areas.' };
+    }
+
+    const usedIds = new Set(working.assets.map(asset => asset.id));
+    const oldToNew = new Map();
+    const carrierRaw = clone(journey.payload.carrier);
+    const oldCarrierId = carrierRaw.id;
+    const localCarrierId = allocateUniqueAssetId(usedIds, oldCarrierId);
+    oldToNew.set(oldCarrierId, localCarrierId);
+
+    const offMapStates = new Set(['LEFT', 'REMOVED', 'DEAD', 'DESTROYED']);
+    const carrierState = offMapStates.has(String(carrierRaw.state || '').toUpperCase())
+        ? 'ACTIVE'
+        : (carrierRaw.state || 'ACTIVE');
+
+    const arrivedCarrier = {
+        ...carrierRaw,
+        id: localCarrierId,
+        entity_id: journey.entityId,
+        location: resolvedAreaId,
+        state: carrierState,
+        knowledge: 'UNREVEALED',
+        origin: 'MAP_EVOLUTION',
+    };
+    delete arrivedCarrier.last_location;
+
+    const cargoRawList = Array.isArray(journey.payload.cargo) ? journey.payload.cargo.map(clone) : [];
+    const localCargoIds = [];
+    const cargoDrafts = [];
+    for (const item of cargoRawList) {
+        const oldId = item.id;
+        // Deduplicate carried items if somehow already occupying this map by entity_id.
+        if (item.entity_id) {
+            const existingCargo = working.assets.find(asset => asset.entity_id === item.entity_id && assetOccupiesMap(asset));
+            if (existingCargo) {
+                oldToNew.set(oldId, existingCargo.id);
+                continue;
+            }
+        }
+        const nextId = allocateUniqueAssetId(usedIds, oldId);
+        oldToNew.set(oldId, nextId);
+        localCargoIds.push(nextId);
+        cargoDrafts.push({ item, nextId });
+    }
+    const arrivedCargo = cargoDrafts.map(({ item, nextId }) => {
+        const nextLocation = oldToNew.get(item.location) || localCarrierId;
+        const nextItem = {
+            ...item,
+            id: nextId,
+            location: nextLocation,
+            knowledge: 'UNREVEALED',
+            origin: 'MAP_EVOLUTION',
+        };
+        delete nextItem.last_location;
+        return nextItem;
+    });
+
+    working.assets.push(arrivedCarrier, ...arrivedCargo);
+    const nextDocument = normalizeDungeonMapDocument(working, working.site);
+    const at = journey.arrivesAtLabel || currentTime || '';
+    const cause = journey.handoff.actorIntent
+        ? `${journey.handoff.observable} [ACTOR INTENT — private to arriving group, not known to defenders unless observed: ${journey.handoff.actorIntent}]`
+        : journey.handoff.observable;
+    const thread = {
+        id: arrivalOperationId,
+        at,
+        status: 'open',
+        op: 'ARRIVE_ASSET',
+        subjectId: localCarrierId,
+        actor: journey.fromSiteId,
+        cause,
+        summary: `ARRIVE_ASSET ${localCarrierId} at ${resolvedAreaId}: ${journey.handoff.observable}`,
+    };
+    return {
+        ok: true,
+        alreadyApplied: false,
+        document: nextDocument,
+        arrivalOperationId,
+        localCarrierId,
+        localCargoIds,
+        resolvedAreaId,
+        thread,
+    };
+}
+
+/**
+ * Format objective outgoing routes for a site's Evolution prompt.
+ * Never gates on player discovery (`route.known` / `site.state`) and never
+ * outputs player-side `route.learned` / `site.learned` or live destination maps.
+ */
+export function formatOutgoingRoutesForEvolution({
+    siteId,
+    routes = [],
+    rows = [],
+    worldSites = {},
+    mappedSiteIds = null,
+    readEntryCore = null,
+    maxOverviewChars = 240,
+} = {}) {
+    if (!siteId || !Array.isArray(routes) || !routes.length) return '';
+    const rowsById = new Map((Array.isArray(rows) ? rows : []).map(row => [row.id, row]));
+    const mappedSet = mappedSiteIds instanceof Set
+        ? mappedSiteIds
+        : new Set((Array.isArray(rows) ? rows : []).filter(row => row.hasMap).map(row => row.id));
+    const lines = [];
+    for (const route of routes) {
+        if (!route || (route.from !== siteId && route.to !== siteId)) continue;
+        const toSiteId = route.from === siteId ? route.to : route.from;
+        const destRow = rowsById.get(toSiteId);
+        const destLabel = destRow?.label || toSiteId;
+        const km = Number.isFinite(route.distance) ? `${Number(route.distance.toFixed(2))} km` : 'unknown km';
+        const geo = bearingAndDistance(worldSites?.[siteId], worldSites?.[toSiteId]);
+        const bearing = geo ? `, ${geo.bearing}` : '';
+        const isMapped = mappedSet.has(toSiteId);
+        const status = isMapped
+            ? 'MAPPED (DEPART_ASSET supported)'
+            : 'UNMAPPED (DEPART_ASSET unsupported; use SET_ASSET state LEFT only if leaving off-map)';
+        let overview = '';
+        if (typeof readEntryCore === 'function') {
+            const rawCore = readEntryCore(toSiteId);
+            const cleaned = stripPrivateMarkers(rawCore);
+            if (cleaned) {
+                overview = cleaned.length > maxOverviewChars
+                    ? `${cleaned.slice(0, maxOverviewChars - 1).trimEnd()}…`
+                    : cleaned;
+            }
+        }
+        const entry = `- route_id: ${route.id} | "${route.name}" -> ${destLabel} (to_site: ${toSiteId}, ${km}${bearing}) [${status}]`;
+        lines.push(overview ? `${entry}\n  Regional overview: ${overview}` : entry);
+    }
+    return lines.join('\n');
+}

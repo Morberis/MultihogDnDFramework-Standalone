@@ -1351,6 +1351,8 @@ Include the entity name/title itself (without timestamps like "[Day 1]") as a ke
 
         mapEvolutionThreadsBySite: {},
 
+        mapEvolutionJourneys: [],
+
         // Server-owned immutable map identity for departure evolution.
         mapEvolutionLastSiteId: "",
 

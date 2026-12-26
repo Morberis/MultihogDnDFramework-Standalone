@@ -7,6 +7,7 @@ import { normalizeDungeonMapDocument, parseEditableDungeonMapJson, preserveMapOb
 import { appendEvolutionBacklogEntry, appendEvolutionThreads, clearEvolutionHistoryForSite,
     summarizeEvolutionDigest, threadsFromMapTransaction }
     from '../../public/scripts/extensions/multihog/map-evolution-lib.js';
+import { normalizeJourneysList } from '../../public/scripts/extensions/multihog/map-transit-lib.js';
 import { prepareDungeonMapTransaction } from './dungeon-map-context.js';
 import { MultihogStateError } from './errors.js';
 
@@ -104,6 +105,11 @@ export function prepareEvolutionSandbox(repository, lore, { chatId, command, sit
     }
     if (command.type === 'detach-map') {
         if (!storedMap) invalid('The selected entry has no map.', 'MAP_CONTEXT_CHANGED', 409);
+        const activeJourneys = normalizeJourneysList(state.mapEvolutionJourneys)
+            .filter(journey => journey.status === 'in_transit' && (journey.fromSiteId === siteId || journey.toSiteId === siteId));
+        if (activeJourneys.length) {
+            invalid('Cannot detach a map while an entity is in transit to or from it.', 'ACTIVE_TRANSIT_JOURNEY', 409);
+        }
         for (const [component, fields] of Object.entries({ map: ['mapEvolutionBacklogBySite', 'mapEvolutionThreadsBySite',
             'mapEvolutionWorldReportApplications'], scheduler: ['mapEvolutionLastFiredBySite', 'mapEvolutionIntervalHoursBySite', 'mapEvolutionNextDueBySite'] })) {
             for (const path of fields) {

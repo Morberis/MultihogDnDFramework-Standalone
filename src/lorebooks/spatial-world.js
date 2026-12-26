@@ -255,6 +255,13 @@ export function applyGeography(previous, changes, locations, before = [], manual
             continue;
         }
         const { from = old?.from, to = old?.to, name = old?.name, known = old?.known ?? false, learned = old?.learned } = change;
+        const fromAreaId = Object.hasOwn(change, 'fromAreaId')
+            ? (change.fromAreaId == null ? '' : String(change.fromAreaId).trim())
+            : String(old?.fromAreaId || '').trim();
+        const toAreaId = Object.hasOwn(change, 'toAreaId')
+            ? (change.toAreaId == null ? '' : String(change.toAreaId).trim())
+            : String(old?.toAreaId || '').trim();
+        check(fromAreaId.length <= 128 && toAreaId.length <= 128, `routes[${routeIndex}] entrance area ID must be at most 128 characters.`);
         const checkRouteEndpoint = (value, field) => {
             if (ids.has(value)) return;
             if (typeof value !== 'string' || !value.trim()) {
@@ -272,8 +279,24 @@ export function applyGeography(previous, changes, locations, before = [], manual
         check(typeof name === 'string' && Boolean(detail(name)), `routes[${routeIndex}].name must be a nonempty route name string (max 1000 characters).`);
         check(typeof known === 'boolean', `routes[${routeIndex}].known must be a boolean.`);
         const distance = change.distance === undefined && old ? old.distance : kilometers(change);
-        check(!old || manual || (from === old.from && to === old.to && name === old.name && distance === old.distance && (!old.known || known)), 'Preserve established routes.');
-        const route = { id: old?.id || randomUUID(), from, to, name: name.trim(), distance, known, learned: detail(learned) };
+        const oldFromArea = String(old?.fromAreaId || '').trim();
+        const oldToArea = String(old?.toAreaId || '').trim();
+        check(!old || manual || (
+            from === old.from && to === old.to && name === old.name && distance === old.distance && (!old.known || known)
+            && (!oldFromArea || fromAreaId === oldFromArea)
+            && (!oldToArea || toAreaId === oldToArea)
+        ), 'Preserve established routes.');
+        const route = {
+            id: old?.id || randomUUID(),
+            from,
+            to,
+            name: name.trim(),
+            distance,
+            known,
+            learned: detail(learned),
+            ...(fromAreaId ? { fromAreaId } : {}),
+            ...(toAreaId ? { toAreaId } : {}),
+        };
         check(!world.routes.some(item => item !== old && item.name === route.name
             && ((item.from === from && item.to === to) || (item.to === from && item.from === to))), 'Route already recorded: ' + route.name);
         if (old) world.routes[index] = route;
@@ -605,7 +628,14 @@ export function projectWorld(world, locations, gm = false, occupiedIds = []) {
     const hiddenSites = new Set(Object.entries(world.sites || {}).filter(([, site]) => site?.state === 'hidden').map(([id]) => id));
     const routes = world.routes
         .filter(route => gm || (route.known && !hiddenSites.has(route.from) && !hiddenSites.has(route.to)))
-        .map(route => markers.has(route.from) && markers.has(route.to) ? { ...route } : { learned: route.learned });
+        .map(route => {
+            if (!(markers.has(route.from) && markers.has(route.to))) return { learned: route.learned };
+            if (gm) return { ...route };
+            const publicRoute = { ...route };
+            delete publicRoute.fromAreaId;
+            delete publicRoute.toAreaId;
+            return publicRoute;
+        });
     const visible = new Set(sites.flatMap(site => site.territories?.map(row => row.id) || []));
     for (const id of occupiedIds || []) {
         if (!rows.has(id)) continue;

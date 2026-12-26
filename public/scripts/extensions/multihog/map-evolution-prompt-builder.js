@@ -140,7 +140,7 @@ ${recentStory || '(None — lookback is 0 or chat is empty.)'}
 This block may be empty. When present, it is global recent play — not pre-filtered to this site. Apply only facts that belong to THIS map: occupants who left, went elsewhere, joined the party away from here, died off-map, or other contradictions with CURRENT MAP. Ignore unrelated events on other maps. Map Updater runs only on the party's current map; Map Evolution runs on every due map and must reconcile stale ACTIVE occupancy when play says someone is gone. Do not restage events in the frozen bubble. When empty, evolve from the map, time window, backlog, threads, and World Reports only.`;
 }
 
-export function initialUserPrompt({ site, trigger, worldReports, digest, bubble, currentLocation, partyIsHere, onSitePreset = 'dynamic', timeWindow, backlog, threads, directInstruction = '', recentStory = '', curveball }) {
+export function initialUserPrompt({ site, trigger, worldReports, digest, bubble, currentLocation, partyIsHere, onSitePreset = 'dynamic', timeWindow, backlog, threads, directInstruction = '', recentStory = '', curveball, outgoingRoutes = '' }) {
     const kind = normalizeMapSiteKind(site.document?.kind);
     const bubbleLine = bubble.area
         ? `${bubble.area.id} (${bubble.area.name})${bubble.combatActive ? ' — combat is active' : ''}`
@@ -205,7 +205,11 @@ ${currentLocation || 'Unknown'}
 ${formatDungeonMapForEvolution(site.document, partyIsHere ? currentLocation : '')}
 
 ${formatRecentStoryBlock(recentStory)}
-
+${outgoingRoutes ? `
+## OUTGOING ROUTES
+${outgoingRoutes}
+These are physical routes from this site and brief regional overviews of destinations (never live interior conditions or player-only secrets). When a CREATURE or GROUP leaves along a MAPPED route, use DEPART_ASSET with exact route_id, to_site, travel_minutes (inferred from distance in km and circumstances), cause, purpose, and thread_status "transformed". Carried items travel automatically. Reserve SET_ASSET state LEFT for unmapped/off-world departures.
+` : ''}
 ## WORLD REPORT PRESSURES
 ${reportBlock}
 
@@ -240,7 +244,7 @@ Requested site: ${site.siteRoot}
 VALIDATION ERRORS
 ${formatFailure(errors)}
 
-Field reminder: Every operation needs cause. DEAD/DESTROYED also needs actor ("party", an asset id, or a short off-map name). Packs are one GROUP with count (2-99), not many singleton CREATUREs. SET_ASSET count for attrition. MOVE_ASSET uses "to" and optional "from", never "location". SET_AREA geometry_append is an array of strings. ADD_ASSET uses "location" for the destination area.
+Field reminder: Every operation needs cause. DEAD/DESTROYED also needs actor ("party", an asset id, or a short off-map name). Packs are one GROUP with count (2-99), not many singleton CREATUREs. SET_ASSET count for attrition. MOVE_ASSET uses "to" and optional "from", never "location". SET_AREA geometry_append is an array of strings. ADD_ASSET uses "location" for the destination area. DEPART_ASSET uses "asset_id", "route_id", "to_site", "travel_minutes" (integer 1-525600), "purpose", and "cause".
 
 PREVIOUS OUTPUT EXCERPT (up to 1000 characters)
 ${String(priorOutput || '').slice(0, 1000)}

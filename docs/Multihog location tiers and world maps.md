@@ -20,7 +20,7 @@ Give each place a stable role in the world. The Lorebook Agent can place one sit
 
 - Store each route once with its endpoint site IDs, name and travel distance. Draw a schematic link between the sites. The initial map omits physical waypoints.
 
-- For example, Grimlash Warrens might lie 18 miles northwest of Karrow Ford while the Silt River trail covers 24 miles. Coordinates give the bearing and straight-line distance. The route supplies the trail length.
+- For example, Grimlash Warrens might lie 18 km northwest of Karrow Ford while the Silt River trail covers 24 km. Coordinates give the bearing and straight-line distance. The route supplies the trail length.
 
 - Render T2 sites from world coordinates. T3 locations inherit their site’s position and use local map connections.
 
@@ -63,15 +63,15 @@ Apply the same checks to automated and manual edits, imports, moves and deletes.
 
 Build on phase 1. Give each spatial campaign an immutable world UUID independent of its chat name. Use one planar coordinate frame per world. Keep the world’s positions and routes scoped to that world so shared lore never silently moves another campaign’s sites. Check shared LOC edits against all affected scopes. A branch receives an independent copy with remapped references.
 
-The first T2 establishes (0, 0) once. Record initialization separately so deleting the first site never resets the frame. Use miles by default, east as positive X and north as positive Y. Convert supported units at the boundary. Store full precision, round only display values and never recompute descendants when an anchor changes.
+The first T2 establishes (0, 0) once. Record initialization separately so deleting the first site never resets the frame. Use kilometers (`km`) by default, east as positive X and north as positive Y. Convert supported units (`km`, `m`, `mi`, `ft`) at the boundary. Store full precision, round only display values and never recompute descendants when an anchor changes.
 
 **Illustrative agent request**
 
 ```json
-{"relativeTo":"LOC:17","bearing":"NW","distance":18,"unit":"mi"}
+{"relativeTo":"LOC:17","bearing":"NW","distance":18,"unit":"km"}
 ```
 
-Resolve compact references against the current catalog. Accept compass points or degrees clockwise from north. Require a finite positive distance and an anchor in the same world after initialization. Convert once using the same function for preview and commit. From Karrow Ford at the origin the result is about (−12.728, 12.728) miles.
+Resolve compact references against the current catalog. Accept compass points or degrees clockwise from north. Require a finite positive distance and an anchor in the same world after initialization. Convert once using the same function for preview and commit. From Karrow Ford at the origin the result is about (−12.728, 12.728) km.
 
 Return bounded nearby results as names, IDs, bearings and distances. Calculate other pairs on demand. Retain the committed position through renaming, reparenting, map recentering and anchor removal. Require an explicit correction to change a placed site. Show affected routes and validate them before saving.
 
@@ -105,7 +105,7 @@ Build on phase 4. Add a World view to Maps using a server projection and a respo
 
 Show labeled schematic links with route distances. Separate parallel links visually. Selecting a site opens its lore or existing local map. Return to the same viewport after leaving a local map. Keep controls keyboard accessible and button labels on one line. The wizard reuses this renderer for draft previews.
 
-**Verify** the 18-mile separation and 24-mile trail appear as distinct measurements. A site without a local map remains selectable. Test empty, single-site, crowded and narrow layouts. Hidden sites must never influence player map framing.
+**Verify** the 18 km separation and 24 km trail appear as distinct measurements. A site without a local map remains selectable. Test empty, single-site, crowded and narrow layouts. Hidden sites must never influence player map framing.
 
 ## 6. Map Architect handoff
 

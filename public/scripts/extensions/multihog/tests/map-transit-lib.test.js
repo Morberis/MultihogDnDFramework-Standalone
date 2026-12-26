@@ -1,0 +1,235 @@
+import { describe, expect, it } from 'vitest';
+import {
+    applyDungeonMapTransaction,
+    normalizeDungeonMapDocument,
+} from '../dungeon-reality.js';
+import {
+    appendJourneys,
+    applyJourneyArrivalToDocument,
+    buildJourneyFromDeparture,
+    dueJourneysAt,
+    formatOutgoingRoutesForEvolution,
+    stripPrivateMarkers,
+} from '../map-transit-lib.js';
+
+function strongholdDoc() {
+    return normalizeDungeonMapDocument({
+        version: 3,
+        site: 'Goblin Stronghold',
+        kind: 'DUNGEON',
+        areas: [
+            { id: 'stronghold-gate', name: 'Stronghold Gate', knowledge: 'UNREVEALED', geometry: ['A timber gate.'], connections: [{ to: 'caves', state: 'OPEN', detail: '' }] },
+            { id: 'caves', name: 'Living Caves', knowledge: 'UNREVEALED', geometry: ['Smoky tunnels.'], connections: [{ to: 'stronghold-gate', state: 'OPEN', detail: '' }] },
+        ],
+        assets: [
+            { id: 'residents', kind: 'GROUP', name: 'Stronghold goblins', location: 'caves', state: 'IDLE', knowledge: 'UNREVEALED', count: 16, detail: 'Families and scavengers.' },
+            { id: 'goblin-raiders', kind: 'GROUP', name: 'Goblin raiders', location: 'stronghold-gate', state: 'ACTIVE', knowledge: 'UNREVEALED', count: 8, detail: 'Provisions running low; know the village granary.' },
+            { id: 'marked-satchel', kind: 'OBJECT', name: 'Marked leather satchel', location: 'goblin-raiders', state: 'INTACT', knowledge: 'UNREVEALED', detail: 'Branded with a jagged tooth.' },
+        ],
+    });
+}
+
+function villageDoc() {
+    return normalizeDungeonMapDocument({
+        version: 3,
+        site: 'Millbrook Village',
+        kind: 'SETTLEMENT',
+        areas: [
+            { id: 'square', name: 'Village Square', knowledge: 'KNOWN', geometry: ['Cobblestone square.'], connections: [{ to: 'north-gate-approach', state: 'OPEN', detail: '' }] },
+            { id: 'north-gate-approach', name: 'North Gate Approach', knowledge: 'KNOWN', geometry: ['Dirt road outside the north gate.'], connections: [{ to: 'square', state: 'BLOCKED', detail: 'Barricaded north gate.' }] },
+        ],
+        assets: [
+            { id: 'militia', kind: 'GROUP', name: 'Village militia', location: 'square', state: 'ALERT', knowledge: 'KNOWN', count: 6, detail: 'Holding behind the barricade.' },
+        ],
+    });
+}
+
+const ROUTE = {
+    id: 'route-north-road',
+    from: 'LOC:1',
+    to: 'LOC:2',
+    name: 'The North Road',
+    distance: 18,
+    known: false,
+    learned: 'Player-only rumor that must not leak.',
+    fromAreaId: 'stronghold-gate',
+    toAreaId: 'north-gate-approach',
+};
+
+function baseTransit(overrides = {}) {
+    let seq = 0;
+    return {
+        siteId: 'LOC:1',
+        routes: [ROUTE],
+        mappedSiteIds: new Set(['LOC:1', 'LOC:2']),
+        activeJourneyEntityIds: new Set(),
+        idGenerator: () => `ent-${++seq}`,
+        ...overrides,
+    };
+}
+
+describe('map-transit-lib & DEPART_ASSET', () => {
+    it('preserves entity_id during normalization', () => {
+        const doc = normalizeDungeonMapDocument({
+            version: 3,
+            site: 'Test',
+            kind: 'DUNGEON',
+            areas: [{ id: 'a', name: 'A', knowledge: 'KNOWN', geometry: [], connections: [] }],
+            assets: [{ id: 'raiders', kind: 'GROUP', name: 'Raiders', location: 'a', state: 'ACTIVE', knowledge: 'UNREVEALED', count: 8, entity_id: 'ent-fixed-1' }],
+        });
+        expect(doc.assets[0].entity_id).toBe('ent-fixed-1');
+    });
+
+    it('departs a GROUP with recursively contained cargo and assigns entity_id', () => {
+        const res = applyDungeonMapTransaction(strongholdDoc(), {
+            operation_id: 'evo-depart-1',
+            operations: [{
+                op: 'DEPART_ASSET',
+                evidence: 'EVOLVED',
+                asset_id: 'goblin-raiders',
+                route_id: ROUTE.id,
+                to_site: 'LOC:2',
+                travel_minutes: 360,
+                cause: 'Provisions ran low.',
+                purpose: 'Raid the village granary.',
+                thread_status: 'transformed',
+            }],
+        }, { transitContext: baseTransit(), frozenAreaIds: [] });
+        expect(res.ok).toBe(true);
+        expect(res.departures).toHaveLength(1);
+        expect(res.document.assets.map(a => a.id)).toEqual(['residents']);
+        const dep = res.departures[0];
+        expect(dep.carrier.id).toBe('goblin-raiders');
+        expect(dep.carrier.entity_id).toBe('ent-1');
+        expect(dep.cargo.map(c => c.id)).toEqual(['marked-satchel']);
+        expect(dep.cargo[0].entity_id).toBe('ent-2');
+        expect(dep.entryAreaId).toBe('north-gate-approach');
+    });
+
+    it('rejects invalid route, unmapped destination, bad travel_minutes, frozen bubble, and duplicate in-transit entity', () => {
+        const doc = strongholdDoc();
+        const makeTx = (overrides = {}) => ({
+            operation_id: 'evo-bad',
+            operations: [{
+                op: 'DEPART_ASSET',
+                evidence: 'EVOLVED',
+                asset_id: 'goblin-raiders',
+                route_id: ROUTE.id,
+                to_site: 'LOC:2',
+                travel_minutes: 360,
+                cause: 'Testing rejection.',
+                purpose: 'Test.',
+                ...overrides,
+            }],
+        });
+
+        expect(applyDungeonMapTransaction(doc, makeTx({ route_id: 'missing-route' }), { transitContext: baseTransit() }).errors[0].code)
+            .toBe('INVALID_ROUTE');
+        expect(applyDungeonMapTransaction(doc, makeTx(), { transitContext: baseTransit({ mappedSiteIds: new Set(['LOC:1']) }) }).errors[0].code)
+            .toBe('UNSUPPORTED_TRANSIT_DESTINATION');
+        expect(applyDungeonMapTransaction(doc, makeTx({ travel_minutes: 0 }), { transitContext: baseTransit() }).errors[0].code)
+            .toBe('INVALID_TRAVEL_MINUTES');
+        expect(applyDungeonMapTransaction(doc, makeTx({ travel_minutes: 12.5 }), { transitContext: baseTransit() }).errors[0].code)
+            .toBe('INVALID_TRAVEL_MINUTES');
+        expect(applyDungeonMapTransaction(doc, makeTx(), { transitContext: baseTransit(), frozenAreaIds: ['stronghold-gate'] }).errors[0].code)
+            .toBe('PLAYER_BUBBLE_FROZEN');
+
+        const taggedDoc = strongholdDoc();
+        taggedDoc.assets.find(a => a.id === 'goblin-raiders').entity_id = 'ent-active';
+        expect(applyDungeonMapTransaction(taggedDoc, makeTx(), {
+            transitContext: baseTransit({ activeJourneyEntityIds: new Set(['ent-active']) }),
+        }).errors[0].code).toBe('ENTITY_ALREADY_IN_TRANSIT');
+    });
+
+    it('lands idempotently, disambiguates colliding local IDs, remaps cargo location, and falls back to areas[0]', () => {
+        const departed = applyDungeonMapTransaction(strongholdDoc(), {
+            operation_id: 'evo-dep-collision',
+            operations: [{
+                op: 'DEPART_ASSET',
+                evidence: 'EVOLVED',
+                asset_id: 'goblin-raiders',
+                route_id: ROUTE.id,
+                to_site: 'LOC:2',
+                travel_minutes: 360,
+                cause: 'Low food.',
+                purpose: 'Raid the granary.',
+            }],
+        }, { transitContext: baseTransit() });
+        const journey = buildJourneyFromDeparture(departed.departures[0], {
+            operationId: 'evo-dep-collision',
+            departedAtMinutes: 480,
+            departedAtLabel: 'Day 1, 08:00 AM',
+            arrivesAtMinutes: 840,
+            arrivesAtLabel: 'Day 1, 02:00 PM',
+            fromSiteLabel: 'Goblin Stronghold',
+            idGenerator: () => 'jrn-1',
+        });
+
+        const dest = villageDoc();
+        // Inject colliding local asset IDs belonging to unrelated entities.
+        dest.assets.push(
+            { id: 'goblin-raiders', kind: 'OBJECT', name: 'Wooden decoy', location: 'square', state: 'INTACT', knowledge: 'KNOWN', detail: 'Unrelated prop.' },
+            { id: 'marked-satchel', kind: 'OBJECT', name: 'Local satchel', location: 'square', state: 'INTACT', knowledge: 'KNOWN', detail: 'Unrelated satchel.' },
+        );
+        const landed = applyJourneyArrivalToDocument(dest, journey, { currentTime: 'Day 1, 02:00 PM' });
+        expect(landed.ok).toBe(true);
+        expect(landed.alreadyApplied).toBe(false);
+        expect(landed.localCarrierId).toBe('goblin-raiders-2');
+        expect(landed.localCargoIds).toEqual(['marked-satchel-2']);
+        expect(landed.resolvedAreaId).toBe('north-gate-approach');
+        const arrivedCarrier = landed.document.assets.find(a => a.id === 'goblin-raiders-2');
+        const arrivedCargo = landed.document.assets.find(a => a.id === 'marked-satchel-2');
+        expect(arrivedCarrier.entity_id).toBe('ent-1');
+        expect(arrivedCarrier.knowledge).toBe('UNREVEALED');
+        expect(arrivedCargo.location).toBe('goblin-raiders-2');
+        expect(arrivedCargo.entity_id).toBe('ent-2');
+        expect(landed.thread.cause).toContain('ACTOR INTENT');
+
+        // Replaying arrival onto the same document deduplicates by entity_id.
+        const replay = applyJourneyArrivalToDocument(landed.document, journey);
+        expect(replay.alreadyApplied).toBe(true);
+        expect(replay.document.assets.filter(a => a.entity_id === 'ent-1')).toHaveLength(1);
+
+        // Missing entryAreaId falls back to areas[0].id.
+        const fallback = applyJourneyArrivalToDocument(villageDoc(), { ...journey, entryAreaId: 'no-such-area' });
+        expect(fallback.resolvedAreaId).toBe('square');
+    });
+
+    it('appends journeys idempotently, bounds arrived entries, and sorts due arrivals', () => {
+        const j1 = buildJourneyFromDeparture({
+            fromSiteId: 'LOC:1', toSiteId: 'LOC:2', routeId: 'r1', travelMinutes: 120,
+            entityId: 'e1', carrier: { id: 'a', entity_id: 'e1', name: 'Scout A', count: 2 }, cargo: [],
+        }, { operationId: 'op-1', departedAtMinutes: 0, arrivesAtMinutes: 120, idGenerator: () => 'j-b' });
+        const j2 = buildJourneyFromDeparture({
+            fromSiteId: 'LOC:1', toSiteId: 'LOC:2', routeId: 'r1', travelMinutes: 60,
+            entityId: 'e2', carrier: { id: 'b', entity_id: 'e2', name: 'Scout B', count: 2 }, cargo: [],
+        }, { operationId: 'op-2', departedAtMinutes: 0, arrivesAtMinutes: 60, idGenerator: () => 'j-a' });
+        const list = appendJourneys([], [j1, j1, j2]);
+        expect(list).toHaveLength(2);
+        expect(dueJourneysAt(list, 120).map(j => j.id)).toEqual(['j-a', 'j-b']);
+        expect(dueJourneysAt(list, 90).map(j => j.id)).toEqual(['j-a']);
+    });
+
+    it('formats outgoing routes from objective geography and core overview stripped of PRIVATE and player discovery', () => {
+        expect(stripPrivateMarkers('A farming village with a granary. [PRIVATE: secret tunnel]')).toBe('A farming village with a granary.');
+        expect(stripPrivateMarkers('Public overview.\n[PRIVATE]\nSecret vault below.')).toBe('Public overview.');
+        const text = formatOutgoingRoutesForEvolution({
+            siteId: 'LOC:1',
+            routes: [ROUTE],
+            rows: [
+                { id: 'LOC:1', label: 'Goblin Stronghold', hasMap: true },
+                { id: 'LOC:2', label: 'Millbrook Village', hasMap: true },
+            ],
+            worldSites: { 'LOC:1': { x: 0, y: 0 }, 'LOC:2': { x: 0, y: -18 } },
+            readEntryCore: id => id === 'LOC:2'
+                ? 'A small farming village with a granary and chapel. [PRIVATE: hidden relic in crypt]'
+                : '',
+        });
+        expect(text).toContain('route_id: route-north-road');
+        expect(text).toContain('Millbrook Village (to_site: LOC:2, 18 km, S)');
+        expect(text).toContain('MAPPED (DEPART_ASSET supported)');
+        expect(text).toContain('A small farming village with a granary and chapel.');
+        expect(text).not.toContain('hidden relic');
+        expect(text).not.toContain('Player-only rumor');
+    });
+});

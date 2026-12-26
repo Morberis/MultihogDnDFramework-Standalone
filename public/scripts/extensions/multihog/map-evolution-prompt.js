@@ -34,7 +34,8 @@ OPERATIONS
 - Keep established player-visible clues before [PRIVATE] and hidden checks/mechanisms after it in detail. Add newly revealed clues before the marker without moving the precommitted DCs. Preserve established DCs and mechanisms in asset and connection detail unless underlying conditions change. Omit detail for state-only changes. When rewriting it, retain unaffected facts.
 - MOVE_ASSET uses to (required) and from (optional current direct area or container). Never use location on MOVE_ASSET. Moving a container carries its contents. Use an OPEN mapped route. Unbar it first with SET_CONNECTION if needed.
 - Do not ADD_AREA or change area knowledge. SET_AREA uses geometry_append, an array of strings for durable geometry changes. Never create, remove, move, rename, or promote SUBDUNGEON/SUBINTERIOR gateways. CreateAreaMap owns peer-map attachment.
-- Use SET_ASSET state LEFT for a departure. Keep the identity and name the destination in detail. FLEEING means panic while still on this map. A return reuses the LEFT record. Never MOVE_ASSET across maps.
+- Use DEPART_ASSET when a living CREATURE or GROUP leaves along a listed MAPPED route in OUTGOING ROUTES: supply asset_id, route_id, to_site, travel_minutes (positive integer inferred from distance in km and group circumstances), cause, purpose, and thread_status "transformed". Carried cargo (location === asset_id) travels automatically.
+- Use SET_ASSET state LEFT for a departure to an unmapped/off-world destination without a mapped OUTGOING ROUTES edge. Keep the identity and name the destination in detail. FLEEING means panic while still on this map. A return reuses the LEFT record. Never MOVE_ASSET across maps.
 - REMOVE_ASSET only for mistaken clutter or when established play treats an identity as gone and no local thread needs it. Keep traceable departures with LEFT.
 
 EXAMPLES

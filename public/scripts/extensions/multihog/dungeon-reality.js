@@ -35,6 +35,7 @@ function hasDungeonMapAttribute(attributes) {
 /** Lorebook entry extension field containing the private objective map. */
 export const DUNGEON_MAP_EXTENSION_KEY = 'multihogDungeonMap';
 export const DUNGEON_MAP_OPERATION_IDS_KEY = 'multihogDungeonMapOperationIds';
+import { generateUuid } from '../../multihog/uuid.js';
 export const DUNGEON_MAP_FORMAT_VERSION = 3;
 const MAP_SECTION_RE = /\[MAP\]([\s\S]*?)\[\/MAP\]/i;
 
@@ -74,8 +75,8 @@ const ASSET_STATE_ALIASES = {
 const OFF_OCCUPANCY_STATES = ['LEFT', 'REMOVED'];
 const CONNECTION_STATES = ['OPEN', 'CLOSED', 'LOCKED', 'BLOCKED', 'DESTROYED', 'UNKNOWN'];
 const MAP_EVIDENCE = ['CONFIRMED', 'IMPLIED', 'AUTONOMOUS', 'EVOLVED'];
-const MAP_OPERATIONS = ['ADD_AREA', 'SET_AREA', 'ADD_ASSET', 'MOVE_ASSET', 'SET_ASSET', 'REMOVE_ASSET', 'SET_CONNECTION'];
-const EVOLVED_OPERATIONS = ['ADD_ASSET', 'MOVE_ASSET', 'SET_ASSET', 'REMOVE_ASSET', 'SET_CONNECTION', 'SET_AREA'];
+const MAP_OPERATIONS = ['ADD_AREA', 'SET_AREA', 'ADD_ASSET', 'MOVE_ASSET', 'SET_ASSET', 'REMOVE_ASSET', 'SET_CONNECTION', 'DEPART_ASSET'];
+const EVOLVED_OPERATIONS = ['ADD_ASSET', 'MOVE_ASSET', 'SET_ASSET', 'REMOVE_ASSET', 'SET_CONNECTION', 'SET_AREA', 'DEPART_ASSET'];
 const MAP_THREAD_STATUSES = ['open', 'resolved', 'transformed'];
 const KILL_STATES = ['DEAD', 'DESTROYED'];
 const CAUSAL_OPERATION_FIELDS = ['cause', 'actor', 'thread_status'];
@@ -527,7 +528,7 @@ export function normalizeDungeonMapDocument(raw, siteFallback = '') {
         if (lastLocation) normalized.last_location = lastLocation;
         const behavior = String(asset?.behavior || '').trim();
         if (behavior) normalized.behavior = behavior;
-        for (const field of ['faction', 'owner', 'duration', 'cause', 'actor', 'changed_at']) {
+        for (const field of ['faction', 'owner', 'duration', 'cause', 'actor', 'changed_at', 'entity_id']) {
             const value = String(asset?.[field] || '').trim();
             if (value) normalized[field] = value;
         }
@@ -2223,6 +2224,7 @@ function validateOperationShape(operation, index, errors) {
         SET_ASSET: ['asset_id', 'name', 'state', 'knowledge', 'detail', 'behavior', 'route', 'faction', 'owner', 'duration', 'count', 'notEntered'],
         REMOVE_ASSET: ['asset_id', 'knowledge', 'detail'],
         SET_CONNECTION: ['from', 'to', 'state', 'detail', 'bidirectional'],
+        DEPART_ASSET: ['asset_id', 'route_id', 'to_site', 'travel_minutes', 'purpose'],
     };
     if (op) {
         const extras = unknownKeys(operation, [...common, ...(byOperation[op] || [])]);
@@ -2283,6 +2285,7 @@ export function applyDungeonMapTransaction(document, transaction, options = {}) 
     delete working.playerMemory;
     const createdAssets = [];
     const createdAreas = [];
+    const departures = [];
     const evolvedPendingBuildingsPopulated = new Set();
     const observed = observedRows(current);
     const observationOnly = [];
@@ -2613,6 +2616,111 @@ export function applyDungeonMapTransaction(document, transaction, options = {}) 
             addOrUpdateConnection(from.area, to.area.id, state, detail);
             if (operation.bidirectional !== false) addOrUpdateConnection(to.area, from.area.id, state, detail);
             readCausalCause(operation, path, errors);
+            continue;
+        }
+
+        if (op === 'DEPART_ASSET') {
+            if (evidence !== 'EVOLVED') {
+                errors.push(mapError('DEPART_REQUIRES_EVOLVED', `${path}.evidence`, evidence, 'DEPART_ASSET requires evidence "EVOLVED".'));
+                continue;
+            }
+            const resolved = resolveMapAsset(working, operation.asset_id);
+            const carrier = resolved.asset;
+            if (!carrier) {
+                errors.push(mapError('ASSET_NOT_FOUND', `${path}.asset_id`, operation.asset_id, 'Use an exact existing asset ID on this map.', { allowed: working.assets.map(item => item.id), candidates: resolved.candidates.map(item => item.id) }));
+                continue;
+            }
+            if (!['CREATURE', 'GROUP'].includes(carrier.kind)) {
+                errors.push(mapError('INVALID_DEPARTURE_KIND', `${path}.asset_id`, carrier.kind, 'Only a CREATURE or GROUP can depart via DEPART_ASSET.'));
+                continue;
+            }
+            if (!assetOccupiesMap(carrier) || ['DEAD', 'DESTROYED'].includes(String(carrier.state || '').toUpperCase())) {
+                errors.push(mapError('ASSET_NOT_DEPARTABLE', `${path}.asset_id`, carrier.state, 'Only a living, occupying CREATURE or GROUP can depart.'));
+                continue;
+            }
+            const routeId = requireMapString(operation.route_id, `${path}.route_id`, errors);
+            const toSiteId = requireMapString(operation.to_site, `${path}.to_site`, errors);
+            const purpose = requireMapString(operation.purpose, `${path}.purpose`, errors);
+            if (purpose && purpose.length > 500) {
+                errors.push(mapError('PURPOSE_TOO_LONG', `${path}.purpose`, purpose, 'Keep purpose to 500 characters.'));
+            }
+            const travelMinutes = operation.travel_minutes;
+            if (!Number.isSafeInteger(travelMinutes) || travelMinutes < 1 || travelMinutes > 525600) {
+                errors.push(mapError('INVALID_TRAVEL_MINUTES', `${path}.travel_minutes`, travelMinutes, 'Supply an integer travel_minutes between 1 and 525600.'));
+            }
+            const cause = readCausalCause(operation, path, errors);
+            const transit = options?.transitContext || null;
+            if (!transit || !transit.siteId) {
+                errors.push(mapError('TRANSIT_CONTEXT_UNAVAILABLE', path, operation, 'DEPART_ASSET requires authoritative route and destination context.'));
+                continue;
+            }
+            const route = (Array.isArray(transit.routes) ? transit.routes : []).find(item =>
+                item && item.id === routeId
+                && ((item.from === transit.siteId && item.to === toSiteId)
+                    || (item.to === transit.siteId && item.from === toSiteId)));
+            if (!route) {
+                errors.push(mapError('INVALID_ROUTE', `${path}.route_id`, routeId, 'Use an exact route_id from OUTGOING ROUTES that connects this site to to_site.'));
+                continue;
+            }
+            const mappedIds = transit.mappedSiteIds instanceof Set
+                ? transit.mappedSiteIds
+                : new Set(Array.isArray(transit.mappedSiteIds) ? transit.mappedSiteIds : []);
+            if (toSiteId === transit.siteId || !mappedIds.has(toSiteId)) {
+                errors.push(mapError('UNSUPPORTED_TRANSIT_DESTINATION', `${path}.to_site`, toSiteId, 'DEPART_ASSET supports mapped destinations only. Use SET_ASSET state LEFT only for off-map/unmapped exits.'));
+                continue;
+            }
+            const activeEntityIds = transit.activeJourneyEntityIds instanceof Set
+                ? transit.activeJourneyEntityIds
+                : new Set(Array.isArray(transit.activeJourneyEntityIds) ? transit.activeJourneyEntityIds : []);
+            if (carrier.entity_id && activeEntityIds.has(carrier.entity_id)) {
+                errors.push(mapError('ENTITY_ALREADY_IN_TRANSIT', `${path}.asset_id`, carrier.entity_id, 'This entity is already in transit on another journey.'));
+                continue;
+            }
+            if (!routeId || !toSiteId || !purpose || purpose.length > 500 || !cause
+                || !Number.isSafeInteger(travelMinutes) || travelMinutes < 1 || travelMinutes > 525600) {
+                continue;
+            }
+            const makeEntityId = () => (typeof transit.idGenerator === 'function'
+                ? transit.idGenerator()
+                : generateUuid());
+            const collectedIds = new Set([carrier.id]);
+            const cargo = [];
+            const queue = [carrier.id];
+            while (queue.length) {
+                const parentId = queue.shift();
+                for (const child of working.assets) {
+                    if (child.location === parentId && !collectedIds.has(child.id)) {
+                        collectedIds.add(child.id);
+                        cargo.push(clone(child));
+                        queue.push(child.id);
+                    }
+                }
+            }
+            const carrierSnapshot = clone(carrier);
+            if (!carrierSnapshot.entity_id) carrierSnapshot.entity_id = makeEntityId();
+            for (const item of cargo) {
+                if (!item.entity_id) item.entity_id = makeEntityId();
+            }
+            working.assets = working.assets.filter(asset => !collectedIds.has(asset.id));
+            const entryAreaId = route.from === toSiteId ? (route.fromAreaId || null) : (route.toAreaId || null);
+            departures.push({
+                operationIndex: index,
+                assetId: carrierSnapshot.id,
+                entityId: carrierSnapshot.entity_id,
+                routeId: route.id,
+                routeName: route.name || '',
+                fromSiteId: transit.siteId,
+                toSiteId,
+                distanceKm: Number.isFinite(route.distance) ? route.distance : null,
+                entryAreaId,
+                travelMinutes,
+                cause,
+                purpose,
+                threadStatus: normalizeThreadStatus(operation.thread_status) || 'transformed',
+                carrier: carrierSnapshot,
+                cargo,
+            });
+            continue;
         }
     }
 
@@ -2663,6 +2771,7 @@ export function applyDungeonMapTransaction(document, transaction, options = {}) 
         chronicles: resolvedChronicles,
         createdAssets,
         createdAreas,
+        departures,
     };
 }
 
