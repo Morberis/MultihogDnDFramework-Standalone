@@ -447,6 +447,7 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
         const gateways = buildHostedGatewaysForSites(sites, { pendingDocsBySite });
         const outgoingRoutes = formatOutgoingRoutesForEvolution({
             siteId: key,
+            siteLabel: site.siteRoot,
             routes: worldRoutes,
             gateways,
             rows: locRows,

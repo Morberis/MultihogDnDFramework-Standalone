@@ -256,7 +256,7 @@ describe('map-transit-lib & DEPART_ASSET', () => {
                 : '',
         });
         expect(text).toContain('route_id: route-north-road');
-        expect(text).toContain('Millbrook Village (to_site: LOC:2, 18 km, S)');
+        expect(text).toContain('(leaving Goblin Stronghold) -> Millbrook Village (to_site: LOC:2, 18 km, S)');
         expect(text).toContain('MAPPED (DEPART_ASSET supported)');
         expect(text).toContain('A small farming village with a granary and chapel.');
         expect(text).not.toContain('hidden relic');
@@ -351,6 +351,7 @@ describe('map-transit-lib & DEPART_ASSET', () => {
             mappedSiteIds: new Set(['LOC:1', 'LOC:2']),
         });
         expect(upText).toContain('HOSTED GATEWAY');
+        expect(upText).toContain('(up into host map, leaving Cathedral Undercroft)');
         expect(upText).toContain('route_id: gateway:LOC:2');
         expect(upText).toContain('travel_minutes: 0');
         expect(upText).toContain('lands at area: chapel');
@@ -362,7 +363,7 @@ describe('map-transit-lib & DEPART_ASSET', () => {
             gateways,
             mappedSiteIds: new Set(['LOC:1', 'LOC:2']),
         });
-        expect(downText).toContain('down into hosted sub-map');
+        expect(downText).toContain('(down into hosted sub-map, leaving Oakhaven Hamlet)');
         expect(downText).toContain('lands at area: crypt-landing');
         expect(downText).toContain('Crypt Landing');
         expect(downText).not.toContain('Bone raiders');

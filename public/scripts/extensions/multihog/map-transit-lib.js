@@ -481,6 +481,7 @@ export function buildHostedGatewaysForSites(sites, { pendingDocsBySite = null } 
  */
 export function formatOutgoingRoutesForEvolution({
     siteId,
+    siteLabel = '',
     routes = [],
     gateways = [],
     rows = [],
@@ -505,6 +506,7 @@ export function formatOutgoingRoutesForEvolution({
             ? `${cleaned.slice(0, maxOverviewChars - 1).trimEnd()}…`
             : cleaned;
     };
+    const defaultFromLabel = rowsById.get(siteId)?.label || siteLabel || siteId;
     const lines = [];
     for (const route of routeList) {
         if (!route || (route.from !== siteId && route.to !== siteId)) continue;
@@ -519,13 +521,14 @@ export function formatOutgoingRoutesForEvolution({
             ? 'MAPPED (DEPART_ASSET supported)'
             : 'UNMAPPED (DEPART_ASSET unsupported; use SET_ASSET state LEFT only if leaving off-map)';
         const overview = readOverview(toSiteId);
-        const entry = `- route_id: ${route.id} | "${route.name}" -> ${destLabel} (to_site: ${toSiteId}, ${km}${bearing}) [${status}]`;
+        const entry = `- route_id: ${route.id} | "${route.name}" (leaving ${defaultFromLabel}) -> ${destLabel} (to_site: ${toSiteId}, ${km}${bearing}) [${status}]`;
         lines.push(overview ? `${entry}\n  Regional overview: ${overview}` : entry);
     }
     for (const gw of gatewayList) {
         if (!gw || (gw.from !== siteId && gw.to !== siteId)) continue;
         const descending = gw.from === siteId;
         const toSiteId = descending ? gw.to : gw.from;
+        const fromLabel = rowsById.get(siteId)?.label || siteLabel || (descending ? gw.fromLabel : gw.toLabel) || siteId;
         const direction = descending ? 'down into hosted sub-map' : 'up into host map';
         const landsAtArea = descending ? gw.toAreaId : gw.fromAreaId;
         const oppositeBoundary = descending ? gw.childBoundarySummary : gw.parentBoundarySummary;
@@ -536,7 +539,7 @@ export function formatOutgoingRoutesForEvolution({
             : 'UNMAPPED (DEPART_ASSET unsupported)';
         const areaNote = landsAtArea ? `, lands at area: ${landsAtArea}` : '';
         const block = [
-            `- route_id: ${gw.id} | HOSTED GATEWAY "${gw.name}" (${direction}) -> ${destLabel} (to_site: ${toSiteId}, immediate crossing: travel_minutes: 0${areaNote}) [${status}]`,
+            `- route_id: ${gw.id} | HOSTED GATEWAY "${gw.name}" (${direction}, leaving ${fromLabel}) -> ${destLabel} (to_site: ${toSiteId}, immediate crossing: travel_minutes: 0${areaNote}) [${status}]`,
         ];
         if (oppositeBoundary) block.push(`  Opposite-side gateway boundary: ${oppositeBoundary}`);
         const overview = readOverview(toSiteId);

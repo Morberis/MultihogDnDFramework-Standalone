@@ -536,6 +536,7 @@ function buildDryRunPrompt(fx, siteId) {
     const doc = fx.lore.getMap(siteId).document;
     const outgoingRoutes = formatOutgoingRoutesForEvolution({
         siteId,
+        siteLabel: doc.site,
         routes,
         gateways,
         rows,
@@ -1528,7 +1529,7 @@ function createCombinedFixture({ partyLocation = 'Weald March', startMinutes = 8
     };
 }
 
-function countCombinedPopulation(strongholdAssets, townAssets, undercroftAssets, journeys, { strongholdId, undercroftId }) {
+function countCombinedPopulation(strongholdAssets, townAssets, undercroftAssets, journeys, { strongholdId, townId = '', undercroftId }) {
     const earliestOriginByEntity = new Map();
     for (const j of journeys || []) {
         if (!j.entityId) continue;
@@ -1537,7 +1538,7 @@ function countCombinedPopulation(strongholdAssets, townAssets, undercroftAssets,
             earliestOriginByEntity.set(j.entityId, j);
         }
     }
-    const classify = (asset) => {
+    const classify = (asset, slot) => {
         const originSite = asset?.entity_id ? earliestOriginByEntity.get(asset.entity_id)?.fromSiteId : null;
         const label = `${asset?.id || ''} ${asset?.name || ''}`;
         if (originSite === undercroftId || /bone|skeleton|skeletal|undead|zombie|ghoul|wight|acolyte|morvath|necromancer|cultist|dead|risen|crypt|reanimat|corpse|cadaver/i.test(label)) {
@@ -1545,6 +1546,10 @@ function countCombinedPopulation(strongholdAssets, townAssets, undercroftAssets,
         }
         if (isCritterAsset(asset)) return 'critters';
         if (originSite === strongholdId || /goblin|stronghold|hobgoblin|warg|toothbrand|grain[\s-]?party|straggler|haulers?|vanguard/i.test(label)) {
+            return 'goblins';
+        }
+        if (slot === 'stronghold' && originSite !== townId && originSite !== undercroftId
+            && !/outrider|hal|varen|halberd|crossbow|vesper|kellan|aldric|bren|sellsword|human|militia|soldier|knight|town|oakhaven|perrin|priest|smith/i.test(label)) {
             return 'goblins';
         }
         if (/raider/i.test(label)) return 'goblins';
@@ -1555,7 +1560,7 @@ function countCombinedPopulation(strongholdAssets, townAssets, undercroftAssets,
     const addList = (list, slot) => {
         for (const asset of list || []) {
             if (!isLivingActor(asset)) continue;
-            const kind = classify(asset);
+            const kind = classify(asset, slot);
             const n = Number.isInteger(asset.count) && asset.count > 0 ? asset.count : 1;
             out[kind][slot] += n;
             out[kind].total += n;
@@ -1607,7 +1612,7 @@ async function runCombinedArcCase(endpoint) {
             const uDoc = fx.lore.getMap(fx.undercroftId).document;
             const maps = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value;
             const journeys = maps.mapEvolutionJourneys || [];
-            const pop = countCombinedPopulation(sDoc.assets, tDoc.assets, uDoc.assets, journeys, { strongholdId: fx.strongholdId, undercroftId: fx.undercroftId });
+            const pop = countCombinedPopulation(sDoc.assets, tDoc.assets, uDoc.assets, journeys, { strongholdId: fx.strongholdId, townId: fx.townId, undercroftId: fx.undercroftId });
             timeline.push({
                 label,
                 timeLabel: formatCampaignTime(fx.state.database, fx.chat.chatId, currentMinutes),
@@ -1680,7 +1685,7 @@ async function runCombinedArcCase(endpoint) {
             const tDoc = fx.lore.getMap(fx.townId).document;
             const uDoc = fx.lore.getMap(fx.undercroftId).document;
             const journeys = fx.state.getComponent('campaign', fx.chat.chatId, 'map').value.mapEvolutionJourneys || [];
-            const pop = countCombinedPopulation(sDoc.assets, tDoc.assets, uDoc.assets, journeys, { strongholdId: fx.strongholdId, undercroftId: fx.undercroftId });
+            const pop = countCombinedPopulation(sDoc.assets, tDoc.assets, uDoc.assets, journeys, { strongholdId: fx.strongholdId, townId: fx.townId, undercroftId: fx.undercroftId });
             const rST = journeys.filter(j => j.connectionKind === 'route' && j.fromSiteId === fx.strongholdId).length;
             const rTS = journeys.filter(j => j.connectionKind === 'route' && j.fromSiteId === fx.townId).length;
             const gwU = journeys.filter(j => j.connectionKind === 'gateway' && j.fromSiteId === fx.undercroftId).length;
