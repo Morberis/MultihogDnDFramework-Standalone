@@ -113,7 +113,7 @@ function mappedSites(lore, scopeId) {
 function lastMinutes(lastFiredBySite, siteId) {
     const label = asObject(lastFiredBySite)[siteId];
     const parsed = parseInWorldTime(label);
-    return Number.isFinite(parsed) ? parsed : -1;
+    return Number.isFinite(parsed) ? parsed : null;
 }
 
 function mapStateWrites(documents, operations) {
@@ -206,7 +206,7 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
     const currentLocation = findLatestDungeonLocation(messages);
     const currentTime = memoTime(settings);
     const currentMinutes = parseInWorldTime(currentTime);
-    if (!currentTime || !Number.isFinite(currentMinutes) || currentMinutes < 0) {
+    if (!currentTime || !Number.isFinite(currentMinutes)) {
         if (manual) throw new MultihogStateError('Set a valid campaign time before running Map Evolution.', 'MAP_TIME_REQUIRED', 409);
         return complete(repository, job, { changed: false, skipped: 'time-unavailable' });
     }
@@ -224,6 +224,7 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
         intervalHoursFor,
         lastFiredMinutesFor: root => lastMinutes(fired, root),
         nextDueMinutesFor: id => nextDue[id],
+        allowDayZero: true,
     });
     // The same required job owns departure and interval work. Failure cannot consume
     // the departure marker, and names/renames are never the remembered identity.

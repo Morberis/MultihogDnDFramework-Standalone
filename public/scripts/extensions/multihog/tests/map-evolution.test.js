@@ -1469,4 +1469,31 @@ describe('Map Evolution', () => {
         expect(debugCss).toContain('.rt-map-evo-debug-arc-list');
         expect(panelMarkup).toContain('id="rt-agent-map-evo-testing-ground"');
     });
+
+    it('handles Day 0 timestamps including 11:59 PM and rollover to Day 1', () => {
+        expect(siteEvolutionDue(-65, -20, 0.75, -1, { allowDayZero: true })).toEqual({ due: true, baseline: false });
+        expect(siteEvolutionDue(-65, -21, 0.75, -1, { allowDayZero: true })).toEqual({ due: false, baseline: false });
+        expect(siteEvolutionDue(-1, 44, 0.75, -1, { allowDayZero: true })).toEqual({ due: true, baseline: false });
+        expect(siteEvolutionDue(null, -65, 2, -1, { allowDayZero: true })).toEqual({ due: false, baseline: true });
+
+        expect(describeEvolutionTimeWindow('10:55 PM, Day 0', '12:15 AM, Day 1')).toMatchObject({
+            elapsedMinutes: 80,
+            elapsed: '1 hour, 20 minutes (80 in-world minutes total)',
+        });
+        expect(evolutionClockLandmarks(describeEvolutionTimeWindow('10:55 PM, Day 0', '12:15 AM, Day 1')))
+            .toContain('Midnight falls 65 minutes after the start, with 15 minutes left.');
+
+        expect(summarizeMapEvolutionSchedule({}, {
+            intervalHours: 2,
+            currentMinutes: -65,
+            allowDayZero: true,
+        })).toEqual({ lastMins: null, nextMins: 55 });
+
+        expect(summarizeMapEvolutionSchedule({
+            'LOC:2': '11:59 PM, Day 0',
+        }, {
+            intervalHours: 2,
+            allowDayZero: true,
+        })).toEqual({ lastMins: -1, nextMins: 119 });
+    });
 });

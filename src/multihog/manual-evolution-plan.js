@@ -41,8 +41,8 @@ export function composeManualEvolutionPlan(database, chatId, intent) {
             WHERE scope_type = 'campaign' AND scope_id = ? AND component_name = 'tracker'`).get(chatId);
         const memo = String((tracker ? JSON.parse(tracker.payload).currentMemo : '') || '');
         const current = parseInWorldTime(extractCurrentTimeStr(memo.match(/\[TIME\]([\s\S]*?)\[\/TIME\]/i)?.[1] || ''));
-        const next = current + intent.advanceMinutes;
-        if (!Number.isSafeInteger(current) || current < 0 || !Number.isSafeInteger(next)) {
+        const next = current == null ? null : current + intent.advanceMinutes;
+        if (!Number.isSafeInteger(current) || !Number.isSafeInteger(next)) {
             throw new ChatStateError('Set a valid campaign time before simulating.', 'MAP_TIME_REQUIRED', 409);
         }
         const timeLabel = formatCampaignTime(database, chatId, next);

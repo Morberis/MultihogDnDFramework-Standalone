@@ -18,5 +18,8 @@ test('server time and manual World plans use only the targeted campaign schedule
         expect(composeManualWorldPlan(db, 'a', { mode: 'report' }).periodLabel).toBe('04 Oct 2026, 14:30');
         expect(composeManualWorldPlan(db, 'b', { mode: 'report' }).periodLabel).toBe('04 Oct 2026, 02:30 PM');
         expect(formatCampaignTime(db, 'missing', 870)).toBe('Day 1, 02:30 PM');
+        insert.run('c', 'tracker', JSON.stringify({ currentMemo: '[TIME]\nLast Rest: 06:00 AM, Day 0\nCurrent Time: 10:55 PM, Day 0\n[/TIME]' }));
+        expect(formatCampaignTime(db, 'c', parseInWorldTime('10:55 PM, Day 0'))).toBe('Day 0, 10:55 PM');
+        expect(composeManualWorldPlan(db, 'c', { mode: 'report' }).periodLabel).toBe('Day 0, 10:55 PM');
     } finally { db.close(); }
 });
