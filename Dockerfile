@@ -34,6 +34,21 @@ RUN \
   echo "*** Run Webpack ***" && \
   node "./docker/build-lib.js"
 
+# Capture build version metadata before removing .git and ./docker
+ARG MULTIHOG_VERSION=""
+ARG MULTIHOG_GIT_REV=""
+ARG MULTIHOG_GIT_BRANCH=""
+ARG MULTIHOG_COMMIT_DATE=""
+RUN \
+  echo "*** Capture build version ***" && \
+  MULTIHOG_VERSION="${MULTIHOG_VERSION}" \
+  MULTIHOG_GIT_REV="${MULTIHOG_GIT_REV}" \
+  MULTIHOG_GIT_BRANCH="${MULTIHOG_GIT_BRANCH}" \
+  MULTIHOG_COMMIT_DATE="${MULTIHOG_COMMIT_DATE}" \
+  node "./docker/write-build-version.js" && \
+  chown node:node ".multihog-build-version.json" && \
+  rm -rf "./.git"
+
 # Set the entrypoint script and cleanup
 RUN \
   echo "*** Cleanup ***" && \

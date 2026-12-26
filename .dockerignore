@@ -1,5 +1,11 @@
 # --- Git & CI ---
-.git
+.git/*
+!.git/HEAD
+!.git/packed-refs
+!.git/refs
+.git/refs/*
+!.git/refs/heads
+!.git/refs/tags
 .github
 .gitignore
 

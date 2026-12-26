@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import http2 from 'node:http2';
 import process from 'node:process';
 import { Readable } from 'node:stream';
-import { createRequire } from 'node:module';
 import { Buffer } from 'node:buffer';
 import { promises as dnsPromise } from 'node:dns';
 import os from 'node:os';
@@ -22,6 +21,7 @@ import { LOG_LEVELS, CHAT_COMPLETION_SOURCES, MEDIA_REQUEST_TYPE } from './const
 import { serverDirectory } from './server-directory.js';
 import { sync as writeFileAtomicSync } from 'write-file-atomic';
 import { isFirefox } from './express-common.js';
+import { MULTIHOG_VERSION_TAG_RE, resolveMultihogVersion } from './multihog/build-version.js';
 
 /**
  * Parsed config object.
@@ -141,41 +141,28 @@ async function readGitVersion(git) {
 }
 
 /**
- * Returns the version tag for this checkout, falling back to package.json.
+ * Returns the version tag, build metadata, or commit hash for this installation.
  * Also returns the agent string for the Horde API.
- * @returns {Promise<{agent: string, pkgVersion: string, gitRevision: string | null, gitBranch: string | null, commitDate: string | null}>} Version info object
+ * @returns {Promise<{agent: string, pkgVersion: string, displayVersion: string, versionSource: string, gitRevision: string | null, gitBranch: string | null, commitDate: string | null, buildDate: string | null}>} Version info object
  */
 export async function getVersion() {
-    let pkgVersion = 'UNKNOWN';
-    let gitRevision = null;
-    let gitBranch = null;
-    let commitDate = null;
-
-    try {
-        const require = createRequire(import.meta.url);
-        const pkgJson = require(path.join(serverDirectory, './package.json'));
-        pkgVersion = pkgJson.version;
-        if (fs.existsSync(path.join(serverDirectory, '.git')) && commandExistsSync('git')) {
+    return resolveMultihogVersion({
+        baseDir: serverDirectory,
+        readLiveGit: async () => {
+            if (!commandExistsSync('git')) return null;
             const git = simpleGit({ baseDir: serverDirectory });
             // A fast-forward in the updater changes the checkout before the running server restarts.
             runningGitVersion ??= readGitVersion(git);
             const info = await runningGitVersion;
-            ({ gitRevision, gitBranch, commitDate } = info);
-            const findVersionTag = output => output.split(/\r?\n/).find(tag => /^multihog-v\d{4}\.(?:[1-9]|1[0-2])\.[1-9]\d*$/.test(tag));
+            const findVersionTag = output => output.split(/\r?\n/).find(tag => MULTIHOG_VERSION_TAG_RE.test(tag)) || null;
             const exactTags = await git.raw(['tag', '--points-at', info.commit, '--sort=-version:refname', '--list', 'multihog-v*']);
-            let versionTag = findVersionTag(exactTags);
-            if (!versionTag) {
-                const reachableTags = await git.raw(['tag', '--merged', info.commit, '--sort=-version:refname', '--list', 'multihog-v*']);
-                versionTag = findVersionTag(reachableTags);
-            }
-            pkgVersion = versionTag?.slice('multihog-v'.length) ?? pkgVersion;
-        }
-    } catch {
-        // suppress exception
-    }
-
-    const agent = `Multihog:${pkgVersion}:MultihogAurelius`;
-    return { agent, pkgVersion, gitRevision, gitBranch, commitDate };
+            const exactTag = findVersionTag(exactTags);
+            const reachableTag = exactTag ? null : findVersionTag(
+                await git.raw(['tag', '--merged', info.commit, '--sort=-version:refname', '--list', 'multihog-v*']),
+            );
+            return { ...info, exactTag, reachableTag };
+        },
+    });
 }
 
 /**

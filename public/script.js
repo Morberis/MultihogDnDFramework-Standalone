@@ -525,8 +525,10 @@ async function getClientVersion() {
         const data = await response.json();
         CLIENT_VERSION = data.agent;
         currentVersion = data.pkgVersion;
-        // An older server can serve the updated frontend before it has restarted.
-        if (/^\d{4}\.(?:[1-9]|1[0-2])\.(?:0|[1-9]\d*)$/.test(currentVersion)) {
+        // Prefer the server's displayVersion; fall back for older servers during an update restart.
+        if (typeof data.displayVersion === 'string' && data.displayVersion.startsWith('Multihog')) {
+            displayVersion = data.displayVersion;
+        } else if (/^\d{4}\.(?:[1-9]|1[0-2])\.(?:0|[1-9]\d*)$/.test(currentVersion)) {
             displayVersion = `Multihog ${currentVersion}`;
         }
     } catch (err) {

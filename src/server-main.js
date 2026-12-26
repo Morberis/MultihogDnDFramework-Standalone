@@ -316,11 +316,17 @@ async function preSetupTasks() {
 
     // Print formatted header
     console.log();
-    console.log(`Multihog ${version.pkgVersion}`);
-    if (version.gitBranch && version.commitDate) {
-        const date = new Date(version.commitDate);
-        const localDate = date.toLocaleString('en-US', { timeZoneName: 'short' });
-        console.log(`Running '${version.gitBranch}' (${version.gitRevision}) - ${localDate}`);
+    console.log(version.displayVersion || `Multihog ${version.pkgVersion}`);
+    if (version.gitRevision) {
+        const branchLabel = version.gitBranch ? `'${version.gitBranch}' ` : '';
+        const dateSource = version.commitDate || version.buildDate;
+        const dateLabel = dateSource
+            ? ` - ${version.commitDate ? '' : 'built '}${new Date(dateSource).toLocaleString('en-US', { timeZoneName: 'short' })}`
+            : '';
+        console.log(`Running ${branchLabel}(${version.gitRevision})${dateLabel}`);
+    } else if (version.buildDate) {
+        const localDate = new Date(version.buildDate).toLocaleString('en-US', { timeZoneName: 'short' });
+        console.log(`Built ${localDate}`);
     }
     console.log();
 

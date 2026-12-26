@@ -65,3 +65,4 @@ Stage 1D refactor_redesign.md
 
 # Local dyno output artifacts.
 /or-cutters.json
+/.multihog-build-version.json
