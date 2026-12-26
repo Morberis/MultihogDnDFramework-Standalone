@@ -100,8 +100,17 @@ describe('Evolution picker startup', () => {
         expect((await runMapEvolutionPass({ isManual: true })).ok).toBe(true);
         expect(mocks.submit).toHaveBeenLastCalledWith(expect.objectContaining({ siteIds: ['LOC:1', 'LOC:2'] }), { stopSignal: undefined });
 
-        mocks.readComponent.mockImplementation(component => component === 'scheduler'
-            ? { value: { mapEvolutionTickScope: 'selected', mapEvolutionSelectedSiteIds: ['LOC:2'] } } : { value: {} });
+        mocks.readComponent.mockImplementation((component, options) => {
+            if (component === 'scheduler') {
+                expect(options.fields).toEqual(['mapEvolutionTickScope']);
+                return { value: { mapEvolutionTickScope: 'selected' } };
+            }
+            if (component === 'map') {
+                expect(options.fields).toEqual(['mapEvolutionSelectedSiteIds']);
+                return { value: { mapEvolutionSelectedSiteIds: ['LOC:2'] } };
+            }
+            return { value: {} };
+        });
         expect((await runMapEvolutionPass({ isManual: true })).ok).toBe(true);
         expect(mocks.submit).toHaveBeenLastCalledWith(expect.objectContaining({ siteIds: ['LOC:2'] }), { stopSignal: undefined });
 

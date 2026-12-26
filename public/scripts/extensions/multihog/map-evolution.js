@@ -63,12 +63,17 @@ export async function runMapEvolutionPass({ trigger = 'manual', isManual = false
         if (!Array.isArray(ids)) {
             const scheduler = readStateComponent('scheduler', {
                 chatId: identity.chatId,
-                fields: ['mapEvolutionTickScope', 'mapEvolutionSelectedSiteIds'],
+                fields: ['mapEvolutionTickScope'],
             }).value || {};
             const scope = normalizeEvolutionTickScope(scheduler.mapEvolutionTickScope);
             if (scope === 'active') ids = active ? [active.entryId] : [];
-            else if (scope === 'selected') ids = filterSitesByIds(sites, scheduler.mapEvolutionSelectedSiteIds).map(site => site.entryId);
-            else ids = sites.map(site => site.entryId);
+            else if (scope === 'selected') {
+                const map = readStateComponent('map', {
+                    chatId: identity.chatId,
+                    fields: ['mapEvolutionSelectedSiteIds'],
+                }).value || {};
+                ids = filterSitesByIds(sites, map.mapEvolutionSelectedSiteIds).map(site => site.entryId);
+            } else ids = sites.map(site => site.entryId);
         }
         const selected = ids.map(id => sites.find(site => site.entryId === id));
         if (!selected.length || selected.some(site => !site?.entryId)) return { ok: false, code: 'MAP_SITE_REQUIRED',
