@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { applyGeography, emptyWorld, hiddenLocationIds, isWorldInitialized, nearby, planSiteRoutes, previewPosition, projectWorld, relativePosition, rollRouteCount } from '../src/lorebooks/spatial-world.js';
-import { agentGeography, neighborhood, spatialScene } from '../src/multihog/spatial-context.js';
+import { agentGeography, neighborhood, resolvePartyPlacement, spatialScene } from '../src/multihog/spatial-context.js';
 import { normalizeLocationTier } from '../src/lorebooks/location-tree.js';
 import { prepareWorldChanges, worldRequest } from '../src/multihog/world-map.js';
 import { markerLayout, routeCurvePoints } from '../public/scripts/multihog/world-chart.js';
@@ -498,7 +498,7 @@ test('validateWorld rejects [OPEN] as a location label and spatialScene surfaces
     }
 });
 
-test('spatialScene surfaces known routes to known-only sites, resolves occupied known sites without openCountry, and exposes sitesKm/originId', () => {
+test('spatialScene surfaces known routes to known-only sites, resolves occupied known sites without openCountry, and exposes relative anchors', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'multihog-known-routes-'));
     const app = new AppStateRepository(dir);
     const lore = new LorebookRepository(dir);
@@ -589,12 +589,32 @@ test('spatialScene surfaces known routes to known-only sites, resolves occupied 
         expect(playerView.sites.find(s => s.id === towers.id)).not.toHaveProperty('x');
         expect(playerView.routes).toEqual([{ learned: 'Cairn at the fork' }]);
 
-        // agentGeography exposes sitesKm and neighborhood exposes originId.
+        // The private view includes undiscovered sites, with direction and range only.
         const geo = agentGeography(lore, spatial, rows, [
             { payload: { is_user: false, mes: '*(Location: Karrow Vale, Karrow Ford)*' } },
         ]);
-        expect(geo.sitesKm[ford.id]).toEqual({ x: 0, y: 0, state: 'visited' });
-        expect(geo.sitesKm[towers.id]).toEqual({ x: 0, y: 12, state: 'known' });
+        const territoryId = seeded.created[0].id;
+        expect(geo.positions[ford.id]).toEqual({ relativeTo: territoryId, bearing: 'here', km: 0, state: 'visited' });
+        expect(geo.positions[towers.id]).toEqual({ relativeTo: territoryId, bearing: 'N', km: 12, state: 'known' });
+        expect(JSON.stringify(geo)).not.toMatch(/"(x|y|origin|sitesKm|territoriesKm)":/);
+        const routeId = spatial.routes.find(r => r.name === 'Cutter\'s Run').id;
+        const along = { relativeTo: ford.id, routeId, distance: 3500, unit: 'm' };
+        expect(previewPosition(spatial, along)).toEqual({ x: 0, y: 3 });
+        expect(previewPosition(spatial, { relativeTo: towers.id, routeId, fraction: 0.75 })).toEqual({ x: 0, y: 3 });
+        expect(() => previewPosition(spatial, { ...along, distance: 15000 })).toThrow(/along the route/);
+        expect(() => previewPosition(spatial, { ...along, relativeTo: territoryId })).toThrow(/endpoint/);
+        expect(() => previewPosition(spatial, { relativeTo: ford.id, x: 2, y: 3 })).toThrow(/relative/);
+        const party = { territoryId, position: { x: 3, y: -4 } };
+        const placement = { relativeTo: '$party', legs: [{ bearing: 'W', distance: 3000, unit: 'm' }, { bearing: 'N', distance: 4 }] };
+        const measured = neighborhood(lore, spatial, rows, { placement, target: towers.id }, party);
+        expect(measured.measurement).toEqual({ target: towers.id, bearing: 'N', km: 12 });
+        expect(JSON.stringify(measured)).not.toMatch(/"(x|y|origin)":/);
+        const resolved = resolvePartyPlacement(placement, spatial, party);
+        expect(previewPosition(spatial, resolved).x).toBeCloseTo(0);
+        expect(previewPosition(spatial, resolved).y).toBeCloseTo(0);
+        expect(() => resolvePartyPlacement(placement, spatial)).toThrow(/No party anchor/);
+        expect(() => previewPosition(spatial, { relativeTo: ford.id, legs: [] })).toThrow(/legs/);
+        expect(() => previewPosition(spatial, { relativeTo: ford.id, legs: placement.legs, bearing: 'NE' })).toThrow(/legs/);
         expect(geo.neighborhood.originId).toBe(ford.id);
         const preview = neighborhood(lore, spatial, rows, { id: ford.id, placement: { relativeTo: ford.id, bearing: 'E', distance: 5 } });
         expect(preview.originId).toBeNull();

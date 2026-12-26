@@ -89,7 +89,9 @@ const { values: args } = parseArgs({
     },
 });
 
-const SUITES = ['reconciliation', 'worldbuild', 'focused', 'adventure', 'live', 'relay'];
+import { reasoningCases } from './spatial-reasoning-cases.js';
+
+const SUITES = ['reasoning', 'reconciliation', 'worldbuild', 'focused', 'adventure', 'live', 'relay'];
 const DEFAULT_OPENROUTER_MODEL = 'mistralai/mistral-5-flash';
 const HEDGE_RE = /\b(not yet established|unnamed in (?:the )?lore|no wider (?:region|realm)|bounds (?:are )?not|yet to be determined|unspecified in lore|not specified in lore|to be decided|no lore|not defined in lore|left open in lore|unmapped in lore)\b/i;
 
@@ -97,6 +99,7 @@ const RECONCILIATION_NOTE = '\nRECONCILIATION BATCH CONTRACT: Return EVERY exist
 const PROPOSE_SYSTEM = `${SPATIAL_AGENT}\n${SPATIAL_PROPOSAL}`;
 
 const CASES = {
+    ...reasoningCases,
     karrow: {
         suite: 'reconciliation',
         description: 'Legacy Karrow Ford (root town, root warrens, root barrows, subordinate buildings/mound)',
@@ -1181,7 +1184,7 @@ Options:
   --narrator-model <name>   Optional Stage 1 Narrator model override for --suite relay (falls back to --model)
   --agent-model <name>      Optional Lorebook Agent / worldbuild / live / adventure model override (falls back to --model)
   --or-provider <spec>      Optional OpenRouter provider routing JSON or comma-separated slugs (e.g. anthropic,google-vertex)
-  --suite <name>            reconciliation | worldbuild | focused | adventure | live | relay | all (default: all)
+  --suite <name>            reconciliation | worldbuild | focused | adventure | live | reasoning | relay | all (default: all)
   --case <name>             ${Object.keys(CASES).join(' | ')} | all (default: all)
   --runs <n>                Runs per case (default: 1)
   --retries <n>             Retries on invalid tool/geography commit in live suite (default: 1)
@@ -2111,6 +2114,14 @@ function seedLiveWorld(lore, chatId, seed) {
     return seedIds;
 }
 
+function checkSpatialPayload(messages, playerView = false) {
+    for (const { content } of messages) {
+        if (typeof content !== 'string') continue;
+        if (/"(?:(?:position|sites|territories)Km|x|y)"\s*:/.test(content)) throw new Error('Spatial prompt or tool result contains grid fields.');
+        if (playerView && /Violet Vault/i.test(content)) throw new Error(`Narrator received an unrevealed site in ${content.slice(0, 60)} … ${content.match(/.{0,80}Violet Vault.{0,80}/i)[0]}`);
+    }
+}
+
 async function runLiveLorebookCase(testCase, opts) {
     const {
         baseUrl, apiKey, model, temperature, reasoningEffort, reasoningBudget,
@@ -2165,6 +2176,7 @@ async function runLiveLorebookCase(testCase, opts) {
                 let round = 0;
                 const provider = {
                     async* dispatch(req) {
+                        if (testCase.suite === 'reasoning') checkSpatialPayload(req.messages);
                         if (dryRun) {
                             dryRunCapture = { messages: req.messages, tools: req.tools };
                             throw Object.assign(new Error('dry run captured'), { code: 'DRY_RUN_CAPTURED' });
@@ -2220,6 +2232,7 @@ async function runLiveLorebookCase(testCase, opts) {
                 firstShotOk: succeeded && attempt === 1,
                 succeeded,
                 toolRounds: totalRounds,
+                ...(testCase.suite === 'reasoning' ? { positions: lore.getScopeState(chat.chatId).value.spatial.sites } : {}),
                 usedNeighborhood,
                 lookupCalls,
                 attemptErrors,
@@ -2447,6 +2460,35 @@ async function runRelayCase(testCase, opts) {
     const reasoningLog = [];
     try {
         const seedIds = seedLiveWorld(lore, chat.chatId, testCase.seed);
+        if (testCase.routedHiddenSite) {
+            const scope = lore.getScopeState(chat.chatId);
+            lore.saveScopeState({
+                scopeId: chat.chatId, chatId: chat.chatId, mutationId: 'stale-router',
+                expectedRevision: scope.revision,
+                state: { ...scope.value, activeRouterKeys: [seedIds.get(testCase.routedHiddenSite)] },
+            });
+        }
+        if (testCase.contact) {
+            const { buildJourneyFromDeparture } = await import('../public/scripts/extensions/multihog/map-transit-lib.js');
+            const [road] = lore.getScopeState(chat.chatId).value.spatial.routes;
+            const riders = buildJourneyFromDeparture({
+                carrier: { entity_id: crypto.randomUUID(), name: 'mounted lancers', count: 8 },
+                fromSiteId: road.to, toSiteId: road.from, routeId: road.id, distanceKm: road.distance,
+                purpose: 'Deliver the forged warrant to Indigo.', travelMinutes: 150,
+            }, { departedAtMinutes: 390, arrivesAtMinutes: 540, routeName: road.name });
+            state.commitComponent({
+                scope: 'campaign', scopeId: chat.chatId, component: 'map', mutationId: 'travel-riders',
+                expectedRevision: state.getComponent('campaign', chat.chatId, 'map').revision,
+                operations: [{ type: 'set', path: 'mapEvolutionJourneys', value: [riders] }],
+            });
+        }
+        if (testCase.travel) {
+            state.commitComponent({
+                scope: 'campaign', scopeId: chat.chatId, component: 'tracker', mutationId: 'travel-clock',
+                expectedRevision: state.getComponent('campaign', chat.chatId, 'tracker').revision,
+                operations: [{ type: 'set', path: 'currentMemo', value: '[TIME]\nDay 1, 08:00\n[/TIME]' }],
+            });
+        }
         const seedLabels = new Set(seedIds.keys());
         let prevRowIds = new Set(locationRows(state.database, chat.chatId).map(r => r.id));
         const seedRouteIds = new Set((lore.getScopeState(chat.chatId).value.spatial?.routes || []).map(r => r.id));
@@ -2489,6 +2531,7 @@ async function runRelayCase(testCase, opts) {
 
             let dryRunCapture = null;
             let narratorRounds = 0;
+            const narratorCalls = [];
             let sceneDelivered = false;
             let evictionTelemetry = null;
             let narratorFinish;
@@ -2496,12 +2539,16 @@ async function runRelayCase(testCase, opts) {
             const serviceEvidence = {};
             const narratorProvider = {
                 async* dispatch(req) {
+                    if (testCase.travel) checkSpatialPayload(req.messages, true);
                     if (dryRun) {
                         dryRunCapture = { messages: req.messages, tools: req.tools || [] };
                         throw Object.assign(new Error('dry run captured'), { code: 'DRY_RUN_CAPTURED' });
                     }
                     narratorRounds++;
-                    if (before && narratorRounds === 1) sceneDelivered = req.messages.some(m => String(m.content).includes(JSON.stringify(before)));
+                    if (before && narratorRounds === 1) {
+                        const expected = testCase.travel ? state.getGenerationRun(narratorJob.runId).promptSnapshot.spatialScene : before;
+                        sceneDelivered = Boolean(expected) && req.messages.some(m => String(m.content).includes(JSON.stringify(expected)));
+                    }
                     if (evictionActive && narratorRounds === 1) {
                         const joined = req.messages.map(m => String(m.content || '')).join('\n');
                         if (testCase.trackService) serviceEvidence.narrator = joined.match(/.{0,100}\b(?:C4|B7)\b.{0,180}/gi) || [];
@@ -2522,6 +2569,7 @@ async function runRelayCase(testCase, opts) {
                         baseUrl, apiKey, model: stage1Model, temperature, reasoningEffort, reasoningBudget,
                         maxTokens, includeCot, openRouterProvider, usageTracker,
                     });
+                    narratorCalls.push(...resp.toolCalls.map(tc => ({ name: tc.name, arguments: tc.arguments })));
                     narratorFinish = resp.finishReason;
                     narratorTokens = resp.completionTokens;
                     if (resp.reasoning) {
@@ -2541,6 +2589,7 @@ async function runRelayCase(testCase, opts) {
             try {
                 await executeNarratorJob({
                     repository: state, chats, lore, job: narratorJob, provider: narratorProvider, directories, readSecret: () => 'harness',
+                    ...(testCase.contact ? { testHooks: { travelDie: () => 1 } } : {}),
                 });
             } catch (err) {
                 if (dryRun && dryRunCapture) return { dryRunCapture };
@@ -2576,6 +2625,7 @@ async function runRelayCase(testCase, opts) {
                     async* dispatch(req) {
                         round++;
                         totalRounds++;
+                        if (testCase.travel) checkSpatialPayload(req.messages);
                         if (testCase.trackService && totalRounds === 1) {
                             serviceEvidence.agent = req.messages.map(m => String(m.content || '')).join('\n').match(/.{0,100}\b(?:C4|B7)\b.{0,180}/gi) || [];
                         }
@@ -2653,6 +2703,7 @@ async function runRelayCase(testCase, opts) {
                 firstShotOk: succeeded && attempt === 1,
                 succeeded,
                 toolRounds: totalRounds,
+                ...(testCase.travel ? { narratorCalls, travel: state.getComponent('campaign', chat.chatId, 'tracker').value.partyTravel } : {}),
                 lookupCalls,
                 attemptErrors,
                 attemptCalls,
@@ -2779,6 +2830,14 @@ async function runRelayCase(testCase, opts) {
                 warnings.push(...checkDistanceUnitDrift(tl.rawProse, tl.routes));
             }
         }
+        if (testCase.travel && turnLogs.some(t => {
+            const changes = t.narratorCalls.filter(c => c.name !== 'survey');
+            const stationary = testCase.turns[t.turn - 1]?.stationary;
+            return stationary ? changes.length !== 0 : changes.length !== 1 || changes[0].name !== 'travel';
+        })) {
+            issues.push('Expected only survey reads and one travel call per movement turn.');
+            verdicts.add('TRAVEL_TOOL_SEQUENCE');
+        }
         if (typeof testCase.evaluateRelay === 'function') {
             const custom = testCase.evaluateRelay({ rows, entriesById, world, seedIds, turnLogs, allRoutes, labelById });
             issues.push(...(custom.issues || []));
@@ -2788,6 +2847,10 @@ async function runRelayCase(testCase, opts) {
         if (!verdicts.size) verdicts.add('CLEAN_HANDOFF');
 
         const reportLines = [];
+        if (testCase.travel) for (const t of turnLogs) {
+            reportLines.push('  Narrator rounds=' + t.narratorRounds + ' calls=' + JSON.stringify(t.narratorCalls));
+            reportLines.push('  Travel: ' + JSON.stringify(t.travel));
+        }
         if (testCase.roundTrip || testCase.evictHistoryBeforeLeg) {
             for (const t of turnLogs) {
                 const ev = t.evictionTelemetry
@@ -2807,8 +2870,8 @@ async function runRelayCase(testCase, opts) {
         for (const tl of turnLogs) {
             const nc = tl.narratorCheck;
             reportLines.push(`    Turn ${tl.turn}: footer=${nc.footer ? `"${nc.footer}"` : 'MISSING'}, open=${nc.isOpenCountry}, dir=${nc.hasBearingOrDirection ? nc.matchedDirectionTerms.slice(0, 4).join('/') : 'NO'}, dist/time=${nc.hasDistanceOrTravelTime ? nc.matchedDistanceTerms.slice(0, 4).join('/') : 'NO'}, route=${nc.hasRouteCorridor ? nc.matchedRouteTerms.slice(0, 4).join('/') : 'NO'}, leaks=${nc.leakedTierOrId.length ? nc.leakedTierOrId.join(',') : 'none'}, len=${nc.proseLength}ch`);
-            const snippet = tl.rawProse.replace(/\s+/g, ' ').slice(0, 260);
-            reportLines.push(`      Prose: ${snippet}${tl.rawProse.length > 260 ? '...' : ''}`);
+            const snippet = tl.rawProse.replace(/\s+/g, ' ').slice(0, testCase.travel ? 2400 : 260);
+            reportLines.push(`      Prose: ${snippet}${tl.rawProse.length > (testCase.travel ? 2400 : 260) ? '...' : ''}`);
         }
         reportLines.push('  -- LA Check --');
         for (const tl of turnLogs) {
@@ -2889,7 +2952,7 @@ async function main() {
                 console.log(JSON.stringify(dryRunCapture.messages, null, 2));
                 console.log('--- Stage 1 Narrator Tools ---');
                 console.log(JSON.stringify(dryRunCapture.tools, null, 2));
-            } else if (testCase.suite === 'live' || testCase.suite === 'worldbuild') {
+            } else if (['live', 'reasoning', 'worldbuild'].includes(testCase.suite)) {
                 const { dryRunCapture } = await runLiveLorebookCase(testCase, { dryRun: true });
                 console.log('--- System Prompt ---');
                 console.log(dryRunCapture.messages[0].content);
@@ -3036,7 +3099,7 @@ async function main() {
             }
             continue;
         }
-        if (testCase.suite === 'live' || testCase.suite === 'worldbuild') {
+        if (['live', 'reasoning', 'worldbuild'].includes(testCase.suite)) {
             for (let run = 1; run <= runs; run++) {
                 total++;
                 retryTracked++;
@@ -3058,7 +3121,7 @@ async function main() {
                         if (result.retryRecovered) retryRecovered++;
                         console.log(`PASS ${label} (${elapsed}s; ${result.summary})`);
                     } else {
-                        console.log(`FAIL ${label} (${elapsed}s)`);
+                        console.log(`FAIL ${label} (${elapsed}s; ${result.summary})`);
                         for (const issue of result.issues) console.log(`  - ${issue}`);
                     }
                     for (const warning of result.warnings) console.log(`  ! ${warning}`);
@@ -3101,7 +3164,7 @@ async function main() {
                         passed++;
                         console.log(`PASS ${label} (${elapsed}s; ${result.summary})`);
                     } else {
-                        console.log(`FAIL ${label} (${elapsed}s)`);
+                        console.log(`FAIL ${label} (${elapsed}s; ${result.summary})`);
                         for (const issue of result.issues) console.log(`  - ${issue}`);
                     }
                     for (const warning of result.warnings) console.log(`  ! ${warning}`);
@@ -3140,7 +3203,7 @@ async function main() {
                     passed++;
                     console.log(`PASS ${label} (${elapsed}s; ${result.summary})`);
                 } else {
-                    console.log(`FAIL ${label} (${elapsed}s)`);
+                    console.log(`FAIL ${label} (${elapsed}s; ${result.summary})`);
                     for (const issue of result.issues) console.log(`  - ${issue}`);
                 }
                 for (const warning of result.warnings) console.log(`  ! ${warning}`);

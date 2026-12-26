@@ -15,6 +15,7 @@ import { createNarratorStartCombatTool, executeJoinCombatTool } from './combat-i
 import { isCombatMemoActive } from '../../public/scripts/multihog/combat-state.js';
 import { START_COMBAT_TOOL_NAME } from '../../public/scripts/multihog/combat-tool-contract.js';
 import { MULTIHOG_COMPONENTS } from '../../public/scripts/multihog/schema-registry.js';
+import { executeTravel, survey, SURVEY_TOOL, TRAVEL_TOOL } from './party-travel.js';
 import { BENCH_TOOL_NAME } from '../../public/scripts/multihog/bench-contract.js';
 import { normalizeBenchRequest } from './bench-timers.js';
 import { buildToolInvocationMessage, resolveToolDisplayName } from '../../public/scripts/multihog/tool-invocation-format.js';
@@ -294,8 +295,10 @@ export async function executeNarratorJob({
     // Replay any stored tool calls from a resumed run.
     const missingStoredInvocations = [];
     let restNarration;
+    let travelled = false;
     for (const stored of readNarratorToolResults(repository.database, run.id)) {
         if (stored.call.name === 'internal_combat_slice') continue;
+        if (stored.call.name === 'travel' && stored.result?.moved) travelled = true;
         if (stored.call.name === 'long_rest') {
             restNarration = stored.result.narration;
             continue;
@@ -359,6 +362,12 @@ export async function executeNarratorJob({
     delete activeTools[BENCH_TOOL_NAME];
     delete activeTools[START_COMBAT_TOOL_NAME];
     delete activeTools.join_combat;
+    delete activeTools.travel;
+    delete activeTools.survey;
+    if (run.promptSnapshot.travel && !isLiveCombatActive()) {
+        activeTools.survey = { definition: SURVEY_TOOL, execute: args => survey(run.promptSnapshot.travel, args) };
+        activeTools.travel = { definition: TRAVEL_TOOL, execute: executeTravel };
+    }
     delete activeTools.join_party;
     if (run.promptSnapshot.joinPartyTool) {
         activeTools.join_party = { definition: run.promptSnapshot.joinPartyTool, execute: executeJoinParty };
@@ -544,7 +553,7 @@ export async function executeNarratorJob({
                 ...(batch ? [batch.instruction] : []),
                 ...(useStartReplyWith ? [{ role: 'assistant', content: startReplyWith }] : []),
             ],
-            tools: batch?.closing ? [] : buildRegisteredTools(),
+            tools: batch?.closing || travelled ? [] : buildRegisteredTools(),
             signal,
         };
         const pendingTools = [];
@@ -601,6 +610,12 @@ export async function executeNarratorJob({
         }
         await flushPending(true);
 
+        if (travelled && pendingTools.length) {
+            throw new MultihogStateError('Narrate the completed leg and wait for player input.', 'TRAVEL_ALREADY_MOVED', 409);
+        }
+        if (pendingTools.some(call => call.name === 'travel') && (!activeTools.travel || pendingTools.length !== 1 || isLiveCombatActive())) {
+            throw new MultihogStateError('Call travel alone outside combat.', 'TRAVEL_UNAVAILABLE', 409);
+        }
         const rest = pendingTools.find(call => call.name === 'long_rest');
         if (rest) {
             const narration = parseToolArguments(rest.arguments)?.narration;
@@ -724,19 +739,23 @@ export async function executeNarratorJob({
                 } : undefined;
                 const returned = await handler.execute(parseToolArguments(call.arguments), {
                     run, job, chats, repository, lore, provider, directories, readSecret, signal, toolCall: call, reportProgress,
-                    combatCheckpoint, rollDie: testHooks.rollInitiativeDie,
+                    combatCheckpoint, rollDie: testHooks.rollInitiativeDie, travelDie: testHooks.travelDie,
                 });
                 signal?.throwIfAborted();
                 const result = commitNarratorTool(repository, { job, call, lore, renderResult: () => returned });
+                if (call.name === 'travel' && result?.moved) travelled = true;
                 signal?.throwIfAborted();
                 logNarratorToolResult({ runId: run.id, jobId: job.id, call, result, secrets });
-                let toolError = (call.name === 'join_party' && !result.startsWith('Joined:'))
+                let toolError = (call.name === 'travel' && !result?.moved)
+                    || (call.name === 'join_party' && !result.startsWith('Joined:'))
                     || (call.name === 'join_combat' && result.startsWith('No change.'));
                 if (call.name === START_COMBAT_TOOL_NAME) {
                     const combatNowActive = isLiveCombatActive();
                     if (combatNowActive) {
                         delete activeTools[START_COMBAT_TOOL_NAME];
                         delete activeTools.long_rest;
+                        delete activeTools.travel;
+                        delete activeTools.survey;
                         const schedule = repository.getComponent('campaign', run.chatId, 'tracker').value.combatSchedule;
                         if (schedule?.summary) {
                             composeOptions.combatSchedule = schedule;

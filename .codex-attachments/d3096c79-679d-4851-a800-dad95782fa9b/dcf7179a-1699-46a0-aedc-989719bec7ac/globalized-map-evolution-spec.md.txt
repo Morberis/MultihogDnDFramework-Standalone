@@ -1,0 +1,120 @@
+# Globalized Map Evolution — implementation brief for Codex
+
+**Target:** MultihogDnDFramework-Standalone, current `main`.  
+**Status:** Design direction agreed in conversation on 26 December 2026; implementation details below are proposed contracts to validate against the current checkout. The recently improved world-map implementation is the starting point. Do not reopen or replace it unnecessarily.
+
+## 1. Goal and design philosophy
+
+Turn Map Evolution from isolated local map updates into a spatially connected, independently evolving world simulation. Entities should be capable of leaving one site, traveling through the world, encountering other travelers, arriving at another site, and continuing their activity there. The player can influence genuinely simulated outcomes (e.g. train recruits in one town, who later affect a faction conflict elsewhere), without a dedicated faction-war, caravan, diplomacy or economy engine.
+
+**Hardcode invariants, not behavior. The LLM is the game engine; the code is the plumbing.** Code owns identity, valid references, conservation, time, spatial eligibility, external RNG, atomic persistence and recovery. The model owns motives, decisions, context-sensitive probabilities, consequences and narration. More intelligent future models should be able to produce more sophisticated emergent behavior using the same primitives, not require a new subsystem for every kind of activity.
+
+Keep the existing deterministic local State Tracker / Map Updater and player-scene authority. Preserve the current world map, location tiers, `[OPEN]` semantics, player/GM knowledge separation and local map topology.
+
+## 2. First vertical slice: persistent cross-map entity transit
+
+Implement this before richer encounter mechanics. A group leaving site A for site B should become a durable traveler, not disappear into a `LEFT` detail followed by the independent invention of another asset at B. Keep the same canonical identity and state throughout departure, transit and arrival.
+
+A transit record conceptually includes:
+
+- Stable entity identity and its authoritative existing asset payload (kind, count, condition, inventory/contained objects, relationships as applicable).
+- Origin and intended destination, using canonical location IDs; exact map area/gateway where relevant.
+- Chosen route/path (existing world map references), departure time, estimated arrival time or progress, all on the authoritative in-world clock.
+- Purpose, motive, objective and a compact factual causal-history handoff: why the entity left and what it intends to do.
+- Encounter-relevant descriptors/parameters to be introduced in the second slice (e.g. direction, pace, conspicuousness, watchfulness, search intent, concealment).
+- Stable transfer/event identity for replay, retry and deduplication.
+
+Field names and schema are illustrative, not mandates to create redundant copies of the existing data model. Check how assets are keyed today; if IDs are only unique locally, introduce the stable cross-site identity needed to avoid collisions. Preserve ownership of contained assets when moving a container. A transfer removes the entity from physical source occupancy atomically with creating the transit record, and final arrival removes it from transit atomically with insertion into the destination. Never create a copy of the same living group in both places. A traveler is not physically present before arrival. Actual losses or inventory changes during travel persist into arrival.
+
+Use existing T2 positions/routes for overland geography. T3 localities use their site's topology; vertical hosted transitions can use actual gateways, without pretending every room is an independent world-map destination. Do not generate a map merely because an entity enters an unmapped site. Preserve it in a lightweight canonical site occupancy bucket if needed; later map creation must place these existing assets rather than invent replacements. Ordinary T1 open-country activity need not spawn new T2 locations.
+
+### Causal continuity
+
+At departure, summarize the relevant source-site causal threads; close/mark their transfer in the source ledger and attach a compact causal handoff to the traveler. At arrival, seed or continue the destination's causal thread for this exact entity. Subsequent transfers can carry forward the still-relevant facts from earlier locations and transit events, without indiscriminately copying entire chronicles.
+
+Example: a clerk leaves Karrow Ford with a sealed roll because the bridge captain detained someone. At Reaping Court the agent should know that this is the same clerk, with the roll, purpose and history, not a generic new NPC. Distinguish objective simulation history from what an individual NPC actually knows and what the player has discovered.
+
+## 3. Evolve Map Evolution into an agentic tool loop
+
+The current single-output Map Evolution approach is insufficient for informed cross-location action. Reuse the Lorebook Agent's established bounded tool-loop and atomic commit pattern, rather than inventing a separate provider-specific stack.
+
+Initial context for each pass should include:
+
+- Current site's authoritative local map/occupancy, causal threads, time window and relevant recent story/reports, as today.
+- Compact world atlas: T1 territories; T2 sites with stable ID/name, basic canonical description/overview, mapped/unmapped status, relationships, route distances and relative position from existing world geography.
+- Relevant recent macro developments and incoming/outgoing travelers. Include enough context to choose plausible destinations without hydrating every full map.
+
+Illustrative tools (names can change):
+
+- `inspect_location(id)` — authoritative detailed map or flat occupancy, local lore, causal threads, gateway/bubble status and relevant current facts.
+- `inspect_transit(...)` — inspect a traveler, relevant routes or pending transfers/events as needed.
+- `commit(...)` — terminal atomic proposal of existing local operations, departure/arrival and causal handoff mutations. Cross-reference canonical IDs, validate revisions and constraints, return structured corrections when invalid.
+- `noop(...)` — terminal no-material-change outcome, still accounting for the simulated time window.
+
+Read tools are read-only. Require inspection of a destination when a mutation depends on its detailed occupancy or topology; don't allow arbitrary writes to uninspected foreign maps. Bound rounds/inspection budget and preserve one-round local commit/noop when no additional information is needed. Tool outputs are private simulation context, not automatically player knowledge. Agents may receive objective geography but may not grant their entities omniscient knowledge of remote secrets.
+
+## 4. Async by default; synchronize only player-relevant causal dependencies
+
+Remote Map Evolution should not delay the Narrator or the player's next turn. Run background site jobs asynchronously, using a per-site last-simulated in-world watermark and durable scheduling. Advance them toward the campaign clock as it progresses; never advance time because real-world time merely passed.
+
+The player's currently occupied scene remains synchronous and protected by its existing player-bubble/scene authority. Before exposing a newly occupied site's state, bring its relevant evolution and due inbound events up to the appropriate in-world timestamp. Apply a synchronization barrier only for results that directly affect the current scene or a causal dependency of that scene, not for every distant map.
+
+Concurrency must be causally coherent:
+- Use revision checks and atomic transactions; model inference happens outside DB transactions.
+- An agent must see current committed state or an explicitly consistent staged snapshot, not an earlier version of another map while proposing a conflicting transfer.
+- Time windows must not overlap in a way that grants the same entity two periods of activity. Arriving at the end of an eight-hour window does not grant another eight hours at the destination.
+- A remote job must not commit an older event that silently contradicts an already resolved player-visible scene. Define ordering/watermarks for events and catch-up dependencies.
+- Occupied T1 open-country and unmapped destinations remain legitimate. No incidental scene should be forced into permanent mapping.
+
+### Automatic error resolution
+
+Background failures are not grounds to interrupt unrelated player scenes. Persist retryable jobs with leases/idempotent operation IDs. Validate the model proposal and use actionable errors to prompt a corrected proposal; retry transient failures with bounded backoff, rehydrate/replan stale revisions, and resume after worker/server restart. Preserve external random outcomes across retries. Failed commits leave previous authoritative state intact. Avoid a tight infinite retry loop or silent data loss; retain durable unresolved status and surface it when correction cannot succeed or when a required catch-up barrier actually blocks play. Log enough to diagnose the failure without dumping hidden prompt contents to the player.
+
+Use the existing authoritative SQLite/campaign component architecture. Do not create a second browser-storage or independently writable world authority. Extend save/load, campaign cloning/cartridge handling, undo/redo and Testing Ground as required by the actual storage changes. Back up before any migration; preserve legacy campaigns.
+
+## 5. Second vertical slice: external-RNG transit encounters
+
+The transit pool is a real simulation layer, not a timer that hides entities until arrival. As game time advances, travelers can encounter one another (and eventually the player) while in transit.
+
+### Opportunity eligibility and probability
+
+At departure, the LLM supplies contextual encounter-relevant variables, based on the traveler and route: conspicuousness, pace, vigilance, concealment, search intent, etc. It can revise them through subsequent legitimate state changes. Choose a minimal, extensible representation during the dyno; don't prebuild a complex stealth, detection or combat subsystem.
+
+At a configurable interval of **elapsed in-world time**, evaluate eligible pairs. Eligibility comes from actual simultaneous geographic/temporal overlap of routes, segments or positions, within the representation supported by the world map. Two travelers being in transit on the same day is not sufficient. For a route-network first version, use actual common route segments and overlapping occupancy windows; extend geometry later if justified. Opposite-direction travelers must be handled correctly.
+
+Use the model-authored context/variables to determine a bounded contact likelihood for each eligible opportunity, then roll externally and persist the roll and result. The model must not choose the die result. Define how probability relates to interval length (e.g., chance per fixed interval) so changing tick granularity does not accidentally make contact inevitable. Deduplicate unordered pairs per interval/opportunity and avoid repeated rolls for already resolved/pending encounters. Roll only while a genuine opportunity exists. Save deterministic event identities or seeded roll records so catch-up, retries and worker restarts do not reroll the same opportunity. Exact formula, cadence and encounter probability schema are deliberately open for testing; use as few hardcoded gameplay mechanics as possible.
+
+### Resolve contact as a causal event
+
+A successful roll establishes that contact occurs; it does not prescribe combat. Feed both travelers' state, motives, encounter context and authoritative result into the agent loop. They might fight, trade, negotiate, avoid each other, exchange news, join forces, etc. Persist the resulting changes to both entities atomically and carry relevant consequences forward. For a player-involved encounter, preserve the Narrator's adjudication/player agency instead of resolving the player's actions off-screen.
+
+Example: train twenty recruits at a village. The existing Map Updater records them, Map Evolution dispatches them, their group travels with its own motive and state, and its actual survivors change the destination's situation. A hostile group could meet them en route if the overlap and external roll allow it. No special faction-war feature is required.
+
+## 6. Continuous dyno from the first implementation step
+
+**Do not build the whole feature and only then dyno it.** Build and run the test harness alongside each vertical slice. Keep deterministic mechanical checks separate from live-model behavior checks. Use disposable campaigns and small fixed scenarios, then scale up gradually.
+
+Start with a three-map world: a village, a hosted undercroft, and an external stronghold connected by an established route. Add an unmapped site and T1-only route activity as controls. Use the existing Testing Ground/diagnostic tooling wherever possible.
+
+Suggested progression (each step has runnable checks before the next):
+
+1. **Identity and atomic transfer:** A -> transit -> B, carrying container children and causal baggage. Save/reload at each boundary; reject invalid destination, duplicate ID or partial write; deliberate failure/retry leaves one canonical entity. Unmapped arrival remains an asset, not a new map.
+2. **Temporal integrity:** short/long routes, same-time arrival, asynchronous site updates in opposite orders, multi-hop transfer. Exactly the eligible time is simulated; no arrival-before-departure or duplicate activity. Compare replay and restarts.
+3. **Agentic inspection:** mock tool calls demonstrate local fast path and inspection before distant action; invalid tool arguments get corrected; structured terminal commit/noop validated. Test provider compatibility with existing tool-loop infrastructure.
+4. **Async recovery:** remote site jobs delayed, invalid proposals, stale writes and worker restart. Player in A continues while B fails; upon entering B, only necessary catch-up occurs. Verify that pending inbound events cannot leak fabricated or stale facts into the active scene.
+5. **Transit collisions:** two groups with overlapping routes/windows vs changed route or time without overlap; no RNG draw in the non-overlap case. Hold seed and inputs fixed, vary model-authored probability, verify controlled threshold behavior, no pair duplication/reroll, persist effects to both parties. Recheck interval-size behavior.
+6. **Emergence/FB:** change one material fact while holding the rest constant (destination allegiance, route closure, original recruit count, a faction's lost reinforcements, a traveler's motive). Inspect actual state transitions and downstream prompts, not just persuasive prose. Test both plausible and implausible outcomes, and terrain/route constraints. Live-model runs should demonstrate agents use the actual world inputs rather than merely narrate coherent-sounding outcomes.
+
+Track entity conservation, reference integrity, event/roll deduplication, temporal consistency and successful recovery as deterministic pass/fail invariants. Separately evaluate causal responsiveness and coherence, latency to next player turn, number of model calls/tool rounds, input/reasoning tokens, background backlog and retry behavior. Preserve representative scenarios and seeds so regressions are reproducible.
+
+## 7. Repository starting points and requested workflow
+
+Inspect the latest `main` and repo `AGENTS.md` before making changes. These paths are starting points, not proof that the current APIs or data shapes have stayed the same:
+
+- `src/multihog/map-evolution-executor.js`, `public/scripts/extensions/multihog/map-evolution-prompt-builder.js`, `map-evolution-prompt.js`, `map-evolution-lib.js` — existing evolution flow, local operations, context, scheduling.
+- `src/multihog/lorebook-agent-executor.js` — existing tool-loop and transaction pattern.
+- `src/lorebooks/spatial-world.js`, `src/multihog/spatial-context.js` — authoritative world geography, route/position data, occupancy and visibility projections.
+- `src/multihog/post-turn-pipeline.js`, `src/multihog/repository.js`, existing map/lore repositories and evolution history — dependency scheduling, component writes, transactions, persistence/recovery.
+- Existing Testing Ground / map evolution debug tooling and focused evolution, map-store, spatial-world, prompt, pipeline and persistence tests.
+
+Start by auditing the current architecture and mapping the first vertical slice onto existing components. Propose the smallest sound data and tool contracts, then implement incrementally with the dyno running from day one. Keep prompts and Prompt Library synchronized; update the user guide and design doc as the feature grows. Preserve unrelated work. Do not push unless explicitly requested. Do not introduce dedicated faction-war, caravan, diplomacy or economics state machines just to demonstrate the feature.

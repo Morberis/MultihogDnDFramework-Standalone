@@ -33,6 +33,7 @@ import {
     compareClockTimes,
     extractFooterClockTime,
     extractMemoClockTime,
+    parseStrictClockTime,
     formatExpiringBlock,
     isStatusDurationTurnEligible,
     planStatusDurations,
@@ -156,7 +157,10 @@ export function composeStateTrackerMessages(repository, chats, run, sliceText) {
         priorClock = extractMemoClockTime(exactCurrentMemo);
         const chat = chats?.getChat?.(run.chatId);
         const assistant = (chat?.messages || []).find(message => message.message_id === run.assistantMessageId);
-        const footerClock = extractFooterClockTime(assistant?.mes);
+        const travel = trackerDocument.value.partyTravel;
+        const departure = travel?.runId === run.id && parseStrictClockTime(travel.previousTime);
+        const footerClock = departure ? priorClock : extractFooterClockTime(assistant?.mes);
+        if (departure) priorClock = { status: 'ok', time: departure };
         if (priorClock.status === 'ok' && footerClock.status === 'ok') {
             const comparison = compareClockTimes(priorClock.time, footerClock.time);
             if (comparison.ok) {

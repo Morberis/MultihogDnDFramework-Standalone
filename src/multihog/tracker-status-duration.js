@@ -96,6 +96,19 @@ export function parseStrictClockTime(raw) {
     };
 }
 
+// Only the identified clock and date tokens change. Preserve labels, annotations and line endings.
+export function replaceTravelClock(memo, label) {
+    const { raw, status } = extractMemoClockTime(memo);
+    if (status !== 'ok' || !parseStrictClockTime(label)) throw new Error('Ambiguous travel clock.');
+    const section = sectionsFor(trackerSections(memo), 'TIME')[0];
+    const body = memo.slice(section.bodyStart, section.bodyEnd);
+    const date = label.match(DAY_RE)?.[0] || label.match(CALENDAR_RE)[0];
+    const next = body.replace(/^(?![ \t]*last rest:).*$/gim, line => line.includes(raw)
+        ? line.replace(CLOCK_TIME_RE, label.match(CLOCK_TIME_RE)[0]).replace(raw.match(DAY_RE) ? DAY_RE : CALENDAR_RE, date)
+        : line);
+    return memo.slice(0, section.bodyStart) + next + memo.slice(section.bodyEnd);
+}
+
 /** Extract the prior [TIME] block's current timestamp strictly. */
 export function extractMemoClockTime(memo) {
     const sections = sectionsFor(trackerSections(String(memo || '')), 'TIME');

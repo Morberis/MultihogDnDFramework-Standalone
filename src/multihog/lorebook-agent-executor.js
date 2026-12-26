@@ -1,5 +1,7 @@
+import { pinTravelSite } from './party-travel.js';
 import { isWorldMapsEnabled } from '../../public/scripts/extensions/multihog/src/state/section-enabled.js';
-import { agentGeography, geographyReferences, neighborhood, spatialTools } from './spatial-context.js';
+import { findLatestDungeonLocation, isOpenCountryLocation } from '../../public/scripts/extensions/multihog/dungeon-reality.js';
+import { agentGeography, geographyReferences, neighborhood, resolvePartyPlacement, spatialTools } from './spatial-context.js';
 import { jsonSyntaxHint } from '../../public/scripts/extensions/multihog/model-json-error.js';
 import { modelCorrection } from './model-correction.js';
 import { CAMPAIGN_DATE_PATTERN, normalizeCalendarDates } from '../../public/scripts/multihog/calendar-date.js';
@@ -692,6 +694,10 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
     const autoActivateSpatial = Boolean(worldMapsEnabled && !scope.value.spatial && !cleanup && canAutoActivateSpatialWorld(catalog));
     const spatial = Boolean(worldMapsEnabled && (scope.value.spatial || autoActivateSpatial));
     const activeWorld = scope.value.spatial || (autoActivateSpatial ? emptyWorld() : null);
+    const travel = tracker.value.partyTravel;
+    const party = !manual && !worldImport && travel?.scopeId === scopeId && activeWorld?.territories?.[travel.territoryId]
+        && (travel.runId === run.id || (isOpenCountryLocation(findLatestDungeonLocation(messages)) && context.occupiedIds.includes(travel.territoryId)))
+        ? travel : null;
     const { system: baseSystem, mechanicalContext, maxActivations } = composeLorebookAgentPrompt({ settings, spatial: spatial && !cleanup, manual: Boolean(manual), categories,
         npcBook: categoryBook('NPC', settings, catalog, scopeBooks, lore), locationBook: categoryBook('LOC', settings, catalog, scopeBooks, lore) });
     const cleanupInstructions = settings.lorebookCleanupSystemPrompt === undefined
@@ -707,7 +713,7 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
         : audit ? `${baseSystem}\n\n${LOREBOOK_FULL_AUDIT_INSTRUCTION}`
             : worldImport ? [baseSystem, worldImportInstructions].filter(Boolean).join('\n\n') : baseSystem;
     const user = [
-        ...(spatial && !cleanup ? ['Private geography\n' + JSON.stringify(agentGeography(lore, activeWorld, catalog, messages))] : []),
+        ...(spatial && !cleanup ? ['Private geography\n' + JSON.stringify(agentGeography(lore, activeWorld, catalog, messages, party))] : []),
         ...(!worldImport ? [`## BUDGET STATUS\n${unpinnedCount} unpinned active entries; maximum ${maxActivations}. Pinned entries do not consume the cap.${unpinnedCount > maxActivations ? ' BUDGET VIOLATION: deactivate weaker entries in this commit.' : ''}`] : []),
         `## ACTIVE MEMORY\n${context.activeMemory || 'None.'}`,
         ...(!worldImport ? [`## NEWLY ACTIVATED THIS TURN\n${context.newlyActivated || 'None.'}`] : []),
@@ -818,6 +824,18 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
                 } else {
                     prepared = prepareCommit(lore, args, settings, catalog, scope, scopeBooks, expectedBookRevisions, tracker,
                         Boolean(manual), categories, worldImport, spatial, context.occupiedIds);
+                    const geography = prepared.loreWrite.geography;
+                    for (const change of [...(geography?.territories || []), ...(geography?.sites || [])]) {
+                        if (change.placement?.relativeTo !== '$party') continue;
+                        try {
+                            change.placement = resolvePartyPlacement(change.placement, activeWorld, party);
+                        } catch (error) {
+                            invalidCommit(error.message, 'party_placement', 'placement');
+                        }
+                    }
+                    if (party && travel.runId === run.id) {
+                        pinTravelSite(prepared.loreWrite, activeWorld, travel, messages);
+                    }
                 }
                 const commitSummary = Object.entries(args)
                     .filter(([, value]) => Array.isArray(value) && value.length)
@@ -850,7 +868,7 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
                 callIds.add(callId);
                 let observation;
                 if (call.name === 'neighborhood' && spatial) {
-                    try { observation = JSON.stringify(neighborhood(lore, activeWorld, catalog, args)); } catch (error) { observation = error.message; }
+                    try { observation = JSON.stringify(neighborhood(lore, activeWorld, catalog, args, party)); } catch (error) { observation = error.message; }
                 } else if (call.name === 'read_entry') {
                     const id = String(args.id || '');
                     if (!knownIds.has(id) || !visibleLorebookCatalog(lore.catalog({ scopeId })).some(row => row.id === id)) {

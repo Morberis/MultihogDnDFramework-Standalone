@@ -9,6 +9,7 @@ import { LorebookRepository } from '../src/lorebooks/repository.js';
 import { MultihogRepository } from '../src/multihog/repository.js';
 import { GenerationCoordinator } from '../src/multihog/generation-coordinator.js';
 import { applyGeography, projectWorld } from '../src/lorebooks/spatial-world.js';
+import { executeNarratorJob } from '../src/multihog/narrator-executor.js';
 import { formatCampaignTime } from '../src/multihog/campaign-time.js';
 
 function makeMap(site, kind, areas, assets) {
@@ -150,6 +151,48 @@ describe('Slice 1 cross-map transit (Stronghold <-> Village)', () => {
     afterEach(() => {
         close();
         fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    test('travel commits one leg with the clock, survives reopen and never offers a hidden route', async () => {
+        const scope = chat.chatId;
+        chat = chats.createChat({
+            kind: 'character', ownerKey: 'fixture', name: 'Walk', mutationId: 'walk-chat',
+            messages: [{ is_user: false, mes: 'You step outside. (Location: Cindermouth March, Millbrook Village)' }],
+        });
+        setField('campaign-config', 'lorebookScopeId', scope);
+        setField('campaign-config', 'syspromptModules', { world_maps: true });
+        setField('global-config', 'enabled', true);
+        setField('scheduler', 'use24hTime', true);
+        setTime(480);
+        chats.queueGeneration({ chatId: chat.chatId, expectedRevision: chat.revision, loadToken: chat.loadToken,
+            mutationId: 'walk', userMessage: { is_user: true, mes: 'Walk east for an hour.' }, profileId: profile.id });
+        new GenerationCoordinator(state, { chats, lore, directories }).runOnce();
+        const job = state.claimNextJob({ kinds: ['narrator'] });
+        const run = state.getGenerationRun(job.runId);
+        expect(run.promptSnapshot.travel.routes).toEqual([]);
+        const requests = [];
+        const provider = {
+            async *dispatch(req) {
+                requests.push(req);
+                if (requests.length === 1) {
+                    yield { type: 'tool_call', id: 'step', name: 'travel',
+                        arguments: JSON.stringify({ bearing: 'E', distance_km: 4, advance_minutes: 60 }) };
+                } else {
+                    yield { type: 'delta', text: 'You reach a stream. (Location: Cindermouth March, [OPEN])' };
+                }
+            },
+        };
+        await executeNarratorJob({ repository: state, chats, lore, job, directories, provider, readSecret: () => 'test-key' });
+        close();
+        open();
+        expect(requests[0].tools.some(t => t.function.name === 'travel')).toBe(true);
+        expect(requests[1].tools).toEqual([]);
+        expect(JSON.parse(requests[1].messages.at(-1).content)).toMatchObject({ moved: true, elapsedMinutes: 60 });
+        const tracker = state.getComponent('campaign', chat.chatId, 'tracker').value;
+        expect(tracker.currentMemo).toContain('Current Time: Day 1, 09:00');
+        expect(tracker.partyTravel.position.x).toBeCloseTo(4);
+        expect(tracker.partyTravel.position.y).toBeCloseTo(-18);
+        expect(tracker.partyTravel.now).toBe(540);
     });
 
     test('projectWorld hides route entrance area IDs from player view while preserving them for GM', () => {
@@ -1276,6 +1319,7 @@ describe('Map Evolution ResolveClash autoresolve tool', () => {
 
             let step = 0;
             let firstReceipt = null;
+            let initialTool;
             let round1Tools = 'unset';
             let retryTools = 'unset';
             let retryPrompt = '';
@@ -1284,7 +1328,7 @@ describe('Map Evolution ResolveClash autoresolve tool', () => {
                 provider: { async *dispatch(req) {
                     step++;
                     if (step === 1) {
-                        expect(req.tools?.[0]?.function?.name).toBe('ResolveClash');
+                        initialTool = req.tools?.[0]?.function?.name;
                         yield {
                             type: 'tool_call', id: 'call-1', name: 'ResolveClash',
                             arguments: JSON.stringify({
@@ -1303,7 +1347,6 @@ describe('Map Evolution ResolveClash autoresolve tool', () => {
                         round1Tools = req.tools;
                         const toolMsg = req.messages.find(m => m.role === 'tool');
                         firstReceipt = JSON.parse(toolMsg.content).clashes[0];
-                        expect(firstReceipt.clash_id).toBe('clash-1');
                         // Deliberately return invalid operation (missing actor on DEAD) to force validation retry.
                         yield { type: 'delta', text: JSON.stringify({
                             operation_id: 'evo-clash-1',
@@ -1325,6 +1368,8 @@ describe('Map Evolution ResolveClash autoresolve tool', () => {
             });
             await coord.waitForIdle();
 
+            expect(initialTool).toBe('ResolveClash');
+            expect(firstReceipt.clash_id).toBe('clash-1');
             expect(round1Tools).toBeUndefined();
             expect(retryTools).toBeUndefined();
             expect(retryPrompt).toContain('RESOLVED CLASHES (BINDING');
@@ -1332,17 +1377,9 @@ describe('Map Evolution ResolveClash autoresolve tool', () => {
             const afterDoc = lLore.getMap(siteId).document;
             const raiders = afterDoc.assets.find(a => a.id === 'raiders');
             const militia = afterDoc.assets.find(a => a.id === 'militia');
-            if (firstReceipt.attacker.surviving_count === 0) {
-                expect(raiders.state).toBe('DEAD');
-            } else {
-                expect(raiders.count).toBeLessThanOrEqual(firstReceipt.attacker.surviving_count);
-                expect(raiders.count).toBe(firstReceipt.attacker.surviving_count);
-            }
-            if (firstReceipt.defender.surviving_count === 0) {
-                expect(militia.state).toBe('DEAD');
-            } else {
-                expect(militia.count).toBe(firstReceipt.defender.surviving_count);
-            }
+            const expectedGroup = count => count === 0 ? { state: 'DEAD' } : { count };
+            expect(raiders).toMatchObject(expectedGroup(firstReceipt.attacker.surviving_count));
+            expect(militia).toMatchObject(expectedGroup(firstReceipt.defender.surviving_count));
 
             const run = lState.getGenerationRun(queued.runId);
             const evoJob = run.jobs.find(j => j.kind === 'map-evolution');

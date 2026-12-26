@@ -7,7 +7,7 @@ import { readNativeGenerationProfile } from './native-profile-capture.js';
 import { resolveGenerationSecrets, resolveProviderEndpoint } from './provider-dispatch.js';
 import { MultihogStateError } from './errors.js';
 import { commitGenerationMutation } from './generation-transaction.js';
-import { geographyReferences, occupiedLocationChain } from './spatial-context.js';
+import { geographyReferences, occupiedLocationChain, relativeCatalog } from './spatial-context.js';
 
 function demand(condition, message) {
     if (!condition) throw new MultihogStateError(message, 'INVALID_GEOGRAPHY', 400);
@@ -98,9 +98,9 @@ async function propose(context, current, target, pending) {
     const history = db.prepare('SELECT payload_json FROM chat_messages WHERE chat_id=? ORDER BY ordinal DESC LIMIT 24')
         .all(source.chatId).reverse().map(row => String(JSON.parse(row.payload_json).mes || '').slice(-1200));
     const draft = { locations: [], territories: [], sites: [], routes: [], evidence: [], inferences: [], conflicts: [] };
-    const circles = world && territoryGeometry(world, rows);
+    const positions = relativeCatalog(world, rows);
     const catalog = rows.map(row => ({ id: row.id, label: row.label, parentId: row.parentId, tier: row.tier,
-        hostId: row.hostId, position: world?.sites[row.id] || circles?.[row.id] }));
+        hostId: row.hostId, position: positions[row.id] }));
     const batches = pending || target ? 1 : Math.max(1, Math.ceil(rows.length / 24));
     demand(batches <= 84, 'Too many locations for one review.');
     for (let n = 0; n < batches; n++) {

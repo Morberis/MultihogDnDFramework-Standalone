@@ -1,4 +1,4 @@
-import { isWorldMapsEnabled } from '../../public/scripts/extensions/multihog/src/state/section-enabled.js';
+import { isBaseSectionEnabled, isWorldMapsEnabled } from '../../public/scripts/extensions/multihog/src/state/section-enabled.js';
 import { compileCustomRng } from '../../public/scripts/multihog/custom-rng.js';
 import { keywordHits } from './lore-keywords.js';
 import { isCombatMemoActive } from '../../public/scripts/multihog/combat-state.js';
@@ -24,6 +24,7 @@ import {
 } from './errors.js';
 import { ensureMultihogSchema } from './schema.js';
 import { captureBenchReturns, expectedBenchReturnAt, overdueBenchNames, updateBenchTimers } from './bench-timers.js';
+import { travelContext, travelSummary } from './party-travel.js';
 import { BENCH_TOOL, BENCH_TRIGGER_MODES, benchTriggerMode } from '../../public/scripts/multihog/bench-contract.js';
 import { EVOLUTION_SANDBOX_COMPONENTS, inspectEditableMap, prepareEvolutionSandbox } from './evolution-sandbox.js';
 import { inspectWorldHistory, prepareWorldHistoryPurge, worldHistoryToken } from './world-history.js';
@@ -39,6 +40,7 @@ import { composePromptContributions, mergeSnapshotSettings } from '../../public/
 import { buildDiceToolDefinitions } from '../../public/scripts/multihog/dice-tool-contract.js';
 import { buildStartCombatToolDefinition, JOIN_COMBAT_TOOL } from '../../public/scripts/multihog/combat-tool-contract.js';
 import { loadPromptSources, resolveNarratorName } from './prompt-sources.js';
+import { hiddenLocationIds, locationRows } from '../lorebooks/spatial-world.js';
 import { occupiedLocationIds } from './spatial-context.js';
 import { capturePromptAttachments, capturePromptMedia } from './prompt-attachments.js';
 import { measurePromptSnapshot } from './prompt-accounting.js';
@@ -1985,7 +1987,7 @@ export class MultihogRepository {
             throw new MultihogStateError('Skeleton source choices require inspected immutable-book intents.', 'SKELETON_SOURCE_INTENT_REQUIRED', 410);
         }
         if (component === MULTIHOG_COMPONENTS.TRACKER && Array.isArray(operations)
-            && operations.some(operation => ['earnedLevels', 'combatSchedule', 'combatAftermath', 'memoActorBindings', 'benchTimerIds', 'benchEtaByActorId', 'debugBenchEtaByActorId'].includes(pathParts(operation.path)[0]))) {
+            && operations.some(operation => ['partyTravel', 'earnedLevels', 'combatSchedule', 'combatAftermath', 'memoActorBindings', 'benchTimerIds', 'benchEtaByActorId', 'debugBenchEtaByActorId'].includes(pathParts(operation.path)[0]))) {
             throw new MultihogStateError('Memo actor bindings belong to the owning memo writer.', 'MEMO_ACTOR_INTENT_REQUIRED', 410);
         }
         if (component === MULTIHOG_COMPONENTS.VISUAL && Array.isArray(operations)
@@ -2995,12 +2997,16 @@ export class MultihogRepository {
                 const occupiedLocIds = isWorldMapsEnabled(settings)
                     ? occupiedLocationIds(this.database, scopeId, messages.map(row => row.payload || row))
                     : [];
+                // Router selections can outlive a change in discovery state.
+                const hidden = new Set(isWorldMapsEnabled(settings) && scopeState.spatial
+                    ? hiddenLocationIds(scopeState.spatial, locationRows(this.database, scopeId)) : []);
+                for (const id of occupiedLocIds) hidden.delete(id);
                 const activeIds = [...new Set([
                     ...(scopeState.activeRouterKeys || []),
                     ...(scopeState.activeWorldKeys || []),
                     ...keywords,
                     ...occupiedLocIds,
-                ].map(value => String(value || '').trim()).filter(Boolean))];
+                ].map(value => String(value || '').trim()).filter(id => id && !hidden.has(id)))];
                 const activeLore = activeIds.length ? this.database.prepare(`SELECT e.id AS row_id, e.public_id, e.category, e.label,
                 e.parent_id, e.content, e.search_keywords, e.revision, l.name AS book_name
                 FROM entries e JOIN lorebooks l ON l.id = e.lorebook_id
@@ -3008,11 +3014,11 @@ export class MultihogRepository {
                 WHERE sb.scope_id = ? AND e.public_id IN (${activeIds.map(() => '?').join(',')})
                 ORDER BY e.public_id COLLATE NOCASE`).all(scopeId, ...activeIds).map(row => {
                     const fields = readEntryFields(this.database, row.row_id);
-                    const rooms = matchedSites.has(row.public_id) ? this.database.prepare(`SELECT e.label
+                    const rooms = matchedSites.has(row.public_id) ? this.database.prepare(`SELECT e.public_id, e.label
                         FROM entries e JOIN scope_books sb ON sb.lorebook_id = e.lorebook_id
                         WHERE sb.scope_id = ? AND e.parent_id = ? AND e.category = 'LOC'
                         AND coalesce(json_type(e.extra_json, '$.extensions.rpgSkeleton'), '') <> 'true'
-                        ORDER BY e.id LIMIT 30`).all(scopeId, row.row_id).map(child => child.label) : [];
+                        ORDER BY e.id LIMIT 30`).all(scopeId, row.row_id).filter(child => !hidden.has(child.public_id)).map(child => child.label) : [];
                     return {
                         ...(rooms.length ? { childLocations: rooms } : {}),
                         id: row.public_id,
@@ -3119,6 +3125,19 @@ export class MultihogRepository {
                     ...(queuedPrompt.groupSpeaker ? { groupSpeaker: queuedPrompt.groupSpeaker, character: queuedPrompt.groupSpeaker.character } : {}),
                     ...(queuedPrompt.groupVariantName ? { groupVariantName: queuedPrompt.groupVariantName } : {}),
                 };
+                if (sources.spatialScene && settings.enabled !== false && !settings.paused && snapshotDraft.mode === 'append') {
+                    const travel = travelContext(this.database, scopeId, scopeState.spatial, messages, tracker);
+                    if (travel) {
+                        snapshotDraft.travel = travel;
+                        snapshotDraft.travelEvents = Boolean(settings.rngEnabled && !settings.customRng && isBaseSectionEnabled('random_events', settings));
+                        sources.spatialScene.travel = { ...travelSummary(travel), serverChecksRandomEvents: snapshotDraft.travelEvents };
+                        if (sources.spatialScene.territoryAnchor) {
+                            delete sources.spatialScene.territoryAnchor.note;
+                            // Only one reference point for site distances while the party is pinned.
+                            delete sources.spatialScene.sitesInTerritoryKm;
+                        }
+                    }
+                }
                 const composed = composePromptContributions(snapshotDraft, { now });
                 // Keep recalled text literal and freeze it with the same turn as the other contributions.
                 if (recall && recall.runId === run.id && recall.chatId === chat.id && recall.chatRevision === chat.revision

@@ -6,6 +6,7 @@ import { getJobGenerationRun } from './derived-rebuild.js';
 import { isLocationMappingEnabled } from '../../public/scripts/extensions/multihog/src/state/section-enabled.js';
 import {
     findLatestDungeonLocation,
+    isOpenCountryLocation,
     normalizeDungeonLabel,
     normalizeMapSiteKind,
     pickActiveSiteForLocation,
@@ -296,7 +297,27 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
     let fired = asObject(settings.mapEvolutionLastFiredBySite);
     const nextDue = { ...asObject(settings.mapEvolutionNextDueBySite) };
     let journeys = normalizeJourneysList(settings.mapEvolutionJourneys);
+    const travel = documents.tracker.value.partyTravel;
+    const heldId = travel?.scopeId === scopeId && travel.contact && isOpenCountryLocation(currentLocation)
+        ? travel.contact.journeyId : null;
     let journeysChanged = false;
+    // Keep progress fixed while the party parleys. Rebase once per elapsed
+    // interval so resuming later does not teleport the carrier to its destination.
+    const held = heldId && journeys.find(j => j.id === heldId && j.status === 'in_transit');
+    if (held) {
+        const at = Math.max(travel.contact.at, held.departedAtMinutes);
+        const remaining = held.arrivesAtMinutes - at;
+        if (currentMinutes > at && remaining > 0) {
+            const span = held.arrivesAtMinutes - held.departedAtMinutes;
+            held.startProgress = 1 - (1 - held.startProgress) * remaining / span;
+            held.departedAtMinutes = currentMinutes;
+            held.departedAtLabel = currentTime;
+            held.travelMinutes = remaining;
+            held.arrivesAtMinutes = currentMinutes + remaining;
+            held.arrivesAtLabel = formatCampaignTime(repository.database, run.chatId, held.arrivesAtMinutes);
+            journeysChanged = true;
+        }
+    }
     const encounterResults = [];
     const pendingDocsBySite = new Map();
     const pendingOpsBySite = new Map();
@@ -512,7 +533,7 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
             siteLabels[id] = site.siteRoot;
         }
         for (let checkCount = 0; checkCount < MAX_ENROUTE_CHECKS; checkCount++) {
-            const crossings = findEnRouteCrossings(journeys, worldRoutes, currentMinutes, { allowedSiteIds });
+            const crossings = findEnRouteCrossings(journeys.filter(j => j.id !== heldId), worldRoutes, currentMinutes, { allowedSiteIds });
             if (!crossings.length) break;
             const crossing = crossings[0];
             markCheckedPair(crossing.journeyA.id, crossing.journeyB.id);
@@ -627,7 +648,7 @@ export async function executeMapEvolutionJob({ repository, chats, lore, job, pro
     }
     // Phase 1: Land due arrivals deterministically (no pre-arrival LLM pass).
     const dueArrivals = dueJourneysAt(journeys, currentMinutes, manual ? { siteIds: manual.siteIds } : {})
-        .filter(journey => sitesById.has(journey.toSiteId));
+        .filter(journey => journey.id !== heldId && sitesById.has(journey.toSiteId));
     const arrivalsBySite = new Map();
     for (const journey of dueArrivals) {
         if (!arrivalsBySite.has(journey.toSiteId)) arrivalsBySite.set(journey.toSiteId, []);

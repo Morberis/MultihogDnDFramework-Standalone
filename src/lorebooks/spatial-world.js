@@ -48,7 +48,34 @@ export function previewPosition(world, placement) {
     const anchor = Object.hasOwn(world.sites, id) ? world.sites[id]
         : Object.hasOwn(world.territories || {}, id) && world.territories[id];
     check(anchor, 'Choose a placed anchor site or territory in this world.');
+    check(!Object.hasOwn(placement, 'x') && !Object.hasOwn(placement, 'y'), 'Supply a relative placement.');
+    if (placement.routeId !== undefined || placement.fraction !== undefined) {
+        const route = world.routes?.find(r => r.id === placement.routeId);
+        check(route && (route.from === id || route.to === id) && placement.legs === undefined && placement.bearing === undefined,
+            'Use an existing routeId and one of its endpoints as relativeTo, without legs or bearing.');
+        const other = world.sites[route.from === id ? route.to : route.from];
+        check(other && (placement.fraction === undefined || (placement.distance === undefined && placement.unit === undefined)),
+            'Use either fraction or a distance along the route.');
+        const fraction = placement.fraction === undefined ? kilometers(placement) / route.distance : placement.fraction;
+        check(Number.isFinite(fraction) && fraction >= 0 && fraction <= 1, 'Position must lie along the route.');
+        return interpolatePosition(anchor, other, fraction);
+    }
+    if (placement.legs !== undefined) {
+        check(Array.isArray(placement.legs) && placement.legs.length > 0 && placement.legs.length <= 16
+            && placement.distance === undefined && placement.bearing === undefined && placement.unit === undefined,
+        'Use 1–16 relative legs without an additional bearing or distance.');
+        return placement.legs.reduce((point, leg) => offsetPoint(point, leg), anchor);
+    }
     if (placement.distance === undefined && placement.bearing === undefined) return { x: anchor.x, y: anchor.y };
+    return offsetPoint(anchor, placement);
+}
+
+export function interpolatePosition(a, b, fraction) {
+    return { x: a.x + (b.x - a.x) * fraction, y: a.y + (b.y - a.y) * fraction };
+}
+
+function offsetPoint(anchor, placement) {
+    check(placement && typeof placement === 'object', 'Each leg needs a bearing and distance.');
     const { bearing } = placement;
     const degrees = typeof bearing === 'string' ? compass.indexOf(bearing.toUpperCase()) * 22.5 : bearing;
     check(Number.isFinite(degrees) && degrees >= 0 && degrees < 360, 'Use a compass point or degrees from 0 to below 360.');
