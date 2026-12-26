@@ -53,6 +53,7 @@ const { values: args } = parseArgs({
         'base-url': { type: 'string', default: 'http://127.0.0.1:8080/v1' },
         'api-key': { type: 'string' },
         model: { type: 'string' },
+        'compress-threshold': { type: 'string' },
         suite: { type: 'string', default: 'mechanical' },
         case: { type: 'string', default: 'all' },
         retries: { type: 'string', default: '1' },
@@ -65,7 +66,7 @@ const { values: args } = parseArgs({
 });
 
 if (args.help) {
-    console.log('Usage: node scripts/test-transit-prompt.js [--suite all|baseline|mechanical|siege|long|tristram] [--case <name>] [--dry-run] [--base-url <url>] [--model <id>] [--retries <n>] [--cot] [--save <path>] [--verbose]');
+    console.log('Usage: node scripts/test-transit-prompt.js [--suite all|baseline|mechanical|siege|long|tristram] [--case <name>] [--dry-run] [--base-url <url>] [--model <id>] [--compress-threshold <n>] [--retries <n>] [--cot] [--save <path>] [--verbose]');
     process.exit(0);
 }
 
@@ -126,6 +127,10 @@ function createFixture({ barricaded = false, partyLocation = 'Cindermouth March'
     };
 
     setField('global-config', 'mapEvolutionEnabled', false, 'disable-auto');
+    const compressThreshold = Number(args['compress-threshold']);
+    if (Number.isFinite(compressThreshold) && compressThreshold >= 500) {
+        setField('global-config', 'mapEvolutionCompressThreshold', Math.round(compressThreshold), 'dyno-compress-threshold');
+    }
     setField('scheduler', 'use24hTime', true, 'use-24h');
     setTime(startMinutes, 'seed-time');
 
@@ -907,6 +912,10 @@ function createTristramFixture({ barricaded = false, partyLocation = 'Weald Road
     };
 
     setField('global-config', 'mapEvolutionEnabled', false, 'tristram-disable-auto');
+    const compressThreshold = Number(args['compress-threshold']);
+    if (Number.isFinite(compressThreshold) && compressThreshold >= 500) {
+        setField('global-config', 'mapEvolutionCompressThreshold', Math.round(compressThreshold), 'dyno-compress-threshold');
+    }
     setField('scheduler', 'use24hTime', true, 'tristram-use-24h');
     setTime(startMinutes, 'tristram-seed-time');
 
@@ -1188,8 +1197,12 @@ async function runTristramArcCase(endpoint) {
             const attempt1PromptTokens = trace
                 .filter(entry => entry.purpose === 'map-evolution' && entry.attemptIndex === 1)
                 .map(entry => ({ stage: entry.stage, promptTokens: entry.promptTokens }));
+            const configuredThreshold = Number(args['compress-threshold']);
             return {
                 name, suite: 'tristram', model: endpoint.model, stoppedAtStage,
+                compressThreshold: Number.isFinite(configuredThreshold) && configuredThreshold >= 500
+                    ? Math.round(configuredThreshold)
+                    : 3500,
                 totalStages: stages.length,
                 llmStages: llmStages.length,
                 firstShotCount,

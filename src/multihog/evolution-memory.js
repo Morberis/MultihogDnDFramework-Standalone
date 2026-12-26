@@ -84,10 +84,11 @@ export async function compressEvolutionThreads({
     const closedTokens = estimateMapHistoryTokens(closedText);
     const needsThreadCompress = poolToCompress.length >= 2 && fullClosedTokens >= threshold;
     const needsEraPromote = promotingArcs.length >= 2;
+    const detailTrigger = Math.min(COMPACTION_MAP_DETAIL_TOKEN_TRIGGER, Math.max(400, Math.round(threshold * 0.43)));
     const candidates = document ? findCompactionCandidates(document, open, { frozenAreaIds }) : null;
     const needsMapCompact = Boolean(
         candidates
-        && candidates.mapDetailTokens >= COMPACTION_MAP_DETAIL_TOKEN_TRIGGER
+        && candidates.mapDetailTokens >= detailTrigger
         && (candidates.bloatedAssets.length >= 2 || candidates.prunableProps.length >= 3),
     );
     if (!needsThreadCompress && !needsEraPromote && !needsMapCompact) return null;
