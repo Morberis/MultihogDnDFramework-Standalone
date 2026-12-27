@@ -22,7 +22,7 @@ export function isChatLoaded(identity = getChatIdentity()) {
  */
 export async function startNewCampaignChat({ onBeforeStart } = {}) {
     onBeforeStart?.();
-    const script = await import('../script.js');
+    const script = await import('../../script.js');
     const hasSelectedTarget = Boolean(script.selected_group) || script.this_chid !== undefined;
     if (hasSelectedTarget) {
         await script.doNewChat();
