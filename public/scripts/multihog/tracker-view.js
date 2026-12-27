@@ -7,6 +7,8 @@ import { getTrackerHistoryIndex } from './tracker-history-selection.js';
 import { readPanelUi } from './panel-ui-state.js';
 import { buildCombatDisplayMemo } from '../extensions/multihog/src/state/combat-persistence.js';
 import { getActiveChatId } from '../extensions/multihog/state-manager.js';
+import { isChatLoaded, createNoChatBanner } from './no-chat-gate.js';
+import { openSettingsOverlay } from '../extensions/multihog/src/ui/settings-overlay.js';
 import { loadCollapsed, loadDetached, isOnboardingMemo, renderTabModeView, renderMemoAsCards, renderQuestLog, getTimeOfDayInfo } from '../extensions/multihog/renderer.js';
 import { captureXpGainAnimationState, playXpGainAnimation } from '../extensions/multihog/src/ui/panel/xp-gain-animation.js';
 import { captureBarChangeAnimationState, playBarChangeAnimations } from '../extensions/multihog/src/ui/panel/bar-change-animation.js';
@@ -123,6 +125,21 @@ export function refreshRenderedView() {
 
     const el = document.getElementById('rpg-tracker-render');
     if (el) {
+        if (!isChatLoaded()) {
+            delete el.dataset?.onboardingChatKey;
+            el.innerHTML = '';
+            el.appendChild(createNoChatBanner({
+                variant: 'empty',
+                title: 'No chat open',
+                message: 'Open an existing chat or start a new chat to use the State Tracker, Create Adventure, and campaign settings. Global settings (General & UI, Connections & Models, Portraits) stay available anytime.',
+                buttonLabel: 'Start New Chat',
+                secondaryLabel: 'Global Settings',
+                onSecondary: () => openSettingsOverlay('connections'),
+            }));
+            const footerTime = document.getElementById('rt-footer-time');
+            if (footerTime) footerTime.style.display = 'none';
+            return;
+        }
         const xpAnimationHost = el;
         const capturedXp = captureXpGainAnimationState(xpAnimationHost, xpAnimationContext);
         const capturedBars = captureBarChangeAnimationState(el, xpAnimationContext);

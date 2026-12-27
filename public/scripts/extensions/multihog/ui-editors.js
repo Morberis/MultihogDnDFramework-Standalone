@@ -16,6 +16,7 @@ import { createCategoryAppearanceEditor } from '../../multihog/category-appearan
 import { createStockModulePromptEditor } from '../../multihog/stock-module-prompt-editor.js';
 import { readRendererConfiguration } from '../../multihog/renderer-state.js';
 import { createTrackerModulePanel } from '../../multihog/tracker-module-panel.js';
+import { isChatLoaded, createNoChatBanner } from '../../multihog/no-chat-gate.js';
 import { inspectCustomModuleImport } from '../../multihog/custom-module-import.js';
 import { BLOCK_ICONS, BLOCK_ORDER, DEFAULT_STOCK_PROMPTS, PAGE_SIZE, resolveTimePromptKey, resolveTimePromptDisplayTag } from './constants.js';
 import { escapeHtml } from './memo-processor.js';
@@ -971,18 +972,38 @@ export async function importModulesFromJson(jsonString) {
 }
 
 
+function isStaleCampaignError(error) {
+    const message = String(error?.message || '');
+    return error?.code === 'CHAT_CHANGED'
+        || /campaign changed|calendar changed|not loaded|Load a campaign/i.test(message);
+}
+
 let modulePanelRefresh = 0;
 export function refreshOrderList() {
     registerPromptConfigurationView(document, 'tracker-modules', refreshOrderList);
     const list = document.getElementById('rpg_tracker_order_list');
     if (!list) return;
     const target = getChatIdentity();
-    if (target.state !== 'loaded' || !target.chatId) {
-        modulePanelRefresh++; list.inert = false; list.textContent = 'Load a chat to configure Tracker modules.'; return;
+    if (!isChatLoaded(target)) {
+        modulePanelRefresh++;
+        list.inert = false;
+        list.innerHTML = '';
+        list.appendChild(createNoChatBanner({
+            variant: 'banner',
+            title: 'No chat open',
+            message: 'Start a new chat or open an existing chat to configure Tracker modules.',
+            buttonLabel: 'Start New Chat',
+        }));
+        return;
     }
     const version = ++modulePanelRefresh; list.inert = true;
     void renderModuleOrderList(list, version).catch(error => {
-        if (version === modulePanelRefresh && list.isConnected) reportEditorSaveError('Module panel', error);
+        if (version !== modulePanelRefresh || !list.isConnected) return;
+        if (isStaleCampaignError(error)) {
+            refreshOrderList();
+            return;
+        }
+        reportEditorSaveError('Module panel', error);
     }).finally(() => { if (version === modulePanelRefresh) list.inert = false; });
 }
 async function renderModuleOrderList(list, version) {
@@ -1006,7 +1027,15 @@ async function renderModuleOrderList(list, version) {
             if (result.detached || !list.isConnected) return false;
             if (version === modulePanelRefresh) refreshOrderList();
             refreshRenderedView(); return true;
-        } catch (error) { reportEditorSaveError(label, error); return false; }
+        } catch (error) {
+            if (isStaleCampaignError(error) || !panel.isCurrent()) {
+                globalThis.toastr?.info?.('The active chat changed — module list refreshed.', 'Multihog');
+                refreshOrderList();
+                return false;
+            }
+            reportEditorSaveError(label, error);
+            return false;
+        }
         finally { if (version === modulePanelRefresh) list.inert = false; }
     };
     list.innerHTML = '';
@@ -1110,7 +1139,15 @@ async function renderModuleOrderList(list, version) {
                 refreshOrderList();
                 refreshRenderedView();
                 if (linkedGameSystem) await refreshManagedMain();
-            } catch (error) { cb.checked = isEnabled; reportEditorSaveError('Module activation', error); }
+            } catch (error) {
+                cb.checked = isEnabled;
+                if (isStaleCampaignError(error) || !panel.isCurrent()) {
+                    globalThis.toastr?.info?.('The active chat changed — module list refreshed.', 'Multihog');
+                    refreshOrderList();
+                    return;
+                }
+                reportEditorSaveError('Module activation', error);
+            }
             finally { cb.disabled = false; }
         };
 

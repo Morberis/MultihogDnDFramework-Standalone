@@ -1244,3 +1244,47 @@ body.rt-theme-light-active .rt-world-import-estimate-warn,
     border-color: rgba(180, 120, 10, 0.45);
     color: #6e4400;
 }
+
+body.rt-theme-light-active .rt-no-chat-gate,
+body.rt-theme-light-active .rt-no-chat-empty,
+.rpg-tracker-panel.rt-theme-light .rt-no-chat-gate,
+.rpg-tracker-panel.rt-theme-light .rt-no-chat-empty {
+    border-color: rgba(15, 17, 21, 0.14);
+    background: rgba(15, 17, 21, 0.04);
+    color: #1f2937;
+}
+
+body.rt-theme-light-active .rt-no-chat-icon,
+.rpg-tracker-panel.rt-theme-light .rt-no-chat-icon {
+    color: var(--nl-accent, #2563eb);
+}
+
+body.rt-theme-light-active .rt-no-chat-btn,
+.rpg-tracker-panel.rt-theme-light .rt-no-chat-btn {
+    border-color: rgba(15, 17, 21, 0.18);
+    background: rgba(15, 17, 21, 0.05);
+    color: #1f2937;
+}
+
+body.rt-theme-light-active .rt-no-chat-btn:hover:not(:disabled),
+body.rt-theme-light-active .rt-no-chat-btn:focus-visible,
+.rpg-tracker-panel.rt-theme-light .rt-no-chat-btn:hover:not(:disabled),
+.rpg-tracker-panel.rt-theme-light .rt-no-chat-btn:focus-visible {
+    border-color: rgba(15, 17, 21, 0.3);
+    background: rgba(15, 17, 21, 0.1);
+}
+
+body.rt-theme-light-active .rt-no-chat-btn-primary,
+.rpg-tracker-panel.rt-theme-light .rt-no-chat-btn-primary {
+    border-color: rgba(37, 99, 235, 0.4);
+    background: rgba(37, 99, 235, 0.12);
+    color: #1d4ed8;
+}
+
+body.rt-theme-light-active .rt-no-chat-btn-primary:hover:not(:disabled),
+body.rt-theme-light-active .rt-no-chat-btn-primary:focus-visible,
+.rpg-tracker-panel.rt-theme-light .rt-no-chat-btn-primary:hover:not(:disabled),
+.rpg-tracker-panel.rt-theme-light .rt-no-chat-btn-primary:focus-visible {
+    border-color: rgba(37, 99, 235, 0.6);
+    background: rgba(37, 99, 235, 0.2);
+}

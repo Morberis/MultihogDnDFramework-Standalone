@@ -13,6 +13,8 @@
  */
 
 import { readStateComponent, commitGlobalValues } from '../state/sqlite-state-store.js';
+import { CAMPAIGN_REQUIRED_SETTINGS_TABS, isChatLoaded, createNoChatBanner } from '../../../../multihog/no-chat-gate.js';
+import { registerPromptConfigurationView } from '../../../../multihog/prompt-configuration-views.js';
 import { syncOpenSettingsPopupsTheme } from './settings-popup.js';
 import {
     clearSettingsSearch,
@@ -380,6 +382,42 @@ function installPanelDrag(overlay) {
 }
 
 /**
+ * Gate campaign-scoped settings tabs when no chat is loaded while leaving
+ * global tabs (General & UI, Connections, Portraits) unlocked.
+ * @param {HTMLElement|null} [overlay]
+ */
+export function syncSettingsOverlayCampaignGate(overlay = document.getElementById('rt-settings-overlay')) {
+    if (!overlay || typeof overlay.querySelectorAll !== 'function') return;
+    const loaded = isChatLoaded();
+    for (const button of overlay.querySelectorAll('.rt-so-tab-btn')) {
+        const tabId = button.dataset?.tab || '';
+        const needsChat = !loaded && CAMPAIGN_REQUIRED_SETTINGS_TABS.has(tabId);
+        button.classList?.toggle('rt-so-tab-needs-chat', needsChat);
+    }
+    for (const pane of overlay.querySelectorAll('.rt-settings-tab')) {
+        const tabId = pane.dataset?.tab || '';
+        const needsChat = !loaded && CAMPAIGN_REQUIRED_SETTINGS_TABS.has(tabId);
+        pane.classList?.toggle('rt-so-tab-requires-chat', needsChat);
+        let banner = pane.querySelector?.(':scope > .rt-no-chat-gate') || null;
+        if (needsChat && !banner && typeof document.createElement === 'function') {
+            banner = createNoChatBanner({
+                variant: 'banner',
+                title: 'Open or start a chat to edit this tab',
+                message: 'These settings are saved per chat/campaign. Start a new chat or open an existing chat first. General & UI, Connections, and Portraits stay available anytime.',
+                buttonLabel: 'Start New Chat',
+                onBeforeStart: () => closeSettingsOverlay(),
+            });
+            pane.insertBefore(banner, pane.firstChild);
+        } else if (!needsChat && banner) {
+            banner.remove();
+        }
+        for (const drawer of pane.querySelectorAll?.(':scope > .inline-drawer') || []) {
+            drawer.inert = needsChat;
+        }
+    }
+}
+
+/**
  * @param {string} [tabId]
  */
 export function switchSettingsOverlayTab(tabId) {
@@ -392,6 +430,7 @@ export function switchSettingsOverlayTab(tabId) {
     overlay.querySelectorAll('.rt-so-tab-btn').forEach((b) => {
         b.classList.toggle('rt-so-tab-active', b.dataset.tab === tabId);
     });
+    syncSettingsOverlayCampaignGate(overlay);
     if (overlay.classList.contains('rt-so-searching')) {
         overlay.querySelector(`.rt-settings-tab[data-tab="${tabId}"]`)
             ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -407,12 +446,14 @@ export function switchSettingsOverlayTab(tabId) {
 export function openSettingsOverlay(tabId) {
     const overlay = document.getElementById('rt-settings-overlay');
     if (!overlay) return;
+    registerPromptConfigurationView(document, 'settings-overlay-chat-gate', () => syncSettingsOverlayCampaignGate());
     const updateDialog = overlay.querySelector('#multihog_show_update_dialog');
     if (updateDialog && readUpdateDialogPreference) updateDialog.checked = readUpdateDialogPreference();
     resetSettingsPanelGeometry(overlay);
     overlay.classList.add('rt-so-open');
     overlay.setAttribute('aria-hidden', 'false');
     applySettingsOverlayAppearance(getSettingsOverlayAppearance());
+    syncSettingsOverlayCampaignGate(overlay);
     if (tabId) switchSettingsOverlayTab(tabId);
     else switchSettingsOverlayTab(_lastTab);
 }
