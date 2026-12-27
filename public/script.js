@@ -2193,14 +2193,6 @@ function renderAssistantSnapshot(incomingRun, { livePreview = false, forceCommit
     const run = gateView?.active && (gateView.gated || gateView.holdFinalCommit)
         ? combatSliceGate.gateRunForDisplay(incomingRun)
         : incomingRun;
-    const streamFinalSlice = Boolean(
-        !forceCommit
-        && gateView?.active
-        && gateView.serverFinalized
-        && !gateView.finalReleased
-        && !gateView.gated
-        && !gateView.holdFinalCommit,
-    );
     const previous = chat.find(message => message.message_id === run.assistantMessageId);
     const previousIndex = chat.findIndex(message => message.message_id === run.assistantMessageId);
     const assistantDom = previousIndex >= 0 ? chatElement.find(`.mes[mesid="${previousIndex}"]`).first() : $();
@@ -2290,9 +2282,7 @@ function renderAssistantSnapshot(incomingRun, { livePreview = false, forceCommit
                     ...(message.extra?.display_text != null ? { display_text: visible } : {}),
                     ...(visibleReasoning !== undefined ? { reasoning: visibleReasoning } : {}),
                 };
-            const frame = message.extra?.display_text == null
-                ? { ...message, mes: visible, ...(extra !== message.extra ? { extra } : {}) }
-                : { ...message, extra };
+            const frame = { ...message, mes: visible, extra };
             if (chatElement.find(`.mes[mesid="${targetIndex}"]`).length) {
                 updateMessageAt(targetIndex, frame, targetRender);
             } else addOneMessage(frame, { ...targetRender, forceId: targetIndex });
@@ -2321,13 +2311,37 @@ function renderAssistantSnapshot(incomingRun, { livePreview = false, forceCommit
             }).catch(error => console.error('Committed message event failed.', error));
         }
     }
+    function completeAssistantRender(targetIndex, targetRun, targetRender, targetInitialText, forceFinalRender) {
+        const view = getChatViewSignal();
+        const commit = () => {
+            if (view.aborted || chat[targetIndex]?.message_id !== targetRun.assistantMessageId) return;
+            generationDraftDisplay.reset();
+            if (chatElement.find(`.mes[mesid="${targetIndex}"]`).length) {
+                updateMessageAt(targetIndex, chat[targetIndex], targetRender);
+            } else {
+                addOneMessage(chat[targetIndex], { ...targetRender, forceId: targetIndex });
+            }
+            finishCommittedRenderAt(targetIndex, targetRun);
+            if (combatSliceGate.markFinalReleased(targetRun.id)) clearCombatInitBanner();
+        };
+        if (!targetRun.selectedVariantId) {
+            commit();
+            return;
+        }
+        const gate = combatSliceGate.getView(targetRun.id);
+        const revealFinalSlice = Boolean(gate?.active && gate.serverFinalized && !gate.finalReleased
+            && !gate.gated && !gate.holdFinalCommit);
+        generationDraftDisplay.finish(targetRun.id, () => {
+            renderAssistantDraft(targetIndex, targetRun, { generationUpdate: true, streaming: true }, targetInitialText, true);
+        }, commit, { forceCommit: forceFinalRender, revealFinalSlice });
+    }
     if (pendingInterruptFlush?.runId === run.id) {
         for (const added of addedInterrupts) {
             if (!pendingInterruptFlush.added.some(item => item.message_id === added.message_id)) {
                 pendingInterruptFlush.added.push(added);
             }
         }
-        pendingInterruptFlush.latest = { run, render, initialText, livePreview };
+        pendingInterruptFlush.latest = { run, render, initialText, livePreview, forceCommit };
         return;
     }
     if (addedInterrupts.length) {
@@ -2344,7 +2358,7 @@ function renderAssistantSnapshot(incomingRun, { livePreview = false, forceCommit
                 view,
                 added: [...addedInterrupts],
                 targetDom,
-                latest: { run, render, initialText, livePreview },
+                latest: { run, render, initialText, livePreview, forceCommit },
             };
             pendingInterruptFlush = flushState;
             const ownsView = () => pendingInterruptFlush === flushState && !view.aborted
@@ -2360,8 +2374,7 @@ function renderAssistantSnapshot(incomingRun, { livePreview = false, forceCommit
                 if (next.render.streaming && next.run.draft?.payload) {
                     renderAssistantDraft(nextIndex, next.run, next.render, next.initialText, next.livePreview);
                 } else {
-                    updateMessageAt(nextIndex, chat[nextIndex], next.render);
-                    finishCommittedRenderAt(nextIndex, next.run);
+                    completeAssistantRender(nextIndex, next.run, next.render, next.initialText, next.forceCommit);
                 }
             });
             return;
@@ -2369,38 +2382,11 @@ function renderAssistantSnapshot(incomingRun, { livePreview = false, forceCommit
         generationDraftDisplay.reset({ keepSkip: true });
         mountInterruptMessages(addedInterrupts, assistantDom);
     }
-    function updateGenerationMessage(message) {
-        updateMessageAt(index, message, render);
-    }
-
     if (render.streaming && run.draft?.payload) {
         renderAssistantDraft(index, run, render, initialText, livePreview);
         return;
     }
-    const commitFinalRender = () => {
-        if (getChatViewSignal().aborted || chat[index]?.message_id !== run.assistantMessageId) {
-            generationDraftDisplay.reset();
-            return;
-        }
-        generationDraftDisplay.reset();
-        if (previous) updateGenerationMessage(chat[index]);
-        else addOneMessage(chat[index], render);
-        finishCommittedRender();
-        if (combatSliceGate.markFinalReleased(run.id)) {
-            clearCombatInitBanner();
-        }
-    };
-    const finishCommittedRender = () => {
-        finishCommittedRenderAt(index, run);
-    };
-    if (streamFinalSlice) {
-        renderAssistantDraft(index, run, { generationUpdate: true, streaming: true }, initialText, true);
-        generationDraftDisplay.onDrained(commitFinalRender);
-        return;
-    }
-    // Let Smooth Streaming finish revealing buffered text before the committed render replaces it.
-    if (run.selectedVariantId && !forceCommit) generationDraftDisplay.onDrained(commitFinalRender);
-    else commitFinalRender();
+    completeAssistantRender(index, run, render, initialText, forceCommit);
 }
 combatSliceGate.subscribe(({ reason, view }) => {
     document.dispatchEvent(new CustomEvent('rt_combat_reveal_sync', { detail: { reason, view } }));

@@ -1,14 +1,24 @@
+import { substituteParams } from '../../script.js';
 import { lookupCombatPortraitSrc, normalizeEntityName } from '../extensions/multihog/portrait-storage.js';
+import { resolveCampaignPlayer } from '../extensions/multihog/src/state/player-identity.js';
 import { combatRoster } from './combat-tool-contract.js';
 import { actorName } from './memo-actor-identity.js';
 import { readVisualState } from './visual-state.js';
 
 const NON_ALIAS_WORDS = new Set(['a', 'an', 'the', 'of', 'in', 'on', 'at', 'to', 'by', 'for', 'with', 'from', 'and', 'or', 'but']);
 
+function playerPortraitNames(state) {
+    const player = resolveCampaignPlayer(state).name;
+    const label = combatRoster(state.currentMemo).find(card => card.role === 'player')?.name;
+    if (!/^\{\{\s*user\s*\}\}$/i.test(label || '')) return [player, label];
+    // The tracker and Narrator display the expanded player name for a macro-based sheet.
+    return [player || substituteParams('{{user}}')];
+}
+
 // Match only within this message. Never use a short name as a stored actor identity.
-export function prosePortraitMatcher(state, player) {
+export function prosePortraitMatcher(state, playerNames = []) {
     const aliases = new Map();
-    const labels = [...Object.keys(state.customPortraits || {}), player,
+    const labels = [...Object.keys(state.customPortraits || {}), ...playerNames,
         ...Object.values(state.memoActorBindings || {}).map(record => record?.label)];
     for (const label of labels) {
         const name = normalizeEntityName(label);
@@ -33,7 +43,7 @@ export function prosePortraitMatcher(state, player) {
         for (const match of text.matchAll(pattern)) {
             const name = aliases.get(actorName(match[0]));
             if (!name) continue;
-            if (!sources.has(name)) sources.set(name, lookupCombatPortraitSrc(state, name, player));
+            if (!sources.has(name)) sources.set(name, lookupCombatPortraitSrc(state, name, playerNames));
             const src = sources.get(name);
             if (src) portraits.push({ name, src, index: match.index, text: match[0] });
         }
@@ -87,10 +97,10 @@ export function decorateMessagePortraits(root, message, streaming = false) {
     }
     if (state !== draft.state) {
         draft.state = state;
-        draft.player = combatRoster(state.currentMemo).find(card => card.role === 'player')?.name || state.playerCharacter?.name;
+        draft.playerNames = playerPortraitNames(state);
         draft.match = null;
     }
-    const player = draft.player;
+    const playerNames = draft.playerNames;
 
     let combat = false;
     let turn = 0;
@@ -101,30 +111,30 @@ export function decorateMessagePortraits(root, message, streaming = false) {
         combat = true;
         const name = match[1].trim();
         heading.classList.add('mh-combat-turn');
-        const src = state.enablePortraits !== false && lookupCombatPortraitSrc(state, name, player);
+        const src = state.enablePortraits !== false && lookupCombatPortraitSrc(state, name, playerNames);
         if (!src) continue;
         const image = portraitImage(draft.images, 'turn:' + turn++ + ':' + name, src, name);
         heading.replaceChildren(image, name);
     }
-    if (!combat) decorateProse(paragraphs, state, player, draft);
+    if (!combat) decorateProse(paragraphs, state, playerNames, draft);
     if (activePreview && !activePreview.anchor.isConnected) scheduleHidePreview(activePreview.anchor);
 }
 
 export function refreshProsePortraits() {
     hidePreviewNow();
     const state = readVisualState();
-    const player = combatRoster(state.currentMemo).find(card => card.role === 'player')?.name || state.playerCharacter?.name;
+    const playerNames = playerPortraitNames(state);
     for (const root of document.querySelectorAll('#chat .mes[is_user="false"]:not([is_system="true"]) .mes_text')) {
         drafts.delete(root);
         root.querySelectorAll('.mh-portrait-name').forEach(label => label.replaceWith(label.textContent));
         root.querySelectorAll(':scope > p').forEach(paragraph => paragraph.normalize());
-        if (!root.querySelector('.mh-combat-turn')) decorateProse(root.querySelectorAll(':scope > p'), state, player);
+        if (!root.querySelector('.mh-combat-turn')) decorateProse(root.querySelectorAll(':scope > p'), state, playerNames);
     }
 }
 
-function decorateProse(paragraphs, state, player, draft = {}) {
+function decorateProse(paragraphs, state, playerNames, draft = {}) {
     if (state.enablePortraits === false || state.prosePortraits === false) return;
-    const match = draft.match ??= prosePortraitMatcher(state, player);
+    const match = draft.match ??= prosePortraitMatcher(state, playerNames);
     for (const paragraph of paragraphs) {
         const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
         const nodes = [];

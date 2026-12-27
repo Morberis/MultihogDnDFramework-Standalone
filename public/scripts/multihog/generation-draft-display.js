@@ -363,6 +363,16 @@ export function createGenerationDraftDisplay({ getSmoothStreaming = null, onSmoo
         drainCallback = callback;
     }
 
+    function finish(id, reveal, commit, { forceCommit = false, revealFinalSlice = false } = {}) {
+        if (forceCommit) {
+            commit();
+            return;
+        }
+        // The final snapshot can be the first to contain the reply, or carry text the last preview missed.
+        if (revealFinalSlice || (getSmoothStreaming?.()?.enabled && id !== skippedRunId)) reveal();
+        onDrained(commit);
+    }
+
     function reset({ keepSkip = false } = {}) {
         clearTimeout(timer);
         timer = undefined;
@@ -713,6 +723,7 @@ export function createGenerationDraftDisplay({ getSmoothStreaming = null, onSmoo
         isPaused: () => Boolean(paused && smoothMode),
         getVisibleLength: () => visible.length,
         onDrained,
+        finish,
         drainInterrupts,
     };
 }

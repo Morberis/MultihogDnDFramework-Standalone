@@ -3,6 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { reasoningCases } from '../scripts/spatial-reasoning-cases.js';
 import { expect, test } from '@jest/globals';
 import { advanceTravel, pinTravelSite, survey, travelSummary } from '../src/multihog/party-travel.js';
+import { projectPartyMarker } from '../src/multihog/world-map.js';
+import { markerLayout, routeCurvePoints } from '../public/scripts/multihog/world-chart.js';
 import { replaceTravelClock } from '../src/multihog/tracker-status-duration.js';
 import { previewPosition } from '../src/lorebooks/spatial-world.js';
 
@@ -71,6 +73,16 @@ test('head-on contact interrupts the leg once without exposing private state', (
     const hit = advanceTravel(ctx, start, [npc], true, () => 1);
     expect(hit).toMatchObject({ elapsed: 120, now: 600, exposure: 120, contact: { journeyId: 'j', mode: 'head_on', observable: '8 riders' } });
     expect(hit.contact.approach).toContain('travel W from Keep');
+    const chain = [{ id: 't', tier: 'T1' }];
+    const view = { territories: chain, sites: [], routes: ctx.routes };
+    const marker = projectPartyMarker(view, chain, 'scope', hit);
+    expect(marker).toEqual({ ...hit.position, territoryIds: ['t'], routeId: 'r', progress: 0.4 });
+    expect(projectPartyMarker({ ...view, routes: [] }, chain, 'scope', hit))
+        .toEqual({ ...hit.position, territoryIds: ['t'] });
+    expect(projectPartyMarker(view, chain, 'other', hit)).toBeNull();
+    expect(projectPartyMarker(view, chain, 'scope', { ...hit, territoryId: 'other' })).toBeNull();
+    expect(markerLayout([], 'other', [], marker).partyPoint).toBeNull();
+    expect(markerLayout([], 't', [], marker).partyPoint).toEqual({ x: 420, y: 230 });
     expect(JSON.stringify(hit)).not.toMatch(/Hidden|Secret/);
     const next = advanceTravel(resume(hit), { advance_minutes: 100 }, [npc], true, sides => {
         expect(sides).toBe(20);
@@ -78,6 +90,15 @@ test('head-on contact interrupts the leg once without exposing private state', (
     });
     expect(next).toMatchObject({ event: 'favorable', exposure: 0, elapsed: 60 });
     expect(next.contact).toBeUndefined();
+});
+
+test('party follows the selected curved road even when endpoints sort in reverse order', () => {
+    const a = { x: 100, y: 200 }, b = { x: 500, y: 200 };
+    const curve = routeCurvePoints(a, b, { from: 'z', to: 'a', index: 1, total: 2 });
+    expect(curve.pointAt(0)).toEqual(a);
+    expect(curve.pointAt(1)).toEqual(b);
+    expect(curve.pointAt(0.5)).toEqual({ x: curve.mx, y: curve.my });
+    expect(curve.my).not.toBe(a.y);
 });
 
 test('overtaking, missed contacts and unrelated routes', () => {

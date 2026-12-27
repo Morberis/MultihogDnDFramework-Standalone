@@ -11,6 +11,7 @@ import { GenerationCoordinator } from '../src/multihog/generation-coordinator.js
 import { applyGeography, projectWorld } from '../src/lorebooks/spatial-world.js';
 import { executeNarratorJob } from '../src/multihog/narrator-executor.js';
 import { formatCampaignTime } from '../src/multihog/campaign-time.js';
+import { projectRoadTraffic, worldRequest } from '../src/multihog/world-map.js';
 
 function makeMap(site, kind, areas, assets) {
     return JSON.stringify({ version: 3, site, kind, areas, assets });
@@ -164,6 +165,10 @@ describe('Slice 1 cross-map transit (Stronghold <-> Village)', () => {
         setField('global-config', 'enabled', true);
         setField('scheduler', 'use24hTime', true);
         setTime(480);
+        const map = action => worldRequest({ repository: state, lore }, { chatId: chat.chatId, action });
+        const before = await map('player');
+        const village = before.sites.find(site => site.id === villageId);
+        expect(before.party).toEqual({ x: village.x, y: village.y, territoryIds: [regionId] });
         chats.queueGeneration({ chatId: chat.chatId, expectedRevision: chat.revision, loadToken: chat.loadToken,
             mutationId: 'walk', userMessage: { is_user: true, mes: 'Walk east for an hour.' }, profileId: profile.id });
         new GenerationCoordinator(state, { chats, lore, directories }).runOnce();
@@ -193,6 +198,9 @@ describe('Slice 1 cross-map transit (Stronghold <-> Village)', () => {
         expect(tracker.partyTravel.position.x).toBeCloseTo(4);
         expect(tracker.partyTravel.position.y).toBeCloseTo(-18);
         expect(tracker.partyTravel.now).toBe(540);
+        for (const action of ['player', 'gm']) {
+            expect((await map(action)).party).toEqual({ ...tracker.partyTravel.position, territoryIds: [regionId] });
+        }
     });
 
     test('projectWorld hides route entrance area IDs from player view while preserving them for GM', () => {
@@ -212,6 +220,23 @@ describe('Slice 1 cross-map transit (Stronghold <-> Village)', () => {
         expect(playerView.routes).toHaveLength(1);
         expect(playerView.routes[0].fromAreaId).toBeUndefined();
         expect(playerView.routes[0].toAreaId).toBeUndefined();
+    });
+
+    test('road traffic handles return legs, contact holds and missing or obsolete journey data', () => {
+        const routes = [{ id: routeId, from: strongholdId, to: villageId }];
+        const trip = { id: 'return', entityId: 'wagon', fromSiteId: villageId, toSiteId: strongholdId,
+            routeId, departedAtMinutes: 480, arrivesAtMinutes: 600, travelMinutes: 120, startProgress: 0.5,
+            payload: { carrier: { name: 'Wagon' } } };
+        const memo = '[TIME]\nCurrent Time: Day 1, 09:00\n[/TIME]';
+        const journeys = [trip, { ...trip, id: 'gate', connectionKind: 'gateway' },
+            { ...trip, id: 'later', departedAtMinutes: 550 }, { ...trip, id: 'gone', status: 'destroyed' },
+            { ...trip, id: 'stale', toSiteId: 'other' }, { ...trip, id: 'due', arrivesAtMinutes: 540 }];
+        expect(projectRoadTraffic(routes, journeys, memo).travelers).toEqual([
+            { routeId, name: 'Wagon', count: 1, progress: 0.25, forward: false, held: false },
+        ]);
+        expect(projectRoadTraffic(routes, journeys, memo, { journeyId: 'return', at: 510 }).travelers)
+            .toMatchObject([{ progress: 0.375, held: true }]);
+        expect(projectRoadTraffic(routes, journeys, '')).toEqual({ time: null, travelers: [] });
     });
 
     test('full round-trip in short steps preserves single-owner custody, cargo, entity_id, and split knowledge', async () => {
@@ -248,6 +273,12 @@ describe('Slice 1 cross-map transit (Stronghold <-> Village)', () => {
         expect(lore.getMap(strongholdId).document.assets.map(a => a.id)).toEqual(['residents']);
         expect(lore.getMap(villageId).document.assets.map(a => a.id)).toEqual(['village-militia', 'grain-sack']);
         const originalEntityId = journeys[0].entityId;
+        setField('campaign-config', 'syspromptModules', { world_maps: true });
+        const view = action => worldRequest({ repository: state, lore }, { chatId: chat.chatId, action });
+        expect(await view('player')).not.toHaveProperty('traffic');
+        expect((await view('gm')).traffic.travelers).toEqual([
+            { routeId, name: 'Goblin raiders', count: 8, progress: 0.5, forward: true, held: false },
+        ]);
 
         // Detach guard refuses while in_transit.
         expect(() => state.commitEvolutionSandbox({
@@ -274,6 +305,7 @@ describe('Slice 1 cross-map transit (Stronghold <-> Village)', () => {
         expect(landedSatchel.name).toBe('Marked satchel');
         journeys = state.getComponent('campaign', chat.chatId, 'map').value.mapEvolutionJourneys;
         expect(journeys[0].status).toBe('arrived');
+        expect((await view('gm')).traffic.travelers).toEqual([]);
         expect(journeys[0].payload).toBeNull();
 
         // Advance to 16:00: Village gets exactly 2 hours [14:00, 16:00], takes 2 losses, grabs grain-sack, returns.

@@ -16,11 +16,11 @@ function normalizeEntityName(name) {
 export { normalizeEntityName };
 
 // Initiative omits class annotations. Keep this matching local to chat display.
-export function lookupCombatPortraitSrc(state, heading, player) {
+export function lookupCombatPortraitSrc(state, heading, playerNames = []) {
     const base = label => actorName(normalizeEntityName(label));
     const name = base(heading);
     if (!name) return '';
-    if (name === base(player)) return lookupCustomPortraitSrc(state, heading, undefined, null, null, 'player');
+    if (playerNames.some(label => name === base(label))) return lookupCustomPortraitSrc(state, heading, undefined, null, null, 'player');
     const matches = Object.values(state.memoActorBindings || {}).filter(record => base(record?.label) === name);
     if (matches.length > 1) return '';
     return lookupCustomPortraitSrc(state, matches[0]?.label ?? heading);
