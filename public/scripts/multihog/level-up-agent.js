@@ -288,7 +288,13 @@ export async function runLevelUpAgent({
         if (viewSignal.aborted || identity().chatId !== chatId) return { skipped: 'chat-changed' };
 
         const latestTracker = read('tracker', { chatId, fields: ['currentMemo', 'progressionQueue', 'lastProcessedLevel', 'pendingLevelUp', 'memoActorBindings'] });
-        if (latestTracker.revision !== tracker.revision || identity().revision !== currentIdentity.revision) throw new Error('The campaign changed during advancement.');
+        const latestChatRevision = identity().revision;
+        if (latestTracker.revision !== tracker.revision || latestChatRevision !== currentIdentity.revision) {
+            const changed = [];
+            if (latestTracker.revision !== tracker.revision) changed.push(`tracker rev ${tracker.revision} → ${latestTracker.revision}`);
+            if (latestChatRevision !== currentIdentity.revision) changed.push(`chat rev ${currentIdentity.revision} → ${latestChatRevision}`);
+            throw new Error(`The campaign changed during advancement (${changed.join(', ')}).`);
+        }
         const priorMemo = String(latestTracker.value?.currentMemo || '');
 
         if (!result.requiresChoice) {
@@ -502,7 +508,13 @@ export async function resolvePendingLevelUp({
         }
 
         const latestTracker = read('tracker', { chatId: activeChatId, fields: ['currentMemo', 'progressionQueue', 'memoActorBindings'] });
-        if (latestTracker.revision !== freshTracker.revision || identity().revision !== freshIdentity.revision) throw new Error('The campaign changed during advancement.');
+        const latestChatRevision = identity().revision;
+        if (latestTracker.revision !== freshTracker.revision || latestChatRevision !== freshIdentity.revision) {
+            const changed = [];
+            if (latestTracker.revision !== freshTracker.revision) changed.push(`tracker rev ${freshTracker.revision} → ${latestTracker.revision}`);
+            if (latestChatRevision !== freshIdentity.revision) changed.push(`chat rev ${freshIdentity.revision} → ${latestChatRevision}`);
+            throw new Error(`The campaign changed during advancement (${changed.join(', ')}).`);
+        }
         if (result.resolved) {
             const priorMemo = String(latestTracker.value?.currentMemo || '');
             const nextMemo = applyLevelUpMemoSections(priorMemo, result.updatedMemoSections, {

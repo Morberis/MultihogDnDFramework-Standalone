@@ -3280,7 +3280,8 @@ export class MultihogRepository {
         if (job.kind === 'map-updater' && error?.code === 'REVISION_CONFLICT') {
             this.#recordRunLifecycle(job.run_id, 'generation:activity', `map-updater-conflict:${job.id}:${job.attempt_count}`,
                 { jobId: job.id, attempt: Number(job.attempt_count), source: 'map-updater',
-                    stage: retrying ? 'revision-retry' : 'revision-failed' }, now);
+                    stage: retrying ? 'revision-retry' : 'revision-failed',
+                    ...(error.message ? { detail: error.message } : {}) }, now);
         }
         if (job.kind === 'lorebook-agent' || job.kind === 'lorebook-cleanup') {
             this.#recordRunLifecycle(job.run_id, 'generation:activity', `lorebook-attempt-failed:${job.id}:${crypto.randomUUID()}`,
@@ -3405,12 +3406,24 @@ export class MultihogRepository {
                     // as acknowledgement, without creating fake writes or undo data.
                     for (const check of componentChecks) {
                         const actual = this.getComponent(CAMPAIGN_SCOPE, job.chat_id, check.component).revision;
-                        if (actual !== check.expectedRevision) throw new MultihogRevisionConflictError(check.expectedRevision, actual);
+                        if (actual !== check.expectedRevision) {
+                            throw new MultihogRevisionConflictError(
+                                check.expectedRevision,
+                                actual,
+                                `Component "${check.component}" changed (${check.expectedRevision} → ${actual}).`,
+                            );
+                        }
                     }
                     if (loreChecks) {
                         const scopeId = String(effectTarget.promptSnapshot?.components?.['campaign-config']?.value?.lorebookScopeId || job.chat_id);
                         const actual = Number(this.database.prepare('SELECT revision FROM scope_state WHERE scope_id = ?').get(scopeId)?.revision || 0);
-                        if (actual !== loreChecks.expectedScopeRevision) throw new MultihogRevisionConflictError(loreChecks.expectedScopeRevision, actual);
+                        if (actual !== loreChecks.expectedScopeRevision) {
+                            throw new MultihogRevisionConflictError(
+                                loreChecks.expectedScopeRevision,
+                                actual,
+                                `Lore scope "${scopeId}" changed (${loreChecks.expectedScopeRevision} → ${actual}).`,
+                            );
+                        }
                         if (loreChecks.expectedScopeBookIds) {
                             const actualBooks = this.database.prepare('SELECT lorebook_id FROM scope_books WHERE scope_id = ? ORDER BY lorebook_id')
                                 .all(scopeId).map(row => Number(row.lorebook_id));
@@ -3422,7 +3435,9 @@ export class MultihogRepository {
                             const book = this.database.prepare(`SELECT b.revision FROM lorebooks b JOIN scope_books s ON s.lorebook_id = b.id
                                 WHERE s.scope_id = ? AND b.name = ? COLLATE NOCASE`).get(scopeId, name);
                             if (!book || Number(book.revision) !== expected) {
-                                throw new MultihogStateError('An inspected scoped lorebook changed during generation.', 'REVISION_CONFLICT', 409);
+                                const actualBookRev = book ? Number(book.revision) : 'missing';
+                                throw new MultihogStateError(
+                                    `Scoped lorebook "${name}" changed (${expected} → ${actualBookRev}).`, 'REVISION_CONFLICT', 409);
                             }
                         }
                     }

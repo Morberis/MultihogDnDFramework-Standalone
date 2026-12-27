@@ -575,7 +575,9 @@ export async function executeMapUpdaterJob({
             .filter(context => context && !context.skipped).map(context => [context.bookName, context.bookRevision]))
         : Object.fromEntries(Object.entries(loadedSites?.books || {}).map(([name, book]) => [name, book.revision]));
     let expectedScopeRevision = lore.getScopeState(scopeId).revision;
-    const componentChecks = [[MULTIHOG_COMPONENTS.TRACKER, tracker], [MULTIHOG_COMPONENTS.SCHEDULER, scheduler],
+    // Only check components that map-updater actually writes/stamps. Unrelated State Tracker
+    // updates (HP, XP, gold, quests) must not discard an in-flight map generation.
+    const componentChecks = [[MULTIHOG_COMPONENTS.SCHEDULER, scheduler],
         [MULTIHOG_COMPONENTS.MAP, map]].map(([component, inspected]) => ({ component, expectedRevision: inspected.revision }));
     const reportProgress = (stage, detail = null) => repository.recordGenerationActivity({ job, source: MAP_UPDATER_JOB_KIND, stage, detail });
     let activeCreateSite = null;
