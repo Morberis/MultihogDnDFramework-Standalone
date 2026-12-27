@@ -1264,7 +1264,7 @@ export function refreshDatabaseCampaign(chatId, options = {}) {
     return adoptCommittedDatabaseCampaign(chatId, options, true);
 }
 
-async function adoptCommittedDatabaseCampaign(chatId, { includeGlobal = false, force = false }, waitForWrites) {
+async function adoptCommittedDatabaseCampaign(chatId, { includeGlobal = false, force = false, silent = false }, waitForWrites) {
     const id = String(chatId || '');
     const unchanged = { refreshed: false, components: [], loreScopeChanged: false };
     if (id !== activeCampaignId) return unchanged;
@@ -1336,11 +1336,14 @@ async function adoptCommittedDatabaseCampaign(chatId, { includeGlobal = false, f
     if (history) { trackerHistoryRecords = history; trackerHistoryView = null; }
     const loreScopeChanged = loreScope.revision !== loreScopeRevision;
     loreScopeRevision = loreScope.revision;
-    if (components.length || globalChanged) notifyStateViewsChanged();
+    if (!silent && (components.length || globalChanged)) notifyStateViewsChanged();
     bootstrapEventCursor = Number(data.eventCursor || 0);
     return { refreshed: Boolean(components.length || loreScopeChanged || globalChanged), components, loreScopeChanged,
         ...(includeGlobal ? { globalChanged, eventCursor: bootstrapEventCursor } : {}) };
 }
+
+/** Notify state-view listeners after a silent adoption whose visible effects were held back. */
+export function flushHeldStateViewNotifications() { notifyStateViewsChanged(); }
 
 export function getBootstrapEventCursor() { return bootstrapEventCursor; }
 

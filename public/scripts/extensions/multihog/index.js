@@ -132,6 +132,7 @@ import {
     clearTrackerDocument,
     refreshTrackerHistory,
     onStateViewsChanged,
+    flushHeldStateViewNotifications,
 } from './src/state/sqlite-state-store.js';
 import { registerLevelUpTriggerHandler, registerLongRestHandler, resetServerGenerationProgress, updateAgentStatusIndicator } from '../../multihog/generation-progress-view.js';
 import { registerCombatRetryReloadHandler } from '../../multihog/combat-init-banner.js';
@@ -539,7 +540,15 @@ function startCommittedLifecycleFeed() {
         deferredRefresh = null;
         deferredLevelUpEvents = [];
         deferredChatId = null;
-        if (pendingRefresh) {
+        if (pendingRefresh?.adopted) {
+            flushHeldStateViewNotifications();
+            if (pendingRefresh.adopted.globalChanged) refreshSettingsView();
+            applyServerCampaignRefresh({ components: [...pendingRefresh.adopted.components], loreScopeChanged: pendingRefresh.adopted.loreScopeChanged });
+            for (const ev of pendingLevelUps) {
+                void offerCommittedLevelUps({ chatId: ev.chatId, runId: ev.generationId, variantId: ev.variantId })
+                    .catch(error => toastr.error(error.message, 'Level-Up Agent'));
+            }
+        } else if (pendingRefresh) {
             void refresh(false, pendingRefresh.loreChanged, pendingRefresh.visualChanged)
                 .then(() => {
                     for (const ev of pendingLevelUps) {
@@ -588,7 +597,21 @@ function startCommittedLifecycleFeed() {
                     deferredRefresh = {
                         loreChanged: Boolean(deferredRefresh?.loreChanged || summary.loreChanged),
                         visualChanged: Boolean(deferredRefresh?.visualChanged || summary.visualChanged),
+                        adopted: deferredRefresh?.adopted,
                     };
+                    // Smooth Streaming only hides prose and tracker text; adopt committed state now so Visuals/Map and the location background switch when generation finishes.
+                    if (!isCombatTrackerRefreshDeferred(activeChatId)) {
+                        const result = await refreshDatabaseCampaign(activeChatId, { includeGlobal: true, silent: true });
+                        if (activeChatId === getActiveDatabaseCampaignId() && result.eventCursor != null) {
+                            const adopted = deferredRefresh.adopted || { components: new Set(), loreScopeChanged: false, globalChanged: false };
+                            adopted.globalChanged = adopted.globalChanged || Boolean(result.globalChanged);
+                            for (const component of result.components) adopted.components.add(component);
+                            if (summary.visualChanged) adopted.components.add('visual');
+                            adopted.loreScopeChanged = adopted.loreScopeChanged || result.loreScopeChanged || summary.loreChanged;
+                            deferredRefresh.adopted = adopted;
+                            void refreshImmersionView().catch(() => {});
+                        }
+                    }
                 } else {
                     await refresh(false, summary.loreChanged, summary.visualChanged);
                 }
