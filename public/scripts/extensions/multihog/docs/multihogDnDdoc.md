@@ -306,7 +306,7 @@ Enemies and non-party allies can arrive during an encounter. The Narrator uses `
 
 Hover over a dotted-underlined name in Narrator prose or focus it with Tab to preview the saved Lorebook Agent or State Tracker portrait. Mara, Vell and Mara Vell all work unless a short name is shared. Turn previews off under **Portrait Settings → Where Images Appear → Preview Portraits on Hover**. Combat portraits stay beside their headings. The player's heading uses the saved player portrait, including when the character sheet uses `{{user}}`.
 
-Skill checks, attacks, damage and custom RNG results can appear as graphical badges in chat. Chat stays pinned during the final render if you were already at the bottom.
+Skill checks, attacks, damage and custom RNG results can appear as graphical badges in chat. The Narrator places each roll and damage result on its own line, separated from the surrounding prose by blank lines. Chat stays pinned during the final render if you were already at the bottom.
 
 #### Graphical status footer
 

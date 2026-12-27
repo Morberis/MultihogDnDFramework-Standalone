@@ -208,7 +208,7 @@ export function renderCustomRoll(tool, args, rollDie = secureRollDie) {
     return prefix + parts.join(' ');
 }
 
-export const customRollFormat = 'For visible rolls use *(Label: dice or method → result with any target | Outcome)*. Example: *(Hacking: 3d6 → 11 vs 14 | Success)*. Use the actual rules and outcome labels, including degrees of success. Keep each roll on one line, plain text inside, one arrow and one pipe. For raw results omit the pipe and outcome. Never reveal hidden information.';
+export const customRollFormat = 'For visible rolls use *(Label: dice or method → result with any target | Outcome)*. Example: *(Hacking: 3d6 → 11 vs 14 | Success)*. Use the actual rules and outcome labels, including degrees of success. Keep each roll on one line, plain text inside, one arrow and one pipe. Put each roll on its own line with a blank line before and after; never put narration on a roll line. For raw results omit the pipe and outcome. Never reveal hidden information.';
 
 export function customGuidance(profile) {
     const { policies, queues } = compileCustomRng(profile);
