@@ -151,6 +151,7 @@ export function buildDefaultSettings() {
         debugMode: false,
         debugBenchEta: false,
         showReplySavedBanner: false,
+        verboseLogging: false,
 
         connectionSource: "default",
 

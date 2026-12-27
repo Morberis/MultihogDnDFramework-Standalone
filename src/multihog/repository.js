@@ -3,6 +3,7 @@ import { compileCustomRng } from '../../public/scripts/multihog/custom-rng.js';
 import { keywordHits } from './lore-keywords.js';
 import { isCombatMemoActive } from '../../public/scripts/multihog/combat-state.js';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { cancelExpiredProviderAccounting, recordProviderAccounting, readProviderAccounting } from './provider-accounting-store.js';
 import { readNativeGenerationProfile } from './native-profile-capture.js';
 import { reconcileMemoActorBindings, memoHistoryValue, memoHistoryText, decodeMemoHistory, prepareMemoActorRename, validateMemoActorBindings } from './memo-actors.js';
@@ -120,6 +121,8 @@ const EVENT_LIMIT = 2_000;
 const MAX_COMPONENT_BYTES = 16 * 1024 * 1024;
 const FULL_GENERATION_RUN_LIMIT = 128;
 const FULL_GENERATION_HISTORY_BYTES = 16 * 1024 * 1024;
+const LLM_IO_LOG_RETENTION_BYTES = 16 * 1024 * 1024;
+const LLM_IO_LOG_MAX_ENTRY_BYTES = 256 * 1024;
 const GENERATION_RUN_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
 const GENERATION_MAINTENANCE_BATCH = 64;
 const MAX_UTILITY_REQUEST_BYTES = 2 * 1024 * 1024;
@@ -4161,6 +4164,93 @@ export class MultihogRepository {
                     WHERE e.checksum = b.checksum AND e.selected = 1)) AS bytes`).get().bytes),
             rebuildProfileBytes: Number(this.database.prepare('SELECT coalesce(sum(length(profile_json)), 0) AS bytes FROM multihog_rebuild_profiles').get().bytes),
             walBytes: fs.existsSync(walPath) ? fs.statSync(walPath).size : 0,
+            llmIoLogRows: Number(this.database.prepare('SELECT count(*) AS count FROM multihog_llm_io_log').get().count),
+            llmIoLogBytes: Number(this.database.prepare('SELECT coalesce(sum(raw_bytes + length(compressed_payload)), 0) AS bytes FROM multihog_llm_io_log').get().bytes),
+            llmIoLogLimitBytes: LLM_IO_LOG_RETENTION_BYTES,
         };
+    }
+
+    /** Verbose LLM I/O logging is opt-in per chat via the campaign-config component. */
+    isVerboseLoggingEnabled(chatId) {
+        const component = this.getComponent(CAMPAIGN_SCOPE, String(chatId || ''), MULTIHOG_COMPONENTS.CAMPAIGN_CONFIG);
+        return component.value.verboseLogging === true;
+    }
+
+    /**
+     * Persist one redacted LLM I/O payload. Bounded per entry and globally with
+     * oldest-first pruning, matching the evolution history retention pattern.
+     */
+    recordLlmIoLog({ chatId, runId = null, jobId = null, purpose, direction, payload, now = Date.now() }) {
+        if (direction !== 'request' && direction !== 'response') return false;
+        const id = crypto.randomUUID();
+        const raw = JSON.stringify({ version: 1, runId, jobId, purpose: String(purpose || 'generation'), direction, payload });
+        if (Buffer.byteLength(raw) > LLM_IO_LOG_MAX_ENTRY_BYTES) return false;
+        this.database.prepare(`INSERT INTO multihog_llm_io_log
+            (id, chat_id, run_id, job_id, purpose, direction, compressed_payload, checksum, raw_bytes, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(id, String(chatId), runId, jobId, String(purpose || 'generation'), direction,
+                zlib.gzipSync(raw), checksum(raw), Buffer.byteLength(raw), now);
+        this.#pruneLlmIoLog();
+        return true;
+    }
+
+    #pruneLlmIoLog() {
+        let bytes = Number(this.database.prepare(
+            'SELECT coalesce(sum(raw_bytes + length(compressed_payload)), 0) AS bytes FROM multihog_llm_io_log').get().bytes);
+        for (const row of this.database.prepare(
+            'SELECT id, raw_bytes + length(compressed_payload) AS bytes FROM multihog_llm_io_log ORDER BY created_at, rowid').all()) {
+            if (bytes <= LLM_IO_LOG_RETENTION_BYTES) break;
+            this.database.prepare('DELETE FROM multihog_llm_io_log WHERE id = ?').run(row.id);
+            bytes -= Number(row.bytes);
+        }
+    }
+
+    /** Resolve the owning chat for a generation or utility run ID. Returns null when unknown. */
+    resolveChatIdForRun(runId) {
+        const id = String(runId || '');
+        if (!id) return null;
+        const generation = this.database.prepare('SELECT chat_id FROM multihog_generation_runs WHERE id = ?').get(id);
+        if (generation) return generation.chat_id;
+        const utility = this.database.prepare('SELECT chat_id FROM multihog_utility_runs WHERE id = ?').get(id);
+        return utility?.chat_id || null;
+    }
+
+    /**
+     * Best-effort durable LLM I/O logging for one provider call. Resolves the
+     * owning chat, checks the per-chat verbose logging toggle, and persists
+     * the redacted payload when enabled. Never throws.
+     */
+    recordLlmIoLogForRequest({ request, direction, payload }) {
+        try {
+            const chatId = this.resolveChatIdForRun(request?.runId);
+            if (!chatId || !this.isVerboseLoggingEnabled(chatId)) return false;
+            return this.recordLlmIoLog({
+                chatId,
+                runId: request?.runId || null,
+                jobId: request?.jobId || null,
+                purpose: request?.purpose || 'generation',
+                direction,
+                payload,
+            });
+        } catch {
+            return false;
+        }
+    }
+
+    readLlmIoLog(chatId, { limit = 100, before = null } = {}) {
+        const rows = before == null
+            ? this.database.prepare(`SELECT id, run_id, job_id, purpose, direction, compressed_payload, checksum, raw_bytes, created_at
+                FROM multihog_llm_io_log WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(String(chatId), limit)
+            : this.database.prepare(`SELECT id, run_id, job_id, purpose, direction, compressed_payload, checksum, raw_bytes, created_at
+                FROM multihog_llm_io_log WHERE chat_id = ? AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(String(chatId), before, limit);
+        return rows.map(row => {
+            const raw = zlib.gunzipSync(row.compressed_payload).toString('utf8');
+            if (checksum(raw) !== row.checksum) {
+                throw new MultihogStateError('The verbose LLM I/O log failed its checksum.', 'LLM_IO_LOG_CORRUPT', 503);
+            }
+            const meta = { id: row.id, run_id: row.run_id, job_id: row.job_id, purpose: row.purpose,
+                direction: row.direction, raw_bytes: row.raw_bytes, created_at: row.created_at };
+            return { ...meta, payload: JSON.parse(raw) };
+        });
     }
 }

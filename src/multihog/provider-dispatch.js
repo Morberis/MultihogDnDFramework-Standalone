@@ -640,7 +640,7 @@ export function logNarratorToolResult({ runId, jobId, call, result, error, faile
     console.info(paint(terminalText(redactSecrets(`${header}\n${body}`, secrets))));
 }
 
-async function* traceProviderResponse(events, request, requestId) {
+async function* traceProviderResponse(events, request, requestId, { logProviderTraffic = true, onIoLog = null, secrets = {} } = {}) {
     let reasoning = '';
     let content = '';
     let toolCalls = '';
@@ -654,7 +654,7 @@ async function* traceProviderResponse(events, request, requestId) {
             yield event;
         }
     } finally {
-        if (finishReason || reasoning || content || toolCalls) {
+        if (logProviderTraffic && (finishReason || reasoning || content || toolCalls)) {
             console.info(formatProviderResponseTrace({
                 purpose: request.purpose,
                 requestId,
@@ -664,6 +664,16 @@ async function* traceProviderResponse(events, request, requestId) {
                 toolCalls,
                 content,
             }));
+        }
+        if (onIoLog) {
+            try {
+                onIoLog({
+                    request,
+                    direction: 'response',
+                    requestId,
+                    payload: redactSecrets({ reasoning, content, toolCalls, finishReason }, secrets),
+                });
+            } catch { /* best-effort durable logging */ }
         }
     }
 }
@@ -677,6 +687,7 @@ export function createProviderDispatcher({
     fetchImpl = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null,
     readSecret,
     logProviderTraffic = LOG_PROVIDER_REQUESTS,
+    onIoLog = null,
 } = {}) {
     const provider = {
         async* dispatch(request, requestId) {
@@ -692,6 +703,11 @@ export function createProviderDispatcher({
                 purpose: request.purpose,
             });
             request.publicRequest = { ...prepared.publicRequest, headers: publicHeaders(prepared.headers) };
+            if (onIoLog) {
+                try {
+                    onIoLog({ request, direction: 'request', requestId, payload: redactSecrets(prepared.body, secrets) });
+                } catch { /* best-effort durable logging */ }
+            }
             if (logProviderTraffic) logProviderRequest(request, prepared, secrets, requestId);
             const sink = typeof request.onAccounting === 'function' ? request.onAccounting : null;
             if (sink) await sink({ phase: 'start', requestId, footprint: measureProviderRequest(prepared.body) });
@@ -1017,7 +1033,10 @@ export function createProviderDispatcher({
         dispatch(request) {
             const requestId = crypto.randomUUID();
             const events = provider.dispatch(request, requestId);
-            return logProviderTraffic ? traceProviderResponse(events, request, requestId) : events;
+            if (logProviderTraffic || onIoLog) {
+                return traceProviderResponse(events, request, requestId, { logProviderTraffic, onIoLog, secrets: request.secrets || {} });
+            }
+            return events;
         },
     };
 }

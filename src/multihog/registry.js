@@ -49,7 +49,11 @@ export function initializeMultihogRoot(userRoot, options = {}) {
         }
         const readSecret = options.readSecret;
         const provider = options.provider ?? (directories && readSecret
-            ? createProviderDispatcher({ directories, readSecret })
+            ? createProviderDispatcher({
+                directories,
+                readSecret,
+                onIoLog: entry => repository.recordLlmIoLogForRequest(entry),
+            })
             : null);
         const coordinator = new GenerationCoordinator(repository, {
             chats,

@@ -255,6 +255,11 @@
                                     <input id="rpg_tracker_debug_bench_eta" type="checkbox" />
                                     <span>Show actual bench return times</span>
                                 </label>
+                                <label class="checkbox_label">
+                                    <input id="rpg_tracker_verbose_logging" type="checkbox" />
+                                    <span>Verbose Logging (per chat)</span>
+                                    <i class="fa-solid fa-circle-question interactable" title="Durably log all LLM prompts and responses (every agent) to the campaign database for post-audit. Bounded to 16 MB, oldest-first pruning. Off by default."></i>
+                                </label>
                                 <div class="rt-settings-action-row">
                                     <small>Inspect retained Narrator prompts and replies.</small>
                                     <button id="rpg_tracker_debug_button" type="button" class="menu_button rt-settings-action-button"><i class="fa-solid fa-bug" aria-hidden="true"></i> Multihog Context Debugger</button>
