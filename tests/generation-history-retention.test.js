@@ -39,7 +39,7 @@ describe('bounded terminal generation history', () => {
         fs.rmSync(paths.root, { recursive: true, force: true });
     });
 
-    function insertRun(id, { status = 'finalized', updatedAt = Date.now(), payload = 'x'.repeat(4096) } = {}) {
+    function insertRun(id, { status = 'finalized', updatedAt = Date.now(), payload = 'x'.repeat(4096), kind = 'narrator' } = {}) {
         chats.database.prepare(`INSERT INTO multihog_generation_runs(
             id, chat_id, status, profile_snapshot_json, prompt_snapshot_json,
             input_revisions_json, mutation_id, created_at, updated_at
@@ -50,8 +50,8 @@ describe('bounded terminal generation history', () => {
             chats.database.prepare(`INSERT INTO multihog_generation_jobs(
                 id, run_id, chat_id, kind, required, status, output_json,
                 attempt_count, created_at, updated_at
-            ) VALUES (?, ?, ?, 'narrator', 1, 'succeeded', ?, 1, ?, ?)`).run(
-                `job:${id}`, id, chat.chatId, JSON.stringify({ response: payload }), updatedAt, updatedAt);
+            ) VALUES (?, ?, ?, ?, 1, 'succeeded', ?, 1, ?, ?)`).run(
+                `job:${id}`, id, chat.chatId, kind, JSON.stringify({ response: payload }), updatedAt, updatedAt);
         }
     }
 
@@ -76,6 +76,22 @@ describe('bounded terminal generation history', () => {
         expect(multihog.getGenerationRun('run-active').status).toBe('aborted');
         expect(chats.database.prepare(`SELECT count(*) AS count FROM multihog_generation_runs
             WHERE prompt_snapshot_json = '{}' AND id LIKE 'run-%'`).get().count).toBe(4);
+    });
+
+    test('preserves map-evolution job outputs during compaction', () => {
+        const now = Date.now();
+        for (let index = 0; index < 131; index++) {
+            insertRun(`evo-${index}`, { updatedAt: now - 100_000 + index, kind: 'map-evolution',
+                payload: `Evolved site ${index}` });
+        }
+        insertRun('run-active', { status: 'queued', updatedAt: now });
+        multihog.abortGeneration('run-active');
+        const oldest = multihog.getGenerationRun('evo-0');
+        expect(oldest.promptSnapshot).toEqual({});
+        expect(oldest.jobs[0].output).not.toBeNull();
+        expect(oldest.jobs[0].output.response).toBe('Evolved site 0');
+        const newest = multihog.getGenerationRun('evo-130');
+        expect(newest.jobs[0].output.response).toBe('Evolved site 130');
     });
 
     test('compacts large terminal snapshots before the run-count threshold', () => {

@@ -2167,7 +2167,8 @@ export class MultihogRepository {
             error_json = NULL WHERE id = ?`);
         const compactJobs = this.database.prepare(`UPDATE multihog_generation_jobs SET
             dependencies_json = '[]', input_revisions_json = '{}', payload_json = '{}',
-            output_json = NULL, error_json = NULL WHERE run_id = ?`);
+            output_json = CASE WHEN kind = 'map-evolution' THEN output_json ELSE NULL END,
+            error_json = NULL WHERE run_id = ?`);
         for (const row of compactable) {
             compactRun.run(row.id);
             compactJobs.run(row.id);
