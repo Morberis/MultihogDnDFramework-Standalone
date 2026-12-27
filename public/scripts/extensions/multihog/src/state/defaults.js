@@ -1313,7 +1313,7 @@ Include the entity name/title itself (without timestamps like "[Day 1]") as a ke
 
         mapEvolutionEnabled: true,
 
-        mapEvolutionIntervalHours: 8,
+        mapEvolutionIntervalHours: 5,
 
         mapEvolutionOnSiteIntervalHours: 1,
 
