@@ -1858,7 +1858,7 @@ async function callModelWithTools(messages, tools, opts) {
         : [];
     const providerContinuity = Array.isArray(message.reasoning_details) && message.reasoning_details.length
         ? { reasoningDetails: message.reasoning_details }
-        : undefined;
+        : !openRouter && message.reasoning_content ? { reasoningText: message.reasoning_content } : undefined;
     return {
         content: typeof message.content === 'string' ? message.content : '',
         reasoning: extractMessageReasoning(message),
@@ -2092,6 +2092,7 @@ function seedLiveWorld(lore, chatId, seed) {
         distance: r.distance,
         unit: r.unit || 'km',
         known: Boolean(r.known),
+        ...(r.bends ? { bends: r.bends } : {}),
         ...(r.learned ? { learned: r.learned } : {}),
     }));
     const scopeState = seed.activateSeed
@@ -2475,7 +2476,7 @@ async function runRelayCase(testCase, opts) {
                 carrier: { entity_id: crypto.randomUUID(), name: 'mounted lancers', count: 8 },
                 fromSiteId: road.to, toSiteId: road.from, routeId: road.id, distanceKm: road.distance,
                 purpose: 'Deliver the forged warrant to Indigo.', travelMinutes: 150,
-            }, { departedAtMinutes: 390, arrivesAtMinutes: 540, routeName: road.name });
+            }, { departedAtMinutes: testCase.riderDeparture ?? 390, arrivesAtMinutes: (testCase.riderDeparture ?? 390) + 150, routeName: road.name });
             state.commitComponent({
                 scope: 'campaign', scopeId: chat.chatId, component: 'map', mutationId: 'travel-riders',
                 expectedRevision: state.getComponent('campaign', chat.chatId, 'map').revision,
@@ -2532,6 +2533,7 @@ async function runRelayCase(testCase, opts) {
             let dryRunCapture = null;
             let narratorRounds = 0;
             const narratorCalls = [];
+            const rejectedNarrations = [];
             let sceneDelivered = false;
             let evictionTelemetry = null;
             let narratorFinish;
@@ -2570,6 +2572,10 @@ async function runRelayCase(testCase, opts) {
                         maxTokens, includeCot, openRouterProvider, usageTracker,
                     });
                     narratorCalls.push(...resp.toolCalls.map(tc => ({ name: tc.name, arguments: tc.arguments })));
+                    if (testCase.travel && !req.tools?.length && /<tool_call\b|<function=travel\b/i.test(resp.content)) {
+                        rejectedNarrations.push(resp.content);
+                        console.warn('Travel narration rejected: repeated tool markup after movement', resp.content);
+                    }
                     narratorFinish = resp.finishReason;
                     narratorTokens = resp.completionTokens;
                     if (resp.reasoning) {
@@ -2700,10 +2706,11 @@ async function runRelayCase(testCase, opts) {
                 rawProse,
                 narratorCheck,
                 attempts: attempt,
-                firstShotOk: succeeded && attempt === 1,
+                firstShotOk: succeeded && attempt === 1 && !rejectedNarrations.length,
                 succeeded,
                 toolRounds: totalRounds,
-                ...(testCase.travel ? { narratorCalls, travel: state.getComponent('campaign', chat.chatId, 'tracker').value.partyTravel } : {}),
+                ...(testCase.travel ? { narratorCalls, rejectedNarrations, travel: state.getComponent('campaign', chat.chatId, 'tracker').value.partyTravel,
+                    travelScene: state.getGenerationRun(narratorJob.runId).promptSnapshot.spatialScene?.travel } : {}),
                 lookupCalls,
                 attemptErrors,
                 attemptCalls,
@@ -2751,15 +2758,16 @@ async function runRelayCase(testCase, opts) {
         const anyNarratorDist = turnLogs.some(tl => tl.narratorCheck.hasDistanceOrTravelTime);
         const anyNarratorDir = turnLogs.some(tl => tl.narratorCheck.hasBearingOrDirection);
         const allLaSucceeded = turnLogs.every(tl => tl.succeeded);
-        const allFirstShot = turnLogs.every(tl => tl.firstShotOk);
+        const allFirstShot = turnLogs.every(tl => tl.attempts === 1);
+        if (turnLogs.some(t => t.rejectedNarrations?.length)) verdicts.add('NARRATION_RETRY_RECOVERED');
 
         if (anyNarratorFooterMissing) {
             verdicts.add('NARRATOR_LEAK_OR_FOOTER');
-            warnings.push('Narrator omitted (Location: ...) footer on at least one turn.');
+            (testCase.travel ? issues : warnings).push('Narrator omitted (Location: ...) footer on at least one turn.');
         }
         if (allNarratorLeaks.length) {
             verdicts.add('NARRATOR_LEAK_OR_FOOTER');
-            warnings.push(`Narrator leaked tier/ID token(s): ${allNarratorLeaks.join(', ')}`);
+            (testCase.travel ? issues : warnings).push(`Narrator leaked tier/ID token(s): ${allNarratorLeaks.join(', ')}`);
         }
         if (!allLaSucceeded) {
             verdicts.add('LA_INVARIANT_OR_VALIDATOR_FAIL');
@@ -2838,6 +2846,10 @@ async function runRelayCase(testCase, opts) {
             issues.push('Expected only survey reads and one travel call per movement turn.');
             verdicts.add('TRAVEL_TOOL_SEQUENCE');
         }
+        if (testCase.travel && turnLogs.some(t => t.addedLocs.length || t.addedRoutes.length)) {
+            issues.push('Unexpected geography created during a mapped journey.');
+            verdicts.add('UNEXPECTED_GEOGRAPHY');
+        }
         if (typeof testCase.evaluateRelay === 'function') {
             const custom = testCase.evaluateRelay({ rows, entriesById, world, seedIds, turnLogs, allRoutes, labelById });
             issues.push(...(custom.issues || []));
@@ -2850,6 +2862,7 @@ async function runRelayCase(testCase, opts) {
         if (testCase.travel) for (const t of turnLogs) {
             reportLines.push('  Narrator rounds=' + t.narratorRounds + ' calls=' + JSON.stringify(t.narratorCalls));
             reportLines.push('  Travel: ' + JSON.stringify(t.travel));
+            reportLines.push('  Travel context: ' + JSON.stringify(t.travelScene));
         }
         if (testCase.roundTrip || testCase.evictHistoryBeforeLeg) {
             for (const t of turnLogs) {

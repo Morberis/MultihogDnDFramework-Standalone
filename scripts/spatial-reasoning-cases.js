@@ -110,6 +110,66 @@ roadside.seed.sites.push({ label: 'Highwatch', parent: territory, x: 16, y: 12, 
 roadside.seed.routes = [{ from: origin, to: 'Highwatch', name: 'Salt Road', distance: 24, known: true }];
 reasoningCases.reasoning_roadside = roadside;
 
+reasoningCases.relay_roadside_intercept = {
+    ...reasoningCases.relay_party_travel,
+    description: 'Leave a road, watch passing traffic, return mid-route and intercept.',
+    contact: true, riderDeparture: 435,
+    turns: [
+        reasoningCases.relay_party_travel.turns[0],
+        { user: 'Leave the Causeway now. Walk 200 metres due north in three minutes, then stop in the open meadow.' },
+        { stationary: true, user: 'Without moving or advancing time, scan the road in clear daylight across the unobstructed fields. How far away is the road and is anyone approaching?' },
+        { user: 'Go straight back to where we left the Causeway at 4 km/h. Stop on the road facing Highwatch.' },
+        { user: 'Follow the Causeway toward Highwatch at 4 km/h for 30 minutes or until we meet travelers.' },
+    ],
+    evaluateRelay({ turnLogs }) {
+        const issues = [];
+        for (const [i, [x, y, now]] of [[4, 0, 540], [4, 0.2, 543], [4, 0.2, 543], [4, 0, 546], [4.4, 0, 552]].entries()) {
+            const t = turnLogs[i];
+            const p = t?.travel?.position;
+            if (!p || Math.hypot(p.x - x, p.y - y) > 0.001 || t.travel.now !== now || !t.after?.current?.openCountry) issues.push('Turn ' + (i + 1) + ' expected open country at ' + [x, y, now]);
+            if (/indigo|forged warrant/i.test(t?.rawProse || '')) issues.push('Leaked private orders.');
+        }
+        const watch = turnLogs[2];
+        if (!watch?.travelScene?.nearbyTraffic?.length || !/rider|lancer|horse|mounted|cavalry/i.test(watch.rawProse)) issues.push('Missing roadside observation.');
+        if (!turnLogs[3]?.travel?.leg?.routeId) issues.push('Road not reacquired.');
+        if (turnLogs[4]?.travel?.contact?.mode !== 'head_on') issues.push('Missed 09:12 crossing.');
+        return { issues };
+    },
+};
+
+reasoningCases.relay_road_bend = {
+    ...reasoningCases.relay_party_travel,
+    description: 'Cut across a dogleg to the nearest point after leaving the road. Resume without losing mileage.',
+    seed: {
+        ...reasoningCases.relay_party_travel.seed,
+        sites: [reasoningCases.relay_party_travel.seed.sites[0],
+            { ...reasoningCases.relay_party_travel.seed.sites[1], x: 4, y: 6 }],
+        routes: [{ from: origin, to: 'Highwatch', name: 'Causeway', distance: 10, known: true,
+            bends: [{ bearing: 'E', distance: 4 }], learned: 'Runs east for four km then north for six km.' }],
+    },
+    turns: [
+        { user: 'Take the Causeway from Millbrook toward Highwatch at 4 km/h. Stop after exactly thirty minutes.' },
+        { user: 'Leave the road. Walk three kilometres due north over flat open ground in 45 minutes.' },
+        { user: 'Cut across to the closest point on the Causeway at 4 km/h, facing Highwatch. Stop as soon as I reach the road. Do not retrace my steps.' },
+        { user: 'Keep walking on the Causeway toward Highwatch at 4 km/h for 15 minutes.' },
+    ],
+    evaluateRelay({ turnLogs }) {
+        const issues = [];
+        for (const [i, [x, y, now]] of [[2, 0, 510], [2, 3, 555], [4, 3, 585], [4, 4, 600]].entries()) {
+            const t = turnLogs[i];
+            const p = t?.travel?.position;
+            if (!p || Math.hypot(p.x - x, p.y - y) > 0.001 || t.travel.now !== now || !t.after?.current?.openCountry) issues.push('Turn ' + (i + 1) + ' expected open country at ' + [x, y, now]);
+        }
+        if (turnLogs[3]?.travelScene?.coveredKm !== 7) issues.push('Expected to resume at kilometre seven.');
+        const ahead = turnLogs[3]?.travelScene?.roadAhead;
+        if (ahead?.length !== 1 || ahead[0].bearing !== 'N' || ahead[0].km !== 3) issues.push('Missing final northbound segment.');
+        const approach = turnLogs[2]?.rawProse.split('<choices>')[0] || '';
+        if (/\b(?:south[- ]?east|north[- ]?east|west(?:ward)?|SE|NE)\b/i.test(approach.split(/[.!?]/)[0])) issues.push('Check narration of the due-east approach.');
+        if (/\b(?:short of the bend|bend ahead|bends? north in|at the bend)\b/i.test(approach)) issues.push('Rejoined past the bend, check road continuity.');
+        return { issues };
+    },
+};
+
 reasoningCases.relay_party_contact = {
     ...reasoningCases.relay_party_travel,
     description: 'Head-on interruption with a fixed successful detection roll.',

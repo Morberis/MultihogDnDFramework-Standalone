@@ -4,7 +4,7 @@ import { reasoningCases } from '../scripts/spatial-reasoning-cases.js';
 import { expect, test } from '@jest/globals';
 import { advanceTravel, pinTravelSite, survey, travelSummary } from '../src/multihog/party-travel.js';
 import { projectPartyMarker } from '../src/multihog/world-map.js';
-import { markerLayout, routeCurvePoints } from '../public/scripts/multihog/world-chart.js';
+import { markerLayout, chartRoad } from '../public/scripts/multihog/world-chart.js';
 import { replaceTravelClock } from '../src/multihog/tracker-status-duration.js';
 import { previewPosition } from '../src/lorebooks/spatial-world.js';
 
@@ -92,13 +92,37 @@ test('head-on contact interrupts the leg once without exposing private state', (
     expect(next.contact).toBeUndefined();
 });
 
-test('party follows the selected curved road even when endpoints sort in reverse order', () => {
+test('party follows the selected road through a mapped bend', () => {
     const a = { x: 100, y: 200 }, b = { x: 500, y: 200 };
-    const curve = routeCurvePoints(a, b, { from: 'z', to: 'a', index: 1, total: 2 });
+    const curve = chartRoad(a, b, [{ x: 300, y: 145 }]);
     expect(curve.pointAt(0)).toEqual(a);
     expect(curve.pointAt(1)).toEqual(b);
     expect(curve.pointAt(0.5)).toEqual({ x: curve.mx, y: curve.my });
     expect(curve.my).not.toBe(a.y);
+});
+
+test('a dogleg shortcut resumes at the nearest milepost with correct onward directions in both senses', () => {
+    const road = { ...ctx.routes[0], b: { x: 4, y: 6 }, waypoints: [{ x: 4, y: 0 }], distance: 10 };
+    const base = { ...ctx, routes: [road] };
+    const first = advanceTravel(base, { ...start, advance_minutes: 30 });
+    const onRoad = { ...base, ...first, siteId: undefined };
+    expect(travelSummary(onRoad).roadAhead).toEqual([{ bearing: 'E', km: 2 }, { bearing: 'N', km: 6 }]);
+    const off = { ...onRoad, ...advanceTravel(onRoad, { advance_minutes: 45, bearing: 'N', distance_km: 3 }) };
+    const join = { ...start, rejoin: 'nearest', advance_minutes: 45 };
+    const back = advanceTravel(off, join);
+    expect(back).toMatchObject({ elapsed: 30, location: '[OPEN]', position: { x: 4, y: 3 } });
+    const state = { ...off, ...back };
+    expect(travelSummary(state)).toMatchObject({ coveredKm: 7, roadAhead: [{ bearing: 'N', km: 3 }] });
+    expect(travelSummary(state).bendsKmFromOrigin).toEqual([4]);
+    const snapshot = structuredClone(state);
+    const continued = advanceTravel(state, { ...start, advance_minutes: 15 });
+    expect(state).toEqual(snapshot);
+    expect(continued.position.y).toBeCloseTo(4);
+    const reverse = advanceTravel(off, { ...join, toward: 'Ford' });
+    expect(travelSummary({ ...off, ...reverse }).bendsKmFromOrigin).toEqual([6]);
+    expect(travelSummary({ ...off, ...reverse }).roadAhead).toEqual([{ bearing: 'S', km: 3 }, { bearing: 'W', km: 4 }]);
+    const passing = travelSummary(off, [{ ...npc, departedAtMinutes: 545, arrivesAtMinutes: 645 }]);
+    expect(passing.nearbyTraffic[0]).toMatchObject({ closestKm: 2, closestInMinutes: 20 });
 });
 
 test('overtaking, missed contacts and unrelated routes', () => {
@@ -133,6 +157,58 @@ test('off-road displacement is per leg, independent of old road ETA; bounds fail
     expect(() => advanceTravel(ctx, { bearing: 'NE', distance_km: 26, advance_minutes: 30 })).toThrow(/territory/);
     expect(() => advanceTravel(ctx, { ...start, route: 'Hidden' })).toThrow(/known/);
     expect(() => advanceTravel(ctx, { ...start, advance_minutes: -2 })).toThrow();
+});
+
+test('road exit survives multiple legs and a partial approach, with time charged before continuing', () => {
+    const first = advanceTravel(ctx, { ...start, advance_minutes: 60 });
+    const north = advanceTravel(resume(first), { bearing: 'N', distance_km: 3, advance_minutes: 45 });
+    const east = advanceTravel(resume(north), { bearing: 'E', distance_km: 4, advance_minutes: 60 });
+    expect(travelSummary(resume(east)).roadAccess[0]).toMatchObject({
+        road: 'Road', directKm: 3, alongKm: 9, departure: { directKm: 5, alongKm: 4, headingTo: 'Keep' },
+    });
+    const back = { route: 'Road', speed_kmh: 5, advance_minutes: 30, rejoin: 'departure' };
+    const partial = advanceTravel(resume(east), back);
+    expect(partial.leg.join.routeId).toBe('r');
+    expect(partial.position.x).toBeCloseTo(5.2);
+    const joined = advanceTravel(resume(partial), { advance_minutes: 60 });
+    expect(joined).toMatchObject({ location: '[OPEN]', elapsed: 30, leg: { routeId: 'r', progress: 0.2, remaining: 192 } });
+    expect(joined.position.x).toBeCloseTo(3.2);
+    expect(joined.departure).toBeUndefined();
+    const next = advanceTravel(resume(joined), { advance_minutes: 12 });
+    expect(next.position.x).toBeCloseTo(4);
+    const nearest = advanceTravel(resume(east), { ...back, rejoin: 'nearest', toward: 'Ford', advance_minutes: 45 });
+    expect(nearest.elapsed).toBe(36);
+    expect(nearest.position.x).toBeCloseTo(7.2);
+    expect(nearest.leg.forward).toBe(false);
+    expect(() => advanceTravel(resume(east), { ...start, toward: 'Keep' })).toThrow(/rejoin/);
+    expect(() => advanceTravel({ ...resume(partial), routes: [] }, { advance_minutes: 60 })).toThrow(/changed/);
+    expect(() => advanceTravel(resume(east), { ...back, rejoin: 'invalid' })).toThrow(/rejoin/);
+});
+
+test('a different road requires explicit direction, and a compass return can resume at the exact exit', () => {
+    const first = advanceTravel(ctx, { ...start, advance_minutes: 60 });
+    const off = advanceTravel(resume(first), { bearing: 'N', distance_km: 2, advance_minutes: 30 });
+    const state = resume(off);
+    state.routes = [...state.routes, { ...ctx.routes[0], id: 's', name: 'South', a: { x: 0, y: 1 }, b: { x: 16, y: 1 } }];
+    const step = { route: 'South', rejoin: 'nearest', speed_kmh: 4, advance_minutes: 15 };
+    expect(() => advanceTravel(state, step)).toThrow(/endpoint/);
+    expect(() => advanceTravel(state, { ...step, rejoin: 'departure', toward: 'Keep' })).toThrow(/known/);
+    expect(advanceTravel(state, { ...step, toward: 'Keep' }).leg.routeId).toBe('s');
+    const back = advanceTravel(state, { bearing: 'S', distance_km: 2, advance_minutes: 30 });
+    const continued = advanceTravel(resume(back), { ...start, advance_minutes: 15 });
+    expect(continued.position.x).toBeCloseTo(4);
+});
+
+test('off-road traffic reports only current carriers and future closest approach without forcing detection', () => {
+    const off = { ...ctx, siteId: undefined, position: { x: 8, y: 0.2 }, now: 570 };
+    const summary = travelSummary(off, [npc, { ...npc, id: 'other', routeId: 'hidden' },
+        { ...npc, id: 'early', departedAtMinutes: 571 }, { ...npc, id: 'late', arrivesAtMinutes: 570 },
+        { ...npc, id: 'dead', status: 'destroyed' }, { ...npc, id: 'portal', connectionKind: 'gateway' }]);
+    expect(summary.nearbyTraffic).toEqual([{ road: 'Road', group: '8 riders', bearing: 'ESE',
+        directKm: 0.825, headingTo: 'Ford', closestInMinutes: 10, closestKm: 0.2 }]);
+    expect(JSON.stringify(summary)).not.toMatch(/cargo|orders|entityId|journeyId|"x"|"y"/);
+    expect(travelSummary({ ...off, now: 590 }, [npc]).nearbyTraffic[0].closestInMinutes).toBe(0);
+    expect(advanceTravel(off, { bearing: 'E', distance_km: 1, advance_minutes: 20 }, [npc], false, () => 1).contact).toBeUndefined();
 });
 
 test('new T2 at the current footer gets the exact party point, other claims are untouched', () => {

@@ -5,7 +5,8 @@ import { applyGeography, emptyWorld, hiddenLocationIds, isWorldInitialized, near
 import { agentGeography, neighborhood, resolvePartyPlacement, spatialScene } from '../src/multihog/spatial-context.js';
 import { normalizeLocationTier } from '../src/lorebooks/location-tree.js';
 import { prepareWorldChanges, worldRequest } from '../src/multihog/world-map.js';
-import { markerLayout, routeCurvePoints } from '../public/scripts/multihog/world-chart.js';
+import { travelContext, travelSummary } from '../src/multihog/party-travel.js';
+import { markerLayout, chartRoad } from '../public/scripts/multihog/world-chart.js';
 import { AppStateRepository } from '../src/app-state/repository.js';
 import { ChatStateRepository } from '../src/chat-state/repository.js';
 import { LorebookRepository } from '../src/lorebooks/repository.js';
@@ -383,27 +384,34 @@ describe('world map deletion', () => {
     });
 });
 
-test('parallel routes between the same T2 sites bend symmetrically to opposite sides even when stored in reverse', () => {
-    const a = { x: 200, y: 100 };
-    const b = { x: 200, y: 240 };
-    const midX = 200;
-
-    // 2 parallel routes, with the second stored in reverse (B -> A): midpoints must sit cleanly on opposite sides.
-    const r1 = routeCurvePoints(a, b, { from: 'LOC:1', to: 'LOC:2', index: 0, total: 2, name: 'High Road' });
-    const r2 = routeCurvePoints(b, a, { from: 'LOC:2', to: 'LOC:1', index: 1, total: 2, name: 'Low Trail' });
-    expect(r1.fanOffset).toBeLessThan(0);
-    expect(r2.fanOffset).toBeGreaterThan(0);
-    expect(Math.sign(r1.mx - midX)).toBe(-Math.sign(r2.mx - midX));
-    expect(Math.abs(r1.mx - r2.mx)).toBeGreaterThan(40);
-
-    // 3 parallel routes: symmetrically fanned left, center, and right.
-    const t0 = routeCurvePoints(a, b, { from: 'LOC:1', to: 'LOC:2', index: 0, total: 3, name: 'West Cut' });
-    const t1 = routeCurvePoints(a, b, { from: 'LOC:1', to: 'LOC:2', index: 1, total: 3, name: 'Center Ford' });
-    const t2 = routeCurvePoints(a, b, { from: 'LOC:1', to: 'LOC:2', index: 2, total: 3, name: 'East Ridge' });
-    expect(Math.abs(t0.mx - midX)).toBeGreaterThan(25);
-    expect(Math.abs(t1.mx - midX)).toBeLessThan(5);
-    expect(Math.abs(t2.mx - midX)).toBeGreaterThan(25);
-    expect(Math.sign(t0.mx - midX)).toBe(-Math.sign(t2.mx - midX));
+test('parallel roads follow their own mapped bends in both directions and survive knowledge updates', () => {
+    const rows = locations.slice(0, 3);
+    const bends = [{ bearing: 'E', distance: 4 }];
+    const via = applyGeography(emptyWorld(), {
+        territories: [{ id: 'LOC:1', radius: 15 }],
+        sites: [{ id: 'LOC:2', placement: { relativeTo: 'LOC:1' }, state: 'visited' },
+            { id: 'LOC:3', placement: { relativeTo: 'LOC:2', legs: [...bends, { bearing: 'N', distance: 6 }] }, state: 'visited' }],
+        routes: [
+            { from: 'LOC:2', to: 'LOC:3', name: 'East fork', distance: 10, known: true, bends },
+            { from: 'LOC:3', to: 'LOC:2', name: 'West fork', distance: 10, known: true, bends: [{ bearing: 'W', distance: 4 }] },
+        ],
+    }, rows);
+    const [east, west] = via.routes;
+    const updated = applyGeography(via, { routes: [{ id: east.id, learned: 'East first' }] }, rows);
+    expect(updated.routes[0].bends).toEqual(bends);
+    const view = projectWorld(updated, rows);
+    const layout = markerLayout(view.sites, '', view.territories, null, view.routes);
+    const [right, left] = view.routes.map(r => chartRoad(layout.points.get(r.from), layout.points.get(r.to), r.waypoints.map(layout.project)));
+    expect(right.mx).toBeGreaterThan(left.mx);
+    expect(right.my).toBeGreaterThan(left.my);
+    const fromEast = previewPosition(updated, { relativeTo: east.from, routeId: east.id, distance: 7 });
+    expect(fromEast).toMatchObject({ x: 4, y: expect.closeTo(3) });
+    expect(previewPosition(updated, { relativeTo: east.to, routeId: east.id, distance: 3 })).toEqual(fromEast);
+    expect(right.pointAt(0.7)).toMatchObject({ x: expect.closeTo(layout.project(fromEast).x), y: expect.closeTo(layout.project(fromEast).y) });
+    expect(previewPosition(updated, { relativeTo: west.from, routeId: west.id, distance: 7 }).x).toBeCloseTo(0);
+    expect(() => applyGeography(via, { routes: [{ id: east.id, bends: [] }] }, rows)).toThrow(/Preserve/);
+    expect(() => applyGeography(via, { routes: [{ id: east.id, distance: 8 }] }, rows, rows, true)).toThrow(/shorter/);
+    expect(() => applyGeography(via, { routes: [{ id: east.id, distance: 100, bends: [{ bearing: 'W', distance: 20 }] }] }, rows, rows, true)).toThrow(/outside/);
 });
 
 test('validateWorld rejects [OPEN] as a location label and spatialScene surfaces T1 open-country context and roads', () => {
@@ -583,6 +591,20 @@ test('spatialScene surfaces known routes to known-only sites, resolves occupied 
         expect(inOpen.current.openCountry).toBe(true);
         expect(inOpen.sitesInTerritoryKm).toEqual([['Karrow Ford', 'N', 0]]);
         expect(inOpen.roads).toEqual([['Cutter\'s Run', 'Karrow Ford', 'Nine Watchtowers', 14, 'Cairn at the fork']]);
+
+        const fix = { scopeId, territoryId: seeded.created[0].id, position: { x: 0.2, y: 6 } };
+        const readTravel = partyTravel => travelContext(app.database, scopeId, spatial,
+            [{ is_user: false, mes: '(Location: Karrow Vale, [OPEN])' }],
+            { currentMemo: '[TIME]\nDay 1, 09:00\n[/TIME]', partyTravel });
+        expect(readTravel({ ...fix, scopeId: 'other' })).toBeNull();
+        expect(readTravel(fix).routes).toEqual([]);
+        const departure = { routeId: spatial.routes[0].id, progress: 0.5, forward: true, position: { x: 0, y: 6 } };
+        const access = travelSummary(readTravel({ ...fix, departure }));
+        expect(access.roadAccess).toEqual([expect.objectContaining({ road: 'Cutter\'s Run', directKm: 0.2, alongKm: 7 })]);
+        expect(JSON.stringify(access)).not.toMatch(/Smugglers|Hidden Crypt|Crypt Road|"x"|"y"/);
+        const moved = readTravel({ ...fix, leg: { routeId: departure.routeId, progress: 0.5, forward: true } });
+        expect(moved.leg).toBeNull();
+        expect(moved.position).toEqual(fix.position);
 
         // projectWorld keeps map markers/links strictly gated for known-only endpoints.
         const playerView = projectWorld(spatial, rows, false);

@@ -256,7 +256,8 @@ export function spatialTools(tools, importing) {
     if (!importing) props.routes = { type: 'array',
         description: 'Top-level array (not inside record) of routes between two T2 sites.',
         items: { type: 'object', additionalProperties: false,
-            properties: { id: string, from: locRef, to: locRef, name: string, ...distance, known: { type: 'boolean' }, learned: learnedString } } };
+            properties: { id: string, from: locRef, to: locRef, name: string, ...distance, known: { type: 'boolean' }, learned: learnedString,
+                bends: { ...placement.properties.legs, description: 'Optional established bends on a new road. Each displacement starts at from or the previous bend. The final segment to the endpoint is automatic. Total route distance must cover all segments.' } } } };
     tools.push({ type: 'function', function: { name: 'neighborhood', description: 'Inspect by id or preview a relative placement before committing. Add target to measure the direct bearing and distance from there to any placed site or region center.',
         parameters: { type: 'object', properties: { id: string, placement, target: string }, additionalProperties: false } } });
 }

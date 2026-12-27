@@ -154,7 +154,7 @@ describe('Slice 1 cross-map transit (Stronghold <-> Village)', () => {
         fs.rmSync(root, { recursive: true, force: true });
     });
 
-    test('travel commits one leg with the clock, survives reopen and never offers a hidden route', async () => {
+    test.each([false, true])('travel commits once, survives reopen and hides unknown roads (echoed tool markup: %s)', async echo => {
         const scope = chat.chatId;
         chat = chats.createChat({
             kind: 'character', ownerKey: 'fixture', name: 'Walk', mutationId: 'walk-chat',
@@ -182,6 +182,8 @@ describe('Slice 1 cross-map transit (Stronghold <-> Village)', () => {
                 if (requests.length === 1) {
                     yield { type: 'tool_call', id: 'step', name: 'travel',
                         arguments: JSON.stringify({ bearing: 'E', distance_km: 4, advance_minutes: 60 }) };
+                } else if (echo && requests.length === 2) {
+                    yield { type: 'delta', text: '<tool_call> <function=travel> <parameter=advance_minutes>60</parameter> </function> </tool_call>' };
                 } else {
                     yield { type: 'delta', text: 'You reach a stream. (Location: Cindermouth March, [OPEN])' };
                 }
@@ -192,7 +194,12 @@ describe('Slice 1 cross-map transit (Stronghold <-> Village)', () => {
         open();
         expect(requests[0].tools.some(t => t.function.name === 'travel')).toBe(true);
         expect(requests[1].tools).toEqual([]);
-        expect(JSON.parse(requests[1].messages.at(-1).content)).toMatchObject({ moved: true, elapsedMinutes: 60 });
+        expect(requests).toHaveLength(echo ? 3 : 2);
+        expect(requests.at(-1).tools).toEqual([]);
+        expect(requests.at(-1).messages.filter(m => m.role === 'tool')).toHaveLength(1);
+        expect(chats.getChat(chat.chatId).messages.at(-1).mes).toBe('You reach a stream. (Location: Cindermouth March, [OPEN])');
+        expect(JSON.parse(requests[1].messages.findLast(m => m.role === 'tool').content)).toMatchObject({ moved: true, elapsedMinutes: 60 });
+        expect(requests[1].messages.at(-1)).toMatchObject({ role: 'system', content: expect.stringContaining('Movement is complete') });
         const tracker = state.getComponent('campaign', chat.chatId, 'tracker').value;
         expect(tracker.currentMemo).toContain('Current Time: Day 1, 09:00');
         expect(tracker.partyTravel.position.x).toBeCloseTo(4);

@@ -1,5 +1,6 @@
 import { validLocationTier } from './location-tree.js';
 import { randomUUID } from 'node:crypto';
+import { roadGeometry } from '../../public/scripts/multihog/road-geometry.js';
 
 export function emptyWorld() {
     return { worldId: randomUUID(), initialized: false, territories: {}, sites: {}, routes: [] };
@@ -58,7 +59,9 @@ export function previewPosition(world, placement) {
             'Use either fraction or a distance along the route.');
         const fraction = placement.fraction === undefined ? kilometers(placement) / route.distance : placement.fraction;
         check(Number.isFinite(fraction) && fraction >= 0 && fraction <= 1, 'Position must lie along the route.');
-        return interpolatePosition(anchor, other, fraction);
+        const forward = route.from === id;
+        return roadGeometry(forward ? anchor : other, forward ? other : anchor,
+            routeWaypoints(world, route)).pointAt(forward ? fraction : 1 - fraction);
     }
     if (placement.legs !== undefined) {
         check(Array.isArray(placement.legs) && placement.legs.length > 0 && placement.legs.length <= 16
@@ -68,6 +71,14 @@ export function previewPosition(world, placement) {
     }
     if (placement.distance === undefined && placement.bearing === undefined) return { x: anchor.x, y: anchor.y };
     return offsetPoint(anchor, placement);
+}
+
+export function routeWaypoints(world, route) {
+    let point = world.sites[route.from];
+    return (route.bends || []).map(bend => {
+        point = offsetPoint(point, bend);
+        return point;
+    });
 }
 
 export function interpolatePosition(a, b, fraction) {
@@ -186,7 +197,18 @@ export function validateWorld(world, locations, before = [], transfers = []) {
     for (const route of world.routes) {
         const a = world.sites[route.from], b = world.sites[route.to];
         check(a && b && route.from !== route.to, 'Route needs two different placed sites.');
-        check(route.distance + 0.005 >= relativePosition(a, b).distance, 'Route shorter than direct distance: ' + route.name);
+        const bends = routeWaypoints(world, route);
+        const path = roadGeometry(a, b, bends);
+        check(route.distance + 0.005 >= path.length, 'Route shorter than mapped distance: ' + route.name);
+        if (bends.length) {
+            const endAreas = new Set(ancestry(rows, route.to).map(row => row.id));
+            for (const area of ancestry(rows, route.from).slice(1)) {
+                if (!endAreas.has(area.id)) continue;
+                const circle = territories[area.id];
+                check(bends.every(point => relativePosition(circle, point).distance <= circle.radius + 1e-9),
+                    'Road bend outside ' + area.label);
+            }
+        }
     }
 }
 
@@ -313,8 +335,16 @@ export function applyGeography(previous, changes, locations, before = [], manual
             && (!oldFromArea || fromAreaId === oldFromArea)
             && (!oldToArea || toAreaId === oldToArea)
         ), 'Preserve established routes.');
+        const bends = change.bends === undefined ? old?.bends : change.bends;
+        if (bends !== undefined) {
+            check(Array.isArray(bends) && bends.length <= 16, 'Use up to 16 road bends.');
+            check(bends.every(bend => bend && typeof bend === 'object' && Object.keys(bend).every(key => ['bearing', 'distance', 'unit'].includes(key))),
+                'Each bend needs a bearing and distance with optional unit.');
+            check(!old || manual || JSON.stringify(bends) === JSON.stringify(old.bends || []), 'Preserve established road bends.');
+        }
         const route = {
             id: old?.id || randomUUID(),
+            ...(bends?.length ? { bends: structuredClone(bends) } : {}),
             from,
             to,
             name: name.trim(),
@@ -657,8 +687,9 @@ export function projectWorld(world, locations, gm = false, occupiedIds = []) {
         .filter(route => gm || (route.known && !hiddenSites.has(route.from) && !hiddenSites.has(route.to)))
         .map(route => {
             if (!(markers.has(route.from) && markers.has(route.to))) return { learned: route.learned };
-            if (gm) return { ...route };
-            const publicRoute = { ...route };
+            const publicRoute = { ...route, ...(route.bends?.length ? { waypoints: routeWaypoints(world, route) } : {}) };
+            if (gm) return publicRoute;
+            delete publicRoute.bends;
             delete publicRoute.fromAreaId;
             delete publicRoute.toAreaId;
             return publicRoute;

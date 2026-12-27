@@ -15185,7 +15185,7 @@ html.rt-cyoa-active #send_textarea::placeholder {
 .mh-world-fields > label.is-span2 { grid-column:span 2; }
 .mh-world-fields > label[title] { cursor:help; }
 .mh-world-fields > label.mh-world-check { display:flex; flex-direction:row-reverse; justify-content:flex-end; align-items:center; gap:8px; padding-bottom:8px; font-size:13px; letter-spacing:0; text-transform:none; color:#cfe4de; }
-.mh-world-fields > button { font-size:13px; font-weight:500; line-height:1.4; padding:4px 8px; border-radius:6px; white-space:nowrap; }
+.mh-world-fields > button { font-size:13px; font-weight:500; line-height:1.4; padding:4px 8px; border-radius:6px; white-space:nowrap; min-width:max-content; }
 .mh-world-fields > button:is(:hover, :focus-visible) { background:#86d3bc; color:#102626; }
 .mh-world-fields > button, .mh-world-fields > .mh-world-badge { align-self:end; justify-self:start; }
 .mh-world-subhead { grid-column:1 / -1; margin-top:4px; padding-top:8px; border-top:1px dashed #2f4a46; font:700 11px sans-serif; letter-spacing:.08em; text-transform:uppercase; color:#86d3bc; }

@@ -1,9 +1,10 @@
 import { findLatestDungeonLocation, isOpenCountryLocation, splitLocationSegments } from '../../public/scripts/extensions/multihog/dungeon-reality.js';
 import { randomInt } from 'node:crypto';
-import { interpolatePosition, locationRows, previewPosition, relativePosition, territoryGeometry } from '../lorebooks/spatial-world.js';
+import { interpolatePosition, locationRows, previewPosition, relativePosition, routeWaypoints, territoryGeometry } from '../lorebooks/spatial-world.js';
+import { roadGeometry } from '../../public/scripts/multihog/road-geometry.js';
 import { extractMemoClockTime, replaceTravelClock } from './tracker-status-duration.js';
-import { normalizeJourneysList, TRAVEL_POSTURES } from '../../public/scripts/extensions/multihog/map-transit-lib.js';
-import { findEnRouteCrossings } from '../../public/scripts/extensions/multihog/map-enroute-lib.js';
+import { normalizeJourneysList, stripPrivateMarkers, TRAVEL_POSTURES } from '../../public/scripts/extensions/multihog/map-transit-lib.js';
+import { findEnRouteCrossings, journeyPositionAt, journeyVelocity } from '../../public/scripts/extensions/multihog/map-enroute-lib.js';
 import { SURVEY_DESCRIPTION, TRAVEL_DESCRIPTION } from '../../public/scripts/multihog/spatial-prompts.js';
 import { occupiedLocationChain } from './spatial-context.js';
 import { formatCampaignTime } from './campaign-time.js';
@@ -21,7 +22,8 @@ export const TRAVEL_TOOL = {
                 advance_minutes: minutes,
                 speed_kmh: { type: 'number', exclusiveMinimum: 0, description: 'Travel pace in kilometres per hour. Use the player’s stated pace when supplied.' },
                 toward: { type: 'string', description: 'For a named off-road goal always supply its exact name and speed_kmh. The server follows the exact bearing.' },
-                route: { type: 'string', description: 'Follow this known road from the occupied endpoint. If toward is supplied it must name the other endpoint.' },
+                route: { type: 'string', description: 'Exact known road name. At a junction or mid-road use toward for the endpoint you want to face.' },
+                rejoin: { type: 'string', enum: ['departure', 'nearest'], description: 'Approach the road at the saved exit or closest point. Supply route and speed_kmh. Stop on reaching it.' },
                 bearing: { type: 'string', description: 'Only for a compass heading without a named target. Never substitute a rounded bearing for toward.' },
                 distance_km: { type: 'number', exclusiveMinimum: 0, description: 'Off road only. Distance covered in advance_minutes.' },
                 posture: { type: 'string', enum: TRAVEL_POSTURES },
@@ -51,21 +53,29 @@ export function travelContext(database, scopeId, world, messages, tracker) {
     const previous = prior?.territoryId === area.id && prior.scopeId === scopeId ? prior : null;
     const position = site ? world.sites[site.id] : previous?.position;
     if (!position || ![position.x, position.y].every(Number.isFinite)) return null;
-    const leg = site ? null : previous?.leg;
+    let leg = site ? null : previous?.leg;
     const destinations = rows.filter(r => r.tier === 'T2' && r.parentId === area.id
         && ['visited', 'located'].includes(world.sites[r.id]?.state))
         .map(row => ({ name: row.label, ...xy(world.sites[row.id]) }));
+    const byId = new Map(rows.map(row => [row.id, row]));
     const routes = [];
     for (const r of world.routes || []) {
-        if (!r.known || !(site ? [r.from, r.to].includes(site.id) : leg?.routeId === r.id)) continue;
-        const ends = [r.from, r.to].map(id => rows.find(row => row.id === id));
+        if (!r.known || (site && ![r.from, r.to].includes(site.id))) continue;
+        const ends = [r.from, r.to].map(id => byId.get(id));
         if (ends.some(row => row?.parentId !== area.id || !['known', 'visited', 'located'].includes(world.sites[row.id]?.state))) continue;
-        routes.push({ id: r.id, name: r.name, from: r.from, to: r.to, distance: r.distance,
+        if (!site && leg?.routeId !== r.id && previous?.departure?.routeId !== r.id
+            && ends.some(row => world.sites[row.id].state === 'known')) continue;
+        routes.push({ id: r.id, name: r.name, from: r.from, to: r.to, distance: r.distance, waypoints: routeWaypoints(world, r),
             labels: ends.map(row => row.label), a: xy(world.sites[r.from]), b: xy(world.sites[r.to]) });
+    }
+    if (leg?.routeId) {
+        const road = routes.find(r => r.id === leg.routeId);
+        // A GM correction may move the road. Retain the committed party fix.
+        if (!road || relativePosition(position, pathFor(road).pointAt(roadProgress(leg))).distance > 1e-8) leg = null;
     }
     return { scopeId, territoryId: area.id, territory: area.label, circle: { ...xy(circle), radius: circle.radius },
         siteId: site?.id, position: xy(position), destinations, routes, leg, now: time.now,
-        exposure: previous?.exposure || 0, contact: site ? null : previous?.contact };
+        departure: site ? null : previous?.departure, exposure: previous?.exposure || 0, contact: leg?.routeId ? previous?.contact : null };
 }
 
 // Pin only an unambiguous new visited child named by this movement's footer.
@@ -114,11 +124,80 @@ export function survey(ctx, { from, toward } = {}) {
     return { from: from || 'party', sites };
 }
 
-export function travelSummary(ctx) {
+const pathFor = r => roadGeometry(r.a, r.b, r.waypoints);
+const roadProgress = leg => leg.forward ? leg.progress : 1 - leg.progress;
+const km = n => +n.toFixed(3);
+const headings = { N: 'north', NE: 'northeast', E: 'east', SE: 'southeast', S: 'south', SW: 'southwest', W: 'west', NW: 'northwest' };
+
+function offset(from, to) {
+    const { distance, bearing } = relativePosition(from, to);
+    return { bearing: distance < 1e-9 ? 'here' : bearing, directKm: km(distance) };
+}
+
+function roadReport(road, leg) {
+    const report = { onRoad: road.name, from: road.labels[leg.forward ? 0 : 1], coveredKm: km(leg.distance * leg.progress),
+        headingTo: road.labels[leg.forward ? 1 : 0] };
+    if (!road.waypoints?.length) return report;
+    const { points, length } = pathFor(road);
+    if (!leg.forward) points.reverse();
+    const roadAhead = [];
+    const bendsKmFromOrigin = [];
+    let covered = leg.distance * leg.progress;
+    let milestone = 0;
+    for (let i = 1; i < points.length; i++) {
+        const { bearing, distance } = relativePosition(points[i - 1], points[i]);
+        const segment = distance * leg.distance / length;
+        milestone += segment;
+        if (i < points.length - 1) bendsKmFromOrigin.push(km(milestone));
+        if (segment - covered > 1e-8) roadAhead.push({ bearing, km: km(segment - covered) });
+        covered = Math.max(0, covered - segment);
+    }
+    return { ...report, bendsKmFromOrigin, roadAhead };
+}
+
+function roadAccess(ctx) {
+    return ctx.routes.map(r => {
+        const path = pathFor(r);
+        const near = path.nearest(ctx.position);
+        const exit = ctx.departure?.routeId === r.id
+            && relativePosition(path.pointAt(ctx.departure.progress), ctx.departure.position).distance < 1e-8 ? ctx.departure : null;
+        return { road: r.name, ...offset(ctx.position, near.position), from: r.labels[0], alongKm: km(near.progress * r.distance),
+            ...(exit && { departure: { ...offset(ctx.position, exit.position), alongKm: km(exit.progress * r.distance),
+                headingTo: r.labels[exit.forward ? 1 : 0] } }) };
+    }).sort((a, b) => Number(!!b.departure) - Number(!!a.departure) || a.directKm - b.directKm).slice(0, 8);
+}
+
+// Private context only. A geometric pass is neither detection nor a forced encounter.
+function nearbyTraffic(ctx, journeys) {
+    const routes = new Map(ctx.routes.map(r => [r.id, r]));
+    const traffic = [];
+    for (const j of normalizeJourneysList(journeys)) {
+        const r = routes.get(j.routeId);
+        if (!r || j.connectionKind !== 'route' || !j.payload?.carrier || ctx.now < j.departedAtMinutes || ctx.now >= j.arrivesAtMinutes) continue;
+        const progress = journeyPositionAt(j, r, ctx.now);
+        const velocity = journeyVelocity(j, r);
+        if (!Number.isFinite(progress) || !velocity) continue;
+        const path = pathFor(r);
+        const closest = path.nearest(ctx.position, velocity > 0 ? progress : 0, velocity > 0 ? 1 : progress);
+        const current = path.pointAt(progress);
+        const minutes = Math.max(0, Math.round((closest.progress - progress) / velocity));
+        const { name, count } = j.payload.carrier;
+        traffic.push({ road: r.name, group: [count > 1 ? count : '', stripPrivateMarkers(name) || 'travelers'].filter(Boolean).join(' '),
+            ...offset(ctx.position, current), headingTo: r.labels[velocity > 0 ? 1 : 0],
+            closestInMinutes: minutes, closestKm: km(closest.distance) });
+    }
+    return traffic.sort((a, b) => a.directKm - b.directKm).slice(0, 4);
+}
+
+export function travelSummary(ctx, journeys) {
     const { leg, routes, contact } = ctx;
     const road = routes.find(r => r.id === leg?.routeId);
-    return { nearby: survey(ctx).sites, roads: routes.map(r => [r.name, ...r.labels, r.distance]),
-        ...(road && { onRoad: road.name, from: road.labels[leg.forward ? 0 : 1], coveredKm: +(leg.distance * leg.progress).toFixed(3) }),
+    const access = !ctx.siteId && !road ? roadAccess(ctx) : [];
+    const traffic = access.length ? nearbyTraffic(ctx, journeys) : [];
+    const listed = ctx.siteId ? routes : road ? [road] : routes.filter(r => access.some(a => a.road === r.name));
+    return { nearby: survey(ctx).sites, roads: listed.map(r => [r.name, ...r.labels, r.distance]),
+        ...(access.length && { roadAccess: access }), ...(traffic.length && { nearbyTraffic: traffic }),
+        ...(road && roadReport(road, leg)),
         ...(leg && { destination: leg.destination, speedKmh: leg.speed, remainingMinutes: leg.remaining, remainingKm: +(leg.distance * (1 - leg.progress)).toFixed(3) }),
         ...(contact && { encounter: contact.observable, approach: contact.approach }) };
 }
@@ -127,22 +206,54 @@ function requireTravel(condition, message) {
     if (!condition) throw new RangeError(message);
 }
 
+function planRoadLeg(ctx, { route, rejoin, toward, speed_kmh: speed, distance_km: distance }, posture) {
+    const { routes, position, departure, leg } = ctx;
+    const matches = routes.filter(r => r.name === route && (!ctx.siteId || [r.from, r.to].includes(ctx.siteId))
+        && (rejoin !== 'departure' || r.id === departure?.routeId)
+        && (!toward || (ctx.siteId ? r.labels[r.from === ctx.siteId ? 1 : 0] === toward : r.labels.includes(toward))));
+    requireTravel(matches.length === 1 && distance === undefined, 'Choose one known road endpoint or rejoin a known road by name.');
+    const road = matches[0];
+    const path = pathFor(road);
+    const saved = departure?.routeId === road.id ? departure : null;
+    const prior = leg?.routeId === road.id ? leg : saved;
+    const target = rejoin === 'departure' ? saved
+        : ctx.siteId ? { progress: road.from === ctx.siteId ? 0 : 1 }
+            : leg?.routeId === road.id ? { progress: roadProgress(leg) } : path.nearest(position);
+    const end = path.pointAt(target.progress);
+    const gap = relativePosition(position, end).distance;
+    requireTravel(rejoin !== 'departure' || relativePosition(end, saved.position).distance < 1e-8, 'Road moved. Use nearest.');
+    requireTravel(gap < 1e-8 || rejoin, 'Off road. Use rejoin with departure or nearest and speed_kmh.');
+    const forward = ctx.siteId ? road.from === ctx.siteId : toward ? road.labels[1] === toward : prior?.forward;
+    requireTravel(typeof forward === 'boolean', 'Name the endpoint to face with toward.');
+    const progress = forward ? target.progress : 1 - target.progress;
+    const joined = { routeId: road.id, forward, progress, distance: road.distance, speed: speed ?? leg?.speed,
+        destination: road.labels[forward ? 1 : 0], posture, checked: prior?.checked };
+    if (gap < 1e-8) {
+        requireTravel(!rejoin, 'Already on the road. Omit rejoin to follow it.');
+        requireTravel(progress < 1, 'Already at this endpoint.');
+        return leg?.routeId === road.id && leg.forward === forward ? structuredClone(leg) : joined;
+    }
+    return { start: position, end, distance: gap, progress: 0, destination: road.name, direct: true, join: joined };
+}
+
 export function advanceTravel(ctx, args, journeys, events, die = sides => randomInt(1, sides + 1)) {
     const { position, territoryId, scopeId, now, routes } = ctx;
     requireTravel(args && typeof args === 'object' && Object.keys(args).every(k => Object.hasOwn(TRAVEL_TOOL.function.parameters.properties, k)), 'Use only declared travel fields.');
-    const { advance_minutes: advance, speed_kmh: speed, route, toward, bearing, distance_km: distance, reverse } = args;
+    const { advance_minutes: advance, speed_kmh: speed, route, toward, bearing, distance_km: distance, reverse, rejoin } = args;
     const valid = n => Number.isInteger(n) && n > 0 && n <= minutes.maximum;
     requireTravel(valid(advance) && [route || toward, bearing, reverse].filter(Boolean).length <= 1, 'Choose one movement and a positive integer advance.');
-    let leg = ctx.leg && structuredClone(ctx.leg);
+    let leg = ctx.leg;
+    let departure = ctx.departure;
+    if (leg?.routeId && (bearing || (toward && !route))) {
+        departure = { routeId: leg.routeId, position: xy(position), progress: roadProgress(leg), forward: leg.forward, checked: leg.checked };
+    }
+    requireTravel(rejoin === undefined || (route && ['departure', 'nearest'].includes(rejoin) && !ctx.siteId && !leg?.routeId),
+        'Use rejoin with a known route from open country off road.');
     requireTravel(reverse === undefined || typeof reverse === 'boolean', 'Use a boolean for reverse.');
     const posture = args.posture ?? leg?.posture ?? 'normal';
     requireTravel(TRAVEL_POSTURES.includes(posture), 'Invalid travel posture.');
     if (route) {
-        const matches = routes.filter(r => r.name === route
-            && (!toward || r.labels[r.from === ctx.siteId ? 1 : 0] === toward));
-        requireTravel(ctx.siteId && matches.length === 1, 'Start at one unambiguous known road endpoint. Omit route to continue.');
-        const road = matches[0];
-        leg = { routeId: road.id, forward: road.from === ctx.siteId, distance: road.distance, progress: 0, speed };
+        leg = planRoadLeg(ctx, args, posture);
     } else if (toward) {
         const end = destination(ctx, toward);
         requireTravel(end && distance === undefined, 'Use one located site name and speed_kmh without distance_km.');
@@ -156,6 +267,7 @@ export function advanceTravel(ctx, args, journeys, events, die = sides => random
         leg = { start: position, end, distance, progress: 0, destination: bearing };
     } else {
         requireTravel(leg && distance === undefined, 'Start on a known route or give a bearing and distance_km.');
+        leg = structuredClone(leg);
         if (reverse) {
             requireTravel(leg.routeId, 'Give a new bearing off road.');
             leg.forward = !leg.forward;
@@ -166,6 +278,9 @@ export function advanceTravel(ctx, args, journeys, events, die = sides => random
     }
     const road = routes.find(r => r.id === leg.routeId);
     requireTravel(!leg.routeId || road && road.distance === leg.distance, 'Road changed. Check the map before moving.');
+    const path = road && pathFor(road);
+    requireTravel(!path || relativePosition(position, path.pointAt(roadProgress(leg))).distance < 1e-8,
+        'The mapped road moved. Check your bearings before continuing.');
     if (road || leg.direct) {
         if (road) leg.destination = road.labels[leg.forward ? 1 : 0];
         leg.speed = speed ?? leg.speed;
@@ -196,7 +311,8 @@ export function advanceTravel(ctx, args, journeys, events, die = sides => random
             // Arrival handoffs can enumerate concealed cargo. Reveal only the approaching carrier.
             const { name, count } = j.payload.carrier;
             const observable = [count > 1 ? count : '', name || 'Travellers on the road'].filter(Boolean).join(' ');
-            const direction = relativePosition(leg.forward ? road.b : road.a, leg.forward ? road.a : road.b).bearing;
+            const at = c.progressFromStart;
+            const direction = relativePosition(path.pointAt(at + (leg.forward ? 0.0001 : -0.0001)), path.pointAt(at)).bearing;
             const approach = c.mode === 'head_on' ? 'Head-on, directly ahead of you. They travel ' + direction + ' from ' + leg.destination
                 : Math.abs((j.arrivesAtMinutes - j.departedAtMinutes) / (1 - j.startProgress)) < remaining / (1 - leg.progress)
                     ? 'Behind, catching up to the party' : 'Ahead, the party catches up to them';
@@ -217,10 +333,24 @@ export function advanceTravel(ctx, args, journeys, events, die = sides => random
     const movedKm = leg.distance * fraction;
     leg.progress += fraction;
     leg.remaining = remaining - elapsed;
-    const point = road ? interpolatePosition(road.a, road.b, leg.forward ? leg.progress : 1 - leg.progress)
+    const point = road ? path.pointAt(roadProgress(leg))
         : interpolatePosition(leg.start, leg.end, leg.progress);
-    return { scopeId, territoryId, territory: ctx.territory, position: point, leg: leg.remaining ? leg : null, exposure, contact,
-        elapsed, movedKm, event, now: now + elapsed, location: (road || leg.direct) && !leg.remaining ? leg.destination : '[OPEN]' };
+    let next = leg.remaining ? leg : null;
+    let location = !next && (road || leg.direct) ? leg.destination : '[OPEN]';
+    if (!next && leg.join) {
+        const target = routes.find(r => r.id === leg.join.routeId);
+        requireTravel(target && target.distance === leg.join.distance && relativePosition(pathFor(target).pointAt(roadProgress(leg.join)), point).distance < 1e-8,
+            'Road changed. Check the map before rejoining.');
+        const fraction = roadProgress(leg.join);
+        location = fraction === 0 ? target.labels[0] : fraction === 1 ? target.labels[1] : '[OPEN]';
+        if (location === '[OPEN]') {
+            next = { ...leg.join, speed: leg.speed, posture };
+            next.remaining = Math.max(1, Math.round(60 * next.distance * (1 - next.progress) / next.speed));
+        }
+    }
+    return { scopeId, territoryId, territory: ctx.territory, position: point, leg: next, exposure, contact,
+        ...(departure && !next?.routeId && location === '[OPEN]' && { departure }),
+        elapsed, movedKm, event, now: now + elapsed, location };
 }
 
 export function executeTravel(args, { repository, job, run, toolCall, lore, travelDie }) {
@@ -246,6 +376,10 @@ export function executeTravel(args, { repository, job, run, toolCall, lore, trav
     travel.runId = run.id;
     travel.previousTime = time.raw;
     const label = formatCampaignTime(repository.database, run.chatId, travel.now);
+    const displacement = relativePosition(ctx.position, travel.position);
+    const report = travel.leg?.routeId && roadReport(ctx.routes.find(r => r.id === travel.leg.routeId), travel.leg);
+    const rejoined = report && (args.rejoin || (!args.route && ctx.leg?.join));
+    const lastSegment = report?.roadAhead?.length === 1 ? report.roadAhead[0] : null;
     return commitNarratorTool(repository, {
         job, call: toolCall,
         trackerWrite(prior, revision) {
@@ -254,10 +388,14 @@ export function executeTravel(args, { repository, job, run, toolCall, lore, trav
             return { next: { ...prior, currentMemo, partyTravel: travel }, paths: ['currentMemo', 'partyTravel'] };
         },
         renderResult: () => ({ moved: true, elapsedMinutes: travel.elapsed, time: label,
+            ...(displacement.distance > 1e-9 && { displacementBearing: displacement.bearing }),
             distanceCoveredKm: +travel.movedKm.toFixed(3),
             remainingKm: travel.leg ? +(travel.leg.distance * (1 - travel.leg.progress)).toFixed(3) : 0,
             location: ctx.territory + ', ' + travel.location, remainingMinutes: travel.leg?.remaining || 0,
             interrupted: travel.elapsed < args.advance_minutes,
+            ...report,
+            ...(lastSegment && { finalStretch: `All bends are behind you. The road runs straight ${headings[lastSegment.bearing] || lastSegment.bearing} for ${lastSegment.km} km to ${report.headingTo}.` }),
+            ...(rejoined && { completedApproach: `Traveled ${km(travel.movedKm)} km ${headings[displacement.bearing] || displacement.bearing} across country to ${report.onRoad}. Stopped at road kilometre ${report.coveredKm} from ${report.from}. No distance along the road this turn.` }),
             encounter: travel.contact?.observable, approach: travel.contact?.approach, randomEvent: travel.event }),
     });
 }

@@ -3134,7 +3134,7 @@ export class MultihogRepository {
                     if (travel) {
                         snapshotDraft.travel = travel;
                         snapshotDraft.travelEvents = Boolean(settings.rngEnabled && !settings.customRng && isBaseSectionEnabled('random_events', settings));
-                        sources.spatialScene.travel = { ...travelSummary(travel), serverChecksRandomEvents: snapshotDraft.travelEvents };
+                        sources.spatialScene.travel = { ...travelSummary(travel, components.map?.value.mapEvolutionJourneys), serverChecksRandomEvents: snapshotDraft.travelEvents };
                         if (sources.spatialScene.territoryAnchor) {
                             delete sources.spatialScene.territoryAnchor.note;
                             // Only one reference point for site distances while the party is pinned.

@@ -252,7 +252,7 @@ function validateCommit(args, operations) {
         record: ['label', 'keys', 'fields', 'content', 'category', 'parentId', 'tier', 'provisional'], update: ['id', 'content'],
         rewrite: ['id', 'content'], rename: ['id', 'label', 'keys', 'parentId', 'provisional'],
         territories: ['id', 'placement', 'radius', 'unit', 'state'],
-        sites: ['id', 'placement', 'state', 'learned'], routes: ['id', 'from', 'to', 'name', 'distance', 'unit', 'known', 'learned'],
+        sites: ['id', 'placement', 'state', 'learned'], routes: ['id', 'from', 'to', 'name', 'distance', 'unit', 'known', 'learned', 'bends'],
         consolidate: ['targets', 'survivor', 'content'],
         appearance: ['id', 'content'], equipment: ['id', 'content'], core: ['id', 'field', 'content'],
         rel: ['id', 'field', 'delta'],
@@ -283,6 +283,8 @@ function validateCommit(args, operations) {
                     if (typeof value !== 'boolean') invalid(fieldPath, 'Expected a boolean.');
                 } else if (field === 'distance' || field === 'radius') {
                     if (!Number.isFinite(value)) invalid(fieldPath, 'Expected a travel distance.');
+                } else if (field === 'bends') {
+                    if (!Array.isArray(value) || !value.length || value.length > 16) invalid(fieldPath, 'Use 1–16 road bends.');
                 } else if (field === 'placement') {
                     if (!value || typeof value.relativeTo !== 'string') invalid(fieldPath, 'Placement requires an anchor.');
                 } else if (field === 'keys' || field === 'targets') {

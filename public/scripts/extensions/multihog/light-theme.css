@@ -1071,7 +1071,7 @@ body.rt-theme-light-active #chat .mes_text .rt-cyoa-choices button .rt-cyoa-tag 
 .rpg-tracker-panel.rt-theme-light .mh-atlas text.territory { fill:#c6eee6; }
 .rpg-tracker-panel.rt-theme-light .mh-atlas .mh-party { color:#ffda80; }
 .rpg-tracker-panel.rt-theme-light .mh-atlas :is(.mh-traveler, .mh-traveler-lines) { color:#ffb3a5; }
-.rt-theme-light .mh-world-fields > button { font-size:13px; font-weight:500; line-height:1.4; padding:4px 8px; border-radius:6px; white-space:nowrap; }
+.rt-theme-light .mh-world-fields > button { font-size:13px; font-weight:500; line-height:1.4; padding:4px 8px; border-radius:6px; white-space:nowrap; min-width:max-content; }
 .rt-theme-light .mh-world-fields > button:is(:hover, :focus-visible) { background:#86d3bc; color:#102626; }
 .rt-theme-light .mh-world button.is-danger {
     font-size:13px; font-weight:500; line-height:1.4; padding:4px 8px; border-radius:6px; white-space:nowrap;
