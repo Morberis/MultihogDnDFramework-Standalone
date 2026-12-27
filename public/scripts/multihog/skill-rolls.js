@@ -12,7 +12,7 @@ const rollPattern = new RegExp(
 const attackTermMatch = String.raw`[+−-]\s*\d{1,3}(?:\s*\[[^\]\r\n]{1,40}\]|\s+${plainLabel})?`;
 const attackTermCapture = String.raw`([+−-])\s*(\d{1,3})(?:\s*\[([^\]\r\n]{1,40})\]|\s+(${plainLabel}))?`;
 const attackPattern = new RegExp(
-    String.raw`^\(([\p{L}][\p{L}\p{M} '’-]{0,39}):\s*(?:(${wrappedName})\s+)?([1-9]|1\d|20)(?:\s*\/\s*([1-9]|1\d|20))?(?:\s*\[(?:Roll|d20)${bracketNote}\])?(?:\s*([+−-])\s*(\d{1,3})(?:\s*\[(?:Mod${bracketNote}|([^\s\]\r\n][^\]\r\n]{0,59}))\])?)?((?:\s*${attackTermMatch})*)\s*=\s*(-?\d{1,4})\s+vs\.?\s+${targetMatch}(?:\s*;\s*(?:advantage|disadvantage)\s+rolls:\s*(?:[1-9]|1\d|20)\s*\/\s*(?:[1-9]|1\d|20))?${verdictClause}\)(?:\s+(\([^()\r\n]{1,120}\)(?:\s+\([^()\r\n]{1,120}\))*))?$`,
+    String.raw`^\(([\p{L}][\p{L}\p{M} '’-]{0,39}):\s*(?:(${wrappedName})\s+)?([1-9]|1\d|20)(?:\s*\/\s*([1-9]|1\d|20))?(?:\s*\[(?:Roll|d20)${bracketNote}\])?(?:\s*([+−-])\s*(\d{1,3})(?:\s*\[(?:Mod${bracketNote}|([^\s\]\r\n][^\]\r\n]{0,59}))\])?)?((?:\s*${attackTermMatch})*)\s*=\s*(-?\d{1,4})\s+vs\.?\s+${targetMatch}(?:\s*;\s*(?:(?:advantage|disadvantage)\s+rolls:\s*(?:[1-9]|1\d|20)\s*\/\s*(?:[1-9]|1\d|20)|disadvantage[—–-]\s*(?:[1-9]|1\d|20)\s+discarded))?${verdictClause}\)(?:\s+(\([^()\r\n]{1,120}\)(?:\s+\([^()\r\n]{1,120}\))*))?$`,
     'iu',
 );
 const extraAttackTermPattern = new RegExp(attackTermCapture, 'gu');
