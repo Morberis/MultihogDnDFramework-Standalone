@@ -10,6 +10,7 @@ const DAY_RE = /\b(?:Day|D)\s*(\d+)\b/gi;
 const CALENDAR_RE = new RegExp(CALENDAR_DATE_PATTERN, 'gi');
 const DURATION_HM_RE = /^(\d+)h(?:[ \t]+(\d+)m)?$/;
 const DURATION_M_RE = /^(\d+)m$/;
+const DURATION_ROUNDS_RE = /^\d+[ \t]+rounds?(?:[ \t]+(?:remaining|left))?$/i;
 const MAX_DURATION_MINUTES = 100 * 365 * 1440; // 100 years bound
 const HEALTHY_RE = /^(?:healthy|none|n\/a|-|—)$/i;
 
@@ -290,6 +291,8 @@ function parseTerminalDuration(effect) {
     const trimmed = rawSeg.trim();
     if (!trimmed) return { kind: 'none' };
 
+    if (DURATION_ROUNDS_RE.test(trimmed)) return { kind: 'rounds' };
+
     // Exclude obvious malformed or non-terminal timer patterns that look like durations.
     const hm = trimmed.match(DURATION_HM_RE);
     const mOnly = !hm && trimmed.match(DURATION_M_RE);
@@ -398,12 +401,12 @@ export function scanMemoStatuses(memo) {
                     continue;
                 }
                 if (nameCounts.get(item.identity) > 1) {
-                    if (item.timer.kind === 'duration') {
+                    if (item.timer.kind !== 'none') {
                         notices.push(`Skipped timer for ${scope} ${header.entity} (${item.identity}): duplicate effect name.`);
                     }
                     continue;
                 }
-                if (item.timer.kind !== 'duration') continue;
+                if (item.timer.kind === 'none') continue;
 
                 entries.push({
                     key: JSON.stringify([scope, header.entity, item.identity]),
@@ -414,11 +417,13 @@ export function scanMemoStatuses(memo) {
                     effectText: item.effect.text,
                     effectStart: item.effect.start,
                     effectEnd: item.effect.end,
-                    durationStart: item.timer.durationStart,
-                    durationEnd: item.timer.durationEnd,
-                    durationText: item.timer.durationText,
-                    remainingMinutes: item.timer.totalMinutes,
-                    hadMinutes: item.timer.hadMinutes,
+                    ...(item.timer.kind === 'rounds' ? { roundDuration: true } : {
+                        durationStart: item.timer.durationStart,
+                        durationEnd: item.timer.durationEnd,
+                        durationText: item.timer.durationText,
+                        remainingMinutes: item.timer.totalMinutes,
+                        hadMinutes: item.timer.hadMinutes,
+                    }),
                 });
             }
         }
@@ -441,6 +446,7 @@ export function planStatusDurations(memo, elapsedMinutes) {
     const safeElapsed = Math.max(0, Math.floor(elapsedMinutes || 0));
 
     for (const entry of scan.entries) {
+        if (entry.roundDuration) continue;
         const nextMinutes = entry.remainingMinutes - safeElapsed;
         if (nextMinutes <= 0) {
             expiring.push({ ...entry, nextMinutes: 0 });

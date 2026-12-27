@@ -404,6 +404,8 @@ Bench returns use a server-side d20 check. A natural 20 or beating the DC by 10 
 
 Combat is considered active when a non-empty `[COMBAT]â€¦[/COMBAT]` block exists and is not `END_COMBAT`. That gate drives Hybridâ€™s toolâ†”queue switch and Combat Narrator override.
 
+Round-based buffs and debuffs on the player and active party expire when combat ends. The State Tracker removes their status entries and reverses their sheet modifiers. Any round-based status left over from an older fight is cleaned up the next time the tracker runs outside combat. Effects with an in-world duration, such as Mage Armor at `8h`, use the campaign clock. D&D rounds are about six seconds, and the tracker clock records whole minutes.
+
 ### d100 mode
 
 The **d100 percentile** and **D100 queue** presets in the Custom RNG Builder provide percentile checks and pre-seeded rolls. Review their instructions and adjust them for your rules before applying.

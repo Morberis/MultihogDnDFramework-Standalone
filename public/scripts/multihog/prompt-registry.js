@@ -30,6 +30,7 @@ import { extractTopLevelSections } from './prompt-sections.js';
 import { findActiveUnlockedBaseOverride } from '../extensions/multihog/src/state/section-enabled.js';
 import { unwrapManagedSectionContent } from '../extensions/multihog/src/state/sysprompt-content.js';
 import { buildModulesInstructionText, buildTrackerPatchInstruction, buildTrackerXpInstruction } from './module-prompt.js';
+import { ROUND_STATUS_EXPIRATION_RULE } from './tracker-status-prompts.js';
 import { STATE_TRACKER_RELATIONSHIP_COMMAND_TEMPLATE } from '../extensions/multihog/src/state/relationship-prompts.js';
 import { CARTRIDGE_PAYLOAD_GROUPS } from '../extensions/multihog/src/state/factory-and-diff.js';
 import { componentKeys, stateAuthorityForKey } from './schema-registry.js';
@@ -1275,6 +1276,16 @@ function buildStaticEntries() {
             whenSent: 'XP-enabled turns use the matching distribution rule.',
             readonlyReason: 'The server validates and distributes rewards.',
             getText: () => ['shared', 'split', 'individual', 'player-only'].map(buildTrackerXpInstruction).join('\n'),
+        }),
+        makeReadonlyEntry({
+            id: 'readonly.trackerRoundStatusExpiration',
+            name: 'State Tracker Round Status Expiration',
+            category: 'tracker',
+            subcategory: 'Fixed Technical Contracts',
+            purpose: 'Clears round-duration effects and reverses their sheet modifiers outside combat.',
+            whenSent: 'Automatic State Tracker passes, including combat slices.',
+            readonlyReason: 'The server checks for round-duration statuses before committing an out-of-combat tracker update.',
+            getText: () => ROUND_STATUS_EXPIRATION_RULE,
         }),
         makeReadonlyEntry({
             id: 'readonly.trackerPatchProtocol',

@@ -127,8 +127,10 @@ describe('server-owned State Tracker execution', () => {
         if (size !== 8) multihog.commitComponent({ scope: 'campaign', scopeId: chat.chatId, component: 'campaign-config',
             expectedRevision: 0, mutationId: 'auto', operations: [{ type: 'set', path: 'combatManual', value: false }] });
         const names = Array.from({ length: size }, (_, i) => 'Bandit ' + (i + 1));
-        const memo = ['[XP]Level: 1 | XP: 0/300[/XP]', '[CHARACTER]', 'Hero: 10/10 HP', '[/CHARACTER]', '[COMBAT]', 'COMBAT ROUND 1',
-            'Initiative/Turn Order: Hero (20) -> ' + names.map(name => name + ' (10)').join(' -> '),
+        const status = earlyExit ? ['[PARTY]', 'Vess (Sorcerer): 26/26 HP', 'Combat: Total AC: 16',
+            'Status: Rahkaa (+1 AC, 1 round), Mage Armor (+3 AC, 8h)', '[/PARTY]'] : [];
+        const memo = ['[XP]Level: 1 | XP: 0/300[/XP]', '[CHARACTER]', 'Hero: 10/10 HP', '[/CHARACTER]', ...status, '[COMBAT]', 'COMBAT ROUND 1',
+            'Initiative/Turn Order: Hero (20) -> ' + (earlyExit ? 'Vess (15) -> ' : '') + names.map(name => name + ' (10)').join(' -> '),
             'ENEMIES:', ...names.map(name => name + ': 10/10 HP'), '[/COMBAT]'].join('\n');
         multihog.commitComponent({ scope: 'campaign', scopeId: chat.chatId, component: 'tracker',
             expectedRevision: 1, mutationId: 'combat', operations: [{ type: 'set', path: 'currentMemo', value: memo }] });
@@ -144,7 +146,13 @@ describe('server-owned State Tracker execution', () => {
             calls.push(request.purpose);
             if (request.purpose === 'state-tracker') {
                 if (fail) { fail = false; yield { type: 'delta', text: 'invalid' }; }
-                else if (size === 7) {
+                else if (earlyExit && request.messages.at(-1).content.startsWith('Return only corrections')) {
+                    assert.ok(request.messages.at(-1).content.includes('PARTY | Vess | Rahkaa (+1 AC, 1 round)'));
+                    yield { type: 'delta', text: '[PARTY]\nVess (Sorcerer): 26/26 HP\nCombat: Total AC: 15\nStatus: Mage Armor (+3 AC, 8h)\n[/PARTY]' };
+                } else if (earlyExit) {
+                    assert.ok(request.messages.at(-1).content.includes('EXPIRING THIS TURN\nPARTY | Vess | Rahkaa (+1 AC, 1 round)'));
+                    yield { type: 'delta', text: 'NO_CHANGES_DETECTED' };
+                } else if (size === 7) {
                     const first = request.messages.at(-1).content.includes('BoundaryAward');
                     yield { type: 'delta', text: `[PATCH]\nAction: DIFF\nEntity: PARTY\nCategory: XP\nItem: Strike\nChange: +${first ? 100 : 200}\n[/PATCH]` };
                 } else yield { type: 'delta', text: 'NO_CHANGES_DETECTED' };
@@ -213,7 +221,7 @@ describe('server-owned State Tracker execution', () => {
         await execute();
         const count = earlyExit ? 1 : Math.ceil(size / batchSize);
         expect(calls.filter(kind => kind === 'narrator')).toHaveLength(count);
-        expect(calls.filter(kind => kind === 'state-tracker')).toHaveLength(count + 1);
+        expect(calls.filter(kind => kind === 'state-tracker')).toHaveLength(count + 1 + Number(earlyExit));
         const messages = chats.getChat(chat.chatId).messages;
         expect(messages).toHaveLength(2);
         if (earlyExit) {
@@ -221,6 +229,9 @@ describe('server-owned State Tracker execution', () => {
             assert.ok(!messages.at(-1).mes.includes('end_combat'));
             const state = multihog.getComponent('campaign', chat.chatId, 'tracker').value;
             assert.ok(!state.currentMemo.includes('COMBAT ROUND'));
+            assert.ok(!state.currentMemo.includes('Rahkaa'));
+            assert.ok(state.currentMemo.includes('Total AC: 15'));
+            assert.ok(state.currentMemo.includes('Status: Mage Armor (+3 AC, 8h)'));
             assert.equal(state.combatSchedule, null);
             assert.equal(state.combatAftermath.encounterId, queued.runId);
         } else assert.equal(messages.at(-1).mes.match(/A strike/g).length, count);
