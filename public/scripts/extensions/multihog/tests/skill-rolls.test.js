@@ -167,10 +167,116 @@ describe('GM combat roll presentation', () => {
             '*(Damage: d6 + 4 + 2d6 Sneak Attack → 3 + 4 + 2 + 4 = 13 piercing)*',
             '*(Attack: 17 [Roll] + 7 [Mod, including Road Rustle] = 24 vs AC 16)*',
             '*(Damage: d8 + 3 + 2 Road Rustle → 1 + 3 + 2 = 6 slashing; Ford’s Stamina −4 → 2 slashing)*',
+            '***(Attack: 19 \\[Roll\\] + 7 \\[Mod\\] = 26 vs AC 16 — CRIT)***',
+            '***(Fort Save: 9 + 4 = 13 vs DC 14 — FAIL) (Injury poison: 1 Str damage)***',
+            "***(Grapple: ++Bull++ 9 + 10 = 19 vs ++Grey++'s 18 — HELD)***",
+            '***(Attack: 8 \\[Roll\\] + 9 = 17 vs AC 16 — HIT)***',
+            '***(Attack: 5 \\[Roll\\] + 4 = 9 vs AC 16 — MISS)***',
         ];
         for (const text of cases) {
             expect(matchRollEnd(text, 0)).toBe(text.length);
         }
+    });
+
+    it('parses escaped brackets, omitted labels, crit/held verdicts, trailing parentheticals, and opposed targets', () => {
+        expect(parseCombatRoll('(Attack: 19 \\[Roll\\] + 7 \\[Mod\\] = 26 vs AC 16 — CRIT)')).toEqual({
+            label: 'Attack',
+            die: '19',
+            total: '26',
+            success: true,
+            attack: true,
+            target: 'AC 16',
+            formula: '19 + 7 =',
+        });
+        expect(parseCombatRoll('(Fort Save: 9 + 4 = 13 vs DC 14 — FAIL) (Injury poison: 1 Str damage)')).toEqual({
+            label: 'Fort Save',
+            die: '9',
+            total: '13',
+            success: false,
+            attack: false,
+            target: 'DC 14',
+            formula: '9 + 4 =',
+            note: '(Injury poison: 1 Str damage)',
+        });
+        expect(parseCombatRoll("(Grapple: ++Bull++ 9 + 10 = 19 vs ++Grey++'s 18 — HELD)")).toEqual({
+            label: 'Grapple',
+            die: '9',
+            total: '19',
+            success: true,
+            attack: false,
+            target: "Grey's 18",
+            formula: 'Bull 9 + 10 =',
+        });
+        expect(parseCombatRoll('(Attack: 8 \\[Roll\\] + 9 = 17 vs AC 16 — HIT)')).toEqual({
+            label: 'Attack',
+            die: '8',
+            total: '17',
+            success: true,
+            attack: true,
+            target: 'AC 16',
+            formula: '8 + 9 =',
+        });
+        expect(parseCombatRoll('(Attack: 5 \\[Roll\\] + 4 = 9 vs AC 16 — MISS)')).toEqual({
+            label: 'Attack',
+            die: '5',
+            total: '9',
+            success: false,
+            attack: true,
+            target: 'AC 16',
+            formula: '5 + 4 =',
+        });
+        expect(parseCombatRoll('(Attack: 1 [Roll] + 7 [Mod] = 8 vs AC 16 — NAT 1, MISS)')).toEqual({
+            label: 'Attack',
+            die: '1',
+            total: '8',
+            success: false,
+            attack: true,
+            target: 'AC 16',
+            formula: '1 + 7 =',
+        });
+        expect(parseCombatRoll('(Attack: 20 [Roll] + 5 [Mod] = 25 vs AC 16 — NAT 20, CRIT)')).toMatchObject({
+            label: 'Attack',
+            die: '20',
+            total: '25',
+            success: true,
+            attack: true,
+            target: 'AC 16',
+        });
+        expect(parseCombatRoll('(Attack: 12 + 5 [Bless] = 17 vs Touch AC 16 — hit)')).toMatchObject({
+            label: 'Attack',
+            die: '12',
+            total: '17',
+            success: true,
+            attack: true,
+            target: 'TOUCH AC 16',
+            formula: '12 + 5 [Bless] =',
+        });
+        expect(parseCombatRoll('(Trip: 15 [d20] + 6 = 21 vs. CMD 20 — tripped)')).toMatchObject({
+            label: 'Trip',
+            die: '15',
+            total: '21',
+            success: true,
+            attack: false,
+            target: 'CMD 20',
+        });
+        expect(parseCombatRoll('(Escape: 4 + 5 = 9 vs 18 — broken)')).toMatchObject({
+            label: 'Escape',
+            die: '4',
+            total: '9',
+            success: false,
+            attack: false,
+            target: 'vs 18',
+        });
+        expect(parseCombatRoll('(Attack: 15 [Roll] = 15 vs AC 14 — hit)')).toMatchObject({
+            label: 'Attack',
+            die: '15',
+            total: '15',
+            success: true,
+            attack: true,
+            target: 'AC 14',
+            formula: '15 =',
+        });
+        expect(parseCombatRoll("(Grapple: ++Bull++ 9 + 10 = 18 vs ++Grey++'s 18 — HELD)")).toBeNull();
     });
 
     it.each([
