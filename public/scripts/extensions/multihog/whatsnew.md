@@ -1,3 +1,36 @@
+<!-- patch-id: true-world-simulation-entity-transit-2026-12-27 -->
+<!-- title: Devblog/Update Notes #14: The Beginnings of a True World Simulation -->
+
+I've recently added one of the most crucial components so far to Multihog: the ability for entities to travel across maps, bringing their motives and causal histories with them. What can this thing do? For example this:
+
+<img width="1210" height="972" alt="image" src="https://github.com/user-attachments/assets/660dbf32-2163-4b50-87f6-b5f707867211" />
+
+Previously, entities were locked to their maps, meaning that maps were basically like isolated terrariums. The emergent story generation was already compelling, sure, but the causality was bounded because it could never really leak beyond the limits of any given map. These new features bridge exactly that gap.
+
+Entities can use routes to travel between maps and even clash during travel. This is handled via code and RNG. For fights, there is also an autoresolve mechanic similar to Total War, where AI fills in the relative strength values of the participants. The fights are then simulated. This ensures the AI can't just narrate convenient "epic" stories or what it wants.
+
+Of course, as you are on the map as the player, you too can run into traveling entities as you occupy the same space in the world.
+
+## Fog of War
+
+Map Evolution is not omniscient. For a settlement to learn something, it has to get that information from somewhere. For example, via a scout. I'll consider how this should work for modern scenarios later, because obviously information transfer depends highly on technology.
+
+<p align="center">
+<img width="869" height="476" alt="image" src="https://github.com/user-attachments/assets/b43d795c-f583-419b-855f-fb60a8e55178" />
+</p>
+
+## You Are not Special
+
+This is ultimately the philosophy of Multihog. You're embedded in a world, not the center of it. Time moves without you, and entities on the map exist elsewhere and act independent of your actions. And this doesn't just mean that the narrator hallucinates something. The entities are actual units with stable IDs and their own causal histories.
+
+## World Sim
+
+Multihog's aim is not to be just an RPG. Its aim is to be as much of a world simulation sandbox as it is an RPG. For example, you will be able to create interesting maps and simulate them, then optionally jump in as a player to observe the aftermath and what interesting results obtained from running those simulation ticks. At any point you can throw interesting curveballs into the simulation, such as changing the motives of a faction, adding new settlements, adding some kind of catastrophe, or anything else.
+
+I'll keep expanding on these features indefinitely. But yeah, that's this manifesto for now.
+
+---
+
 <!-- patch-id: world-maps-alpha-bidirectional-rewind-2026-12-25 -->
 <!-- title: Devblog/Update Notes #13: World Maps Alpha, Bidirectional Rewind, Story Mode Keyboard Controls -->
 
