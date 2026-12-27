@@ -247,12 +247,12 @@ export function evolutionIntervalHoursForSettings(settings, currentSiteId = '') 
  * First visit stamps a baseline and does not fire. Later elapsed intervals fire.
  * intervalHours 0 means never auto-tick after the baseline.
  */
-export function siteEvolutionDue(lastMinutes, currentMinutes, intervalHours, nextDueMinutes = -1) {
+export function siteEvolutionDue(lastMinutes, currentMinutes, intervalHours, nextDueMinutes = -1, { allowDayZero = false } = {}) {
     if (Number.isSafeInteger(nextDueMinutes) && nextDueMinutes >= 0) {
         return { due: Number(intervalHours) !== 0 && Number.isFinite(currentMinutes) && currentMinutes >= nextDueMinutes, baseline: false };
     }
-    if (!Number.isFinite(lastMinutes) || lastMinutes < 0) return { due: false, baseline: true };
-    if (!Number.isFinite(currentMinutes) || currentMinutes < 0) return { due: false, baseline: false };
+    if (lastMinutes == null || !Number.isFinite(lastMinutes) || (!allowDayZero && lastMinutes < 0)) return { due: false, baseline: true };
+    if (currentMinutes == null || !Number.isFinite(currentMinutes) || (!allowDayZero && currentMinutes < 0)) return { due: false, baseline: false };
     const hours = Number(intervalHours);
     if (hours === 0) return { due: false, baseline: false };
     const interval = Math.max(1, (Number.isFinite(hours) && hours > 0 ? hours : 4) * 60);
@@ -261,15 +261,16 @@ export function siteEvolutionDue(lastMinutes, currentMinutes, intervalHours, nex
 
 function parseFiredMinutes(label) {
     const mins = parseInWorldTime(label);
-    return mins != null && Number.isFinite(mins) && mins >= 0 ? mins : -1;
+    return mins != null && Number.isFinite(mins) ? mins : null;
 }
 
 // Clock landmarks are independent of seasonal daylight and campaign calendars.
 export function evolutionClockLandmarks({ lastEvolved, elapsedMinutes }) {
     if (!Number.isSafeInteger(elapsedMinutes) || elapsedMinutes <= 0 || elapsedMinutes > 1440
         || !/\d{1,2}:\d{2}/.test(lastEvolved)) return '';
-    const start = parseFiredMinutes(lastEvolved) % 1440;
-    if (start < 0) return '';
+    const rawStart = parseFiredMinutes(lastEvolved);
+    if (rawStart == null) return '';
+    const start = ((rawStart % 1440) + 1440) % 1440;
     const points = [];
     for (let at = start + 720 - start % 720; at < start + elapsedMinutes; at += 720) {
         const label = at % 1440 === 0 ? 'Midnight' : 'Noon';
@@ -499,7 +500,7 @@ export function describeEvolutionTimeWindow(lastEvolvedLabel, currentTimeLabel) 
     const lastMinutes = parseFiredMinutes(lastLabel);
     const currentMinutes = parseFiredMinutes(currentLabel);
 
-    if (lastMinutes < 0) {
+    if (lastMinutes == null) {
         return {
             lastEvolved: lastLabel || 'Never',
             currentTime: currentLabel || 'Unknown',
@@ -507,7 +508,7 @@ export function describeEvolutionTimeWindow(lastEvolvedLabel, currentTimeLabel) 
             elapsed: 'Unknown — this site has no Last Evolved baseline.',
         };
     }
-    if (currentMinutes < 0) {
+    if (currentMinutes == null) {
         return {
             lastEvolved: lastLabel,
             currentTime: currentLabel || 'Unknown',
@@ -539,8 +540,9 @@ export function describeEvolutionTimeWindow(lastEvolvedLabel, currentTimeLabel) 
 export function summarizeMapEvolutionSchedule(lastFiredBySite, {
     intervalHours = 4,
     intervalHoursFor = null,
-    currentMinutes = -1,
+    currentMinutes = null,
     nextDueBySite = {},
+    allowDayZero = false,
 } = {}) {
     const defaultHours = Math.max(1, Number(intervalHours) || 4);
     const hoursFor = typeof intervalHoursFor === 'function'
@@ -552,8 +554,9 @@ export function summarizeMapEvolutionSchedule(lastFiredBySite, {
     const entries = Object.entries(lastFiredBySite && typeof lastFiredBySite === 'object' ? lastFiredBySite : {})
         .filter(([id]) => evolutionSiteId(id))
         .map(([key, label]) => ({ key, mins: parseFiredMinutes(label), hours: hoursFor(key) }))
-        .filter(entry => entry.mins >= 0);
-    const lastMins = entries.length ? Math.max(...entries.map(entry => entry.mins)) : -1;
+        .filter(entry => entry.mins != null && (allowDayZero || entry.mins >= 0));
+    const unset = allowDayZero ? null : -1;
+    const lastMins = entries.length ? Math.max(...entries.map(entry => entry.mins)) : unset;
     const nextCandidates = entries
         .filter(entry => entry.hours > 0)
         .map(entry => Number.isSafeInteger(nextDueBySite[entry.key]) && nextDueBySite[entry.key] >= 0
@@ -561,9 +564,9 @@ export function summarizeMapEvolutionSchedule(lastFiredBySite, {
     for (const [key, minutes] of Object.entries(nextDueBySite)) {
         if (evolutionSiteId(key) && hoursFor(key) > 0 && Number.isSafeInteger(minutes) && minutes >= 0) nextCandidates.push(minutes);
     }
-    let nextMins = -1;
+    let nextMins = unset;
     if (nextCandidates.length) nextMins = Math.min(...nextCandidates);
-    else if (!entries.length && Number.isFinite(currentMinutes) && currentMinutes >= 0) {
+    else if (!entries.length && Number.isFinite(currentMinutes) && (allowDayZero || currentMinutes >= 0)) {
         const fallback = hoursFor('');
         if (fallback > 0) nextMins = currentMinutes + fallback * 60;
     }
@@ -664,6 +667,7 @@ export function pickSitesForEvolutionTick(sites, {
     intervalHours = 4,
     intervalHoursFor = null,
     random = Math.random,
+    allowDayZero = false,
 } = {}) {
     const normalizedScope = normalizeEvolutionTickScope(scope);
     let pool = Array.isArray(sites) ? [...sites] : [];
@@ -680,7 +684,7 @@ export function pickSitesForEvolutionTick(sites, {
     const baseline = [];
     const due = [];
     for (const site of pool) {
-        const status = siteEvolutionDue(lastFiredMinutesFor(site.entryId), currentMinutes, hoursFor(site.entryId), nextDueMinutesFor(site.entryId));
+        const status = siteEvolutionDue(lastFiredMinutesFor(site.entryId), currentMinutes, hoursFor(site.entryId), nextDueMinutesFor(site.entryId), { allowDayZero });
         if (status.baseline) baseline.push({ ...site, stampBaselineOnly: true });
         else if (status.due) due.push(site);
     }

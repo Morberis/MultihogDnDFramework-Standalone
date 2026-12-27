@@ -1,10 +1,10 @@
 import { CALENDAR_EPOCH, MILLISECONDS_PER_DAY, formatCalendarDate } from './calendar-date.js';
 /** Pure in-world time formatting; callers supply the owning scheduler policy. */
-export function formatInWorldTime(totalMins, { use24hTime: use24h = false, useDdMmYyFormat: useDdMmYy = false } = {}) {
-    if (totalMins < 0) return 'Never';
+export function formatInWorldTime(totalMins, { use24hTime: use24h = false, useDdMmYyFormat: useDdMmYy = false, allowDayZero = false } = {}) {
+    if (!Number.isFinite(totalMins) || (!allowDayZero && totalMins < 0)) return 'Never';
 
     const dayIndex = Math.floor(totalMins / 1440) + 1;
-    const remMinutes = totalMins % 1440;
+    const remMinutes = ((totalMins % 1440) + 1440) % 1440;
     const h24 = Math.floor(remMinutes / 60);
     const m = remMinutes % 60;
 

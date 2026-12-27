@@ -54,7 +54,7 @@ export function composeManualWorldPlan(database, chatId, intent) {
     const memo = tracker ? JSON.parse(tracker.payload).currentMemo : '';
     const time = extractCurrentTimeStr(String(memo || '').match(/\[TIME\]([\s\S]*?)\[\/TIME\]/i)?.[1] || '');
     const minutes = parseInWorldTime(time);
-    if (!time || !Number.isFinite(minutes) || minutes < 0) throw new ChatStateError(
+    if (!time || !Number.isFinite(minutes)) throw new ChatStateError(
         'World Progression requires a committed in-world time in the State Memo.', 'WORLD_TIME_REQUIRED', 409);
     return { ...intent, periodLabel: formatCampaignTime(database, chatId, minutes), trackerRevision: Number(tracker.revision) };
 }

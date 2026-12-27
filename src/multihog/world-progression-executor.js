@@ -106,7 +106,7 @@ export async function executeWorldProgressionJob({ repository, chats, lore, job,
     if (manual && !consolidating && repository.getComponent('campaign', run.chatId, MULTIHOG_COMPONENTS.TRACKER).revision !== manual.trackerRevision) {
         throw new MultihogStateError('The State Memo changed after the world report was queued.', 'REVISION_CONFLICT', 409);
     }
-    if (!consolidating && (!time || !Number.isFinite(nowMinutes) || nowMinutes < 0)) {
+    if (!consolidating && (!time || !Number.isFinite(nowMinutes))) {
         return complete(repository, job, { changed: false, skipped: 'time-unavailable' });
     }
     const lastLabel = String(settings.worldProgressionLastFiredPeriodLabel || '').trim();
@@ -115,7 +115,7 @@ export async function executeWorldProgressionJob({ repository, chats, lore, job,
     if (!manual && overridden && nowMinutes < nextDue) return complete(repository, job, { changed: false, skipped: 'not_due' });
     if (!manual && !overridden && !lastLabel) {
         return complete(repository, job, { changed: false, skipped: 'baseline' },
-            [watermarkWrite(scheduler, formatInWorldTime(nowMinutes, settings), [])]);
+            [watermarkWrite(scheduler, formatInWorldTime(nowMinutes, { ...settings, allowDayZero: true }), [])]);
     }
     const lastMinutes = parseInWorldTime(lastLabel);
     const interval = Math.max(1, Number(settings.worldProgressionIntervalHours) || 24) * 60;

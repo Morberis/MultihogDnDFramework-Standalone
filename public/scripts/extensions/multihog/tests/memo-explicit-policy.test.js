@@ -52,6 +52,10 @@ describe('explicit memo and time policies', () => {
         const date = parseInWorldTime('04/10/2026, 14:30');
         expect(formatInWorldTime(date, { use24hTime: true, useDdMmYyFormat: true })).toBe('04 Oct 2026, 14:30');
         expect(formatInWorldTime(-1, { use24hTime: true })).toBe('Never');
+        expect(formatInWorldTime(-65, { allowDayZero: true })).toBe('Day 0, 10:55 PM');
+        expect(formatInWorldTime(-1, { allowDayZero: true })).toBe('Day 0, 11:59 PM');
+        expect(formatInWorldTime(-1440, { use24hTime: true, allowDayZero: true })).toBe('Day 0, 00:00');
+        expect(formatInWorldTime(null, { allowDayZero: true })).toBe('Never');
     });
     it('keeps the pure merge and time paths independent and retires dormant native lore fallbacks', () => {
         const source = readFileSync(new URL('../memo-processor.js', import.meta.url), 'utf8');

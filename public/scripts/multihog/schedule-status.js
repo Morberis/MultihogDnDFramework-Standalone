@@ -28,15 +28,17 @@ export function holdScheduleControl(control, signal = getChatViewSignal(), onRel
 }
 export function memoScheduleMinutes(memo) {
     const block = String(memo || '').match(/\[TIME\]([\s\S]*?)\[\/TIME\]/i)?.[1];
-    return block ? (parseInWorldTime(extractCurrentTimeStr(block)) ?? -1) : -1;
+    if (!block) return null;
+    const parsed = parseInWorldTime(extractCurrentTimeStr(block));
+    return Number.isFinite(parsed) ? parsed : null;
 }
 export function worldScheduleStatus(state) {
     const label = state.worldProgressionLastFiredPeriodLabel || '';
-    const last = label ? (parseInWorldTime(label) ?? -1) : -1;
-    const base = last >= 0 ? last : memoScheduleMinutes(state.currentMemo);
+    const last = label ? parseInWorldTime(label) : null;
+    const base = Number.isFinite(last) ? last : memoScheduleMinutes(state.currentMemo);
     const override = state.worldProgressionNextDueAtMinutes;
-    const next = Number.isSafeInteger(override) && override >= 0 ? override : base >= 0 ? base + (state.worldProgressionIntervalHours || 24) * 60 : -1;
-    return { last: label || 'Never', next: next >= 0 ? formatInWorldTime(next, state) : '—',
+    const next = Number.isSafeInteger(override) && override >= 0 ? override : Number.isFinite(base) ? base + (state.worldProgressionIntervalHours || 24) * 60 : null;
+    return { last: label || 'Never', next: Number.isFinite(next) ? formatInWorldTime(next, { ...state, allowDayZero: true }) : '—',
         enabled: Boolean(state.worldProgressionEnabled) };
 }
 export function evolutionScheduleStatus(state, currentSiteId = '') {
@@ -44,9 +46,10 @@ export function evolutionScheduleStatus(state, currentSiteId = '') {
         nextDueBySite: state.mapEvolutionNextDueBySite,
         intervalHours: state.mapEvolutionIntervalHours, currentMinutes: memoScheduleMinutes(state.currentMemo),
         intervalHoursFor: evolutionIntervalHoursForSettings(state, currentSiteId || state.mapEvolutionLastSiteId || ''),
+        allowDayZero: true,
     });
-    return { last: schedule.lastMins >= 0 ? formatInWorldTime(schedule.lastMins, state) : 'Never',
-        next: schedule.nextMins >= 0 ? formatInWorldTime(schedule.nextMins, state) : '—', enabled: state.mapEvolutionEnabled !== false };
+    return { last: Number.isFinite(schedule.lastMins) ? formatInWorldTime(schedule.lastMins, { ...state, allowDayZero: true }) : 'Never',
+        next: Number.isFinite(schedule.nextMins) ? formatInWorldTime(schedule.nextMins, { ...state, allowDayZero: true }) : '—', enabled: state.mapEvolutionEnabled !== false };
 }
 function elements(root, selector) {
     if (root?.querySelectorAll) return root.querySelectorAll(selector);
