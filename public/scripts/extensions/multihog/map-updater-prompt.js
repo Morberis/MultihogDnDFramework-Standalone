@@ -85,7 +85,7 @@ CHRONICLES
 - Do not write NPC biographies, relationship scores, or quest text. The Lorebook Agent records those separately.
 
 EXAMPLES
-Moving an existing asset (use to, never location; never put location on SET_ASSET):
+Moving an existing asset (use to, never location; never put location on SET_ASSET; if its existing detail mentions the old area, pass an updated detail matching the new location):
 {"operation_id":"day1-1615-guard-moved","operations":[{"op":"MOVE_ASSET","evidence":"CONFIRMED","asset_id":"gate-watchman","to":"watch-chapel","observed":true,"cause":"The watchman stepped inside the chapel to check the noise.","thread_status":"resolved"}]}
 
 No change:

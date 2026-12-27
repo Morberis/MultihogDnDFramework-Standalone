@@ -178,6 +178,20 @@ describe('GM combat roll presentation', () => {
         }
     });
 
+    it('parses a discarded disadvantage die after the AC target', () => {
+        const roll = '(Attack: 10 [Roll] + 6 [Mod] = 16 vs AC 14; disadvantage—17 discarded)';
+        expect(parseCombatRoll(roll)).toEqual({
+            label: 'Attack',
+            die: '10',
+            total: '16',
+            success: true,
+            attack: true,
+            target: 'AC 14',
+            formula: '10 + 6 =',
+        });
+        const wrapped = `***${roll}***`;
+        expect(matchRollEnd(wrapped, 0)).toBe(wrapped.length);
+    });
     it('parses escaped brackets, omitted labels, crit/held verdicts, trailing parentheticals, and opposed targets', () => {
         expect(parseCombatRoll('(Attack: 19 \\[Roll\\] + 7 \\[Mod\\] = 26 vs AC 16 — CRIT)')).toEqual({
             label: 'Attack',

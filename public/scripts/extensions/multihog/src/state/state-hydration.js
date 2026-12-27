@@ -55,6 +55,7 @@ function normalizeCurrentSettings(settings) {
     settings.mapEvolutionTickCount = clampInteger(settings.mapEvolutionTickCount, 2, 0, 50);
     settings.mapEvolutionTickRandomize = settings.mapEvolutionTickRandomize !== false;
     if (!Array.isArray(settings.mapEvolutionSelectedSiteIds)) settings.mapEvolutionSelectedSiteIds = [];
+    if (!Array.isArray(settings.mapEvolutionJourneys)) settings.mapEvolutionJourneys = [];
 
     settings.mapEvolutionIntervalHours = clampInteger(settings.mapEvolutionIntervalHours, 8, 1, 168);
     settings.mapEvolutionOnSiteIntervalHours = clampInteger(settings.mapEvolutionOnSiteIntervalHours, 1, 0, 168);

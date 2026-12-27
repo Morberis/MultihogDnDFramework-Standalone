@@ -96,6 +96,8 @@ export function prepareDungeonMapTransaction({
     currentTime = '',
     frozenAreaIds = [],
     observationAllowed = true,
+    transitContext = null,
+    documentOverride = null,
 }) {
     if (!context?.entryId) {
         return {
@@ -122,7 +124,7 @@ export function prepareDungeonMapTransaction({
     const priorOperation = priorOperations.find(item => (typeof item === 'string' ? item : item?.id) === operationId);
     if (operationId && priorOperation) {
         if (typeof priorOperation === 'string' || priorOperation.signature === signature) {
-            return { ok: true, alreadyApplied: true, operationId, createdAssets: [], createdAreas: [], chronicles: [] };
+            return { ok: true, alreadyApplied: true, operationId, createdAssets: [], createdAreas: [], chronicles: [], departures: [] };
         }
         return {
             ok: false,
@@ -134,7 +136,13 @@ export function prepareDungeonMapTransaction({
             }],
         };
     }
-    const applied = applyDungeonMapTransaction(fresh.document, transaction, { currentTime, frozenAreaIds, observationAllowed });
+    const baseDocument = documentOverride || fresh.document;
+    const applied = applyDungeonMapTransaction(baseDocument, transaction, {
+        currentTime,
+        frozenAreaIds,
+        observationAllowed,
+        ...(transitContext ? { transitContext } : {}),
+    });
     if (!applied.ok) return applied;
     const operationIds = [
         ...priorOperations,
@@ -145,10 +153,13 @@ export function prepareDungeonMapTransaction({
         alreadyApplied: false,
         operationId: applied.operationId,
         observationOnly: applied.observationOnly,
+        document: applied.document,
+        operationIds,
         operations: [{ op: 'setMap', id: context.entryId, document: applied.document, operationIds }],
         expectedBookRevisions: { [fresh.book]: fresh.bookRevision },
         createdAssets: applied.createdAssets || [],
         createdAreas: applied.createdAreas || [],
         chronicles: applied.chronicles || [],
+        departures: applied.departures || [],
     };
 }

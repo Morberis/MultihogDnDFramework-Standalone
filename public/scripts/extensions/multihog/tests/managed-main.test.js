@@ -169,6 +169,17 @@ describe('derived managed Main', () => {
         ].join('\n'));
     });
 
+    it('keeps standalone roll placement in generated built-in RNG prompts', () => {
+        const template = readFileSync(new URL('../sysprompt.txt', import.meta.url), 'utf8');
+        const standalone = buildManagedMainPrompt(template, { rngEnabled: true });
+        const tool = buildManagedMainPrompt(template, { rngEnabled: true, diceFunctionTool: true });
+        const d100 = buildManagedMainPrompt(template, { rngEnabled: true, diceD100Mode: true });
+
+        expect(standalone).toContain('Put every attack, save, skill check, and damage roll on its own line.');
+        expect(tool).toContain('Put each roll on its own line with a blank line before and after; never put narration on a roll line.');
+        expect(d100).toContain('Put each attack, save, check, and damage roll on its own line, with a blank line before and after; never put narration on a roll line.');
+    });
+
     it.each(['sysprompt.txt', 'sysprompt_legacy.txt'])('builds the shipped %s without a host runtime', file => {
         const template = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
         const content = buildManagedMainPrompt(template);

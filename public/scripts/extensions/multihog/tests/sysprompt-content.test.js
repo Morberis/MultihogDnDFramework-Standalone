@@ -6,6 +6,7 @@ import { DEFAULT_MAP_AGENT_CLASSIFIER_SYSTEM_PROMPT } from '../map-agent-classif
 
 describe('system-prompt section content normalization', () => {
     const tag = 'homebrew_and_custom_classes';
+    const rollPlacementRule = 'Put every attack, save, skill check, and damage roll on its own line. Leave a blank line before and after each roll; never place narration on the same line as a roll.';
     const corrupted = `<homebrew_and_custom_classes>
 <homebrew_and_custom_classes>
 <homebrew_and_custom_classes>
@@ -64,6 +65,16 @@ If the party is traveling through a dangerous area, you can narrate enemy encoun
             expect(source.replaceAll('\r\n', '\n')).toContain(expectedBlock);
             expect(source).not.toContain('Batch both RollTheDice calls together');
         }
+    });
+
+    it('keeps combat roll placement consistent in the shipped narrator prompts', () => {
+        const sources = [
+            RT_PROMPTS['sysprompt.txt'],
+            RT_PROMPTS['sysprompt_legacy.txt'],
+            readFileSync(new URL('../sysprompt.txt', import.meta.url), 'utf8'),
+            readFileSync(new URL('../sysprompt_legacy.txt', import.meta.url), 'utf8'),
+        ];
+        for (const source of sources) expect(source).toContain(rollPlacementRule);
     });
 
     it('spells out damage types in every shipped combat prompt example', () => {

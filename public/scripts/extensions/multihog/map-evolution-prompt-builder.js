@@ -1,5 +1,6 @@
 /** Pure Map Evolution prompt composition shared by server-owned jobs. */
 import { formatDungeonMapForEvolution, normalizeMapSiteKind } from './dungeon-reality.js';
+import { formatClashReceiptsForCorrection } from './map-clash-lib.js';
 import { evolutionAttentionHint, evolutionClockLandmarks, formatEvolutionThreadLine, formatEvolutionElapsedMinutes, stripEvolutionDigestSitePrefix } from './map-evolution-lib.js';
 
 export const EVOLUTION_AUTHORITY_CONTRACT = `AUTONOMOUS EVOLUTION RULES
@@ -140,7 +141,7 @@ ${recentStory || '(None — lookback is 0 or chat is empty.)'}
 This block may be empty. When present, it is global recent play — not pre-filtered to this site. Apply only facts that belong to THIS map: occupants who left, went elsewhere, joined the party away from here, died off-map, or other contradictions with CURRENT MAP. Ignore unrelated events on other maps. Map Updater runs only on the party's current map; Map Evolution runs on every due map and must reconcile stale ACTIVE occupancy when play says someone is gone. Do not restage events in the frozen bubble. When empty, evolve from the map, time window, backlog, threads, and World Reports only.`;
 }
 
-export function initialUserPrompt({ site, trigger, worldReports, digest, bubble, currentLocation, partyIsHere, onSitePreset = 'dynamic', timeWindow, backlog, threads, directInstruction = '', recentStory = '', curveball }) {
+export function initialUserPrompt({ site, trigger, worldReports, digest, bubble, currentLocation, partyIsHere, onSitePreset = 'dynamic', timeWindow, backlog, threads, directInstruction = '', recentStory = '', curveball, outgoingRoutes = '' }) {
     const kind = normalizeMapSiteKind(site.document?.kind);
     const bubbleLine = bubble.area
         ? `${bubble.area.id} (${bubble.area.name})${bubble.combatActive ? ' — combat is active' : ''}`
@@ -192,7 +193,7 @@ Use earlier commits and quiet time to explain current developments. Do not repea
 ## OPEN CAUSAL THREADS (THIS SITE)
 ${formatEvolutionThreads(threads || { open: [], entries: [] })}
 
-Skip live threads whose actors are dormant. Close completed observations and spent threads on the same subject with thread_status "resolved".
+Skip live threads whose actors are dormant. Close completed observations and spent threads on the same subject with thread_status "resolved". A [PRIVATE INTENT: ...] tag on an arrival thread is known only to the arriving group, never to local defenders unless observed.
 
 ## PLAYER BUBBLE (FROZEN)
 ${partyIsHere ? bubbleLine : '(Party is not inside this site. No freeze.)'}
@@ -205,7 +206,11 @@ ${currentLocation || 'Unknown'}
 ${formatDungeonMapForEvolution(site.document, partyIsHere ? currentLocation : '')}
 
 ${formatRecentStoryBlock(recentStory)}
-
+${outgoingRoutes ? `
+## OUTGOING ROUTES
+${outgoingRoutes}
+These are physical routes and HOSTED GATEWAY links from this site plus brief regional overviews of destinations (never live interior conditions or player-only secrets). DEPART_ASSET always leaves THIS site (${site.siteRoot}) toward to_site — never emit DEPART_ASSET if a group wants to stay at or has already reached ${site.siteRoot}. Never use SET_ASSET state LEFT to travel to a MAPPED site listed above; reserve LEFT strictly for unmapped/off-world exits. When a CREATURE or GROUP leaves along a MAPPED route or HOSTED GATEWAY, use DEPART_ASSET with evidence "EVOLVED", exact route_id, to_site, travel_minutes, optional travel_posture ("conspicuous" | "normal" | "cautious" | "evasive", default "normal" — overland routes only, based on size, light, road vs off-trail route, scouting, or deliberate evasion), cause, purpose, and thread_status "transformed". For overland routes, estimate travel_minutes realistically from distance in km and group circumstances (ordinary marching on foot is roughly 3–5 km/h; faster if mounted or light scouts, slower if encumbered, wounded, stealthing, or in rough terrain). For a HOSTED GATEWAY, use travel_minutes: 0 for an immediate crossing (or brief positive minutes) and account for any obstruction shown in "Opposite-side gateway boundary" rather than walking straight through a barricade or seal. To barricade or seal a hosted entrance on this map, update the SUBDUNGEON/SUBINTERIOR gateway's detail (never its state) and/or ADD_ASSET an OBJECT barricade in that area. Carried items travel automatically; do not follow DEPART_ASSET with operations on the departed carrier or its cargo. Never use ADD_ASSET to spawn arrivals, scouts, or reinforcements from a MAPPED site listed above — they must actually depart from that site via DEPART_ASSET and arrive through transit. Keep geography distinct: obstacles or landmarks reported in an arrival handoff belong to the named origin/destination site, not this site's gate.
+` : ''}
 ## WORLD REPORT PRESSURES
 ${reportBlock}
 
@@ -225,8 +230,9 @@ ${initiative}
 Output only the required JSON object. Include report_outcomes when World Report pressures are supplied: [{"report_id":"exact supplied id","status":"materialized|already_realized_by_play|considered"}]. Use {"noop":true} only if no valid change or closure fits. When in doubt between stasis and a plausible change, choose change.`;
 }
 
-export function correctionPrompt({ site, priorOutput, errors, attempt, ...options }) {
+export function correctionPrompt({ site, priorOutput, errors, attempt, clashReceipts = [], ...options }) {
     const frozen = errors?.filter(error => error.code === 'PLAYER_BUBBLE_FROZEN') || [];
+    const clashBlock = formatClashReceiptsForCorrection(clashReceipts);
     const reminder = frozen.length ? `
 
 FROZEN AREA CORRECTION
@@ -240,7 +246,7 @@ Requested site: ${site.siteRoot}
 VALIDATION ERRORS
 ${formatFailure(errors)}
 
-Field reminder: Every operation needs cause. DEAD/DESTROYED also needs actor ("party", an asset id, or a short off-map name). Packs are one GROUP with count (2-99), not many singleton CREATUREs. SET_ASSET count for attrition. MOVE_ASSET uses "to" and optional "from", never "location". SET_AREA geometry_append is an array of strings. ADD_ASSET uses "location" for the destination area.
+Field reminder: Every operation MUST include "evidence": "EVOLVED" and a short cause (one brief sentence, ~25 words). Use "thread_status" (never "thread"). DEAD/DESTROYED also needs actor ("party", an asset id, or a short off-map name). Packs are one GROUP with count (2-99), not many singleton CREATUREs. SET_ASSET count for attrition. MOVE_ASSET uses "to", optional "from", and optional "detail" (update "detail" if it still names the old area), never "location". SET_CONNECTION uses "from", "to", "state", and "detail" (never "asset_id", "connection_id", or "direction"). SET_AREA uses "area_id" (never "asset_id") and "geometry_append" (array of strings). On SUBDUNGEON/SUBINTERIOR gateways, only "detail" (and "knowledge") may change — never "state". ADD_ASSET uses "location" for the destination area. DEPART_ASSET uses "evidence": "EVOLVED", "asset_id", "route_id", "to_site", "travel_minutes" (integer 1-525600 for overland routes; 0-525600 for HOSTED GATEWAY), optional "travel_posture" ("conspicuous" | "normal" | "cautious" | "evasive"), "purpose", and "cause" (no "state" or "detail").${clashBlock}
 
 PREVIOUS OUTPUT EXCERPT (up to 1000 characters)
 ${String(priorOutput || '').slice(0, 1000)}

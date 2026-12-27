@@ -1,9 +1,44 @@
 import { describe, expect, it, vi } from 'vitest';
+vi.mock('../../../../script.js', () => ({ substituteParams: () => 'Kieran Coppervein' }));
 vi.mock('../memo-processor.js', () => ({ decodeHtml: value => value }));
 vi.mock('../../../multihog/visual-reference-clear.js', () => ({}));
-vi.mock('../../../multihog/visual-state.js', () => ({ readVisualState: () => ({ customPortraits: { 'Mara Vell': 'mara', 'Éva Stone': 'eva' } }) }));
-vi.mock('../../../multihog/combat-tool-contract.js', () => ({ combatRoster: () => [] }));
+vi.mock('../../../multihog/visual-state.js', () => ({
+    readVisualState: vi.fn(() => ({ customPortraits: { 'Mara Vell': 'mara', 'Éva Stone': 'eva' } })),
+}));
 import { decorateMessagePortraits, prosePortraitMatcher } from '../../../multihog/combat-turns.js';
+import { readVisualState } from '../../../multihog/visual-state.js';
+
+describe('combat heading portraits', () => {
+    it.each([
+        { label: '{{user}}', playerCharacter: { name: 'Kieran Coppervein' } },
+        { label: '{{user}}', playerCharacter: null },
+        { label: 'Kieran Coppervein', playerCharacter: { name: 'Kieran the Ranger' } },
+    ])('resolves the player heading from $label with a PC Card of $playerCharacter', ({ label, playerCharacter }) => {
+        const actorId = '11111111-1111-4111-8111-111111111111';
+        vi.mocked(readVisualState).mockReturnValueOnce({
+            playerCharacter,
+            currentMemo: `[CHARACTER]\n${label} (Ranger): 22/32 HP\n[/CHARACTER]`,
+            visualReferencesBySubjectId: { player: { available: true, category: 'PLAYER', reference: '/player.webp' } },
+            memoActorBindings: { [actorId]: { label: 'Mira Voss (Scout)' } },
+            visualReferencesByActorId: { [actorId]: { actorId, available: true, reference: '/party.webp' } },
+        });
+        vi.stubGlobal('document', { createElement: () => ({ addEventListener() {} }) });
+        const headings = ['Kieran Coppervein', 'Mira Voss'].map(name => {
+            const textContent = '⚔ ' + name;
+            return { textContent, childElementCount: 0, parentElement: { textContent },
+                closest: () => null, classList: { add() {} }, replaceChildren: vi.fn() };
+        });
+        try {
+            const root = { querySelector: () => null, querySelectorAll: selector => selector === 'p > strong:only-child'
+                ? headings : headings.map(heading => heading.parentElement) };
+            decorateMessagePortraits(root, { message_id: 'combat' }, true);
+            expect(headings[0].replaceChildren).toHaveBeenCalledWith(expect.objectContaining({ src: '/player.webp' }), 'Kieran Coppervein');
+            expect(headings[1].replaceChildren).toHaveBeenCalledWith(expect.objectContaining({ src: '/party.webp' }), 'Mira Voss');
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+});
 
 describe('prose portraits', () => {
     const state = { customPortraits: { 'Mara Vell': 'mara', 'Éva Stone': 'eva' } };

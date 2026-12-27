@@ -106,7 +106,7 @@ export function mountReview(root, draft, catalog, change) {
             if (value === null) delete obj.distance;
             change(draft);
         }).step = 'any';
-        obj.unit ||= defaultDistanceUnit();
+        obj.unit ||= obj.distance === undefined ? defaultDistanceUnit() : 'km';
         field(parent, 'Units', obj, 'unit', distanceUnitChoices().map(unit => [unit, unit]));
     }
     const indexById = new Map(ids.map((id, i) => [id, i]));
@@ -219,6 +219,13 @@ export function mountReview(root, draft, catalog, change) {
         field(node, 'Name', route, 'name');
         for (const key of ['from', 'to']) field(node, key, route, key, [['', 'Choose site'], ...anchors]);
         length(node, route);
+        for (const [i, bend] of (route.bends || []).entries()) {
+            subhead(node, 'Bend ' + (i + 1) + (i ? ' from previous bend' : ' from start'));
+            field(node, 'Bearing', bend, 'bearing');
+            length(node, bend);
+            action(node, 'Remove bend', () => route.bends.splice(i, 1));
+        }
+        if ((route.bends?.length || 0) < 16) action(node, 'Add bend', () => (route.bends ||= []).push({}));
         field(node, 'Known', route, 'known', 'checkbox');
         widen(field(node, 'Learned details', route, 'learned', 'text', value => { route.learned = value || ''; change(draft); }));
         action(node, route.remove ? 'Restore' : 'Remove route', () => {

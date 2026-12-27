@@ -114,10 +114,11 @@ const authority = stateAuthorityForKey;
 const narratorFields = ['narrativePacing', 'npcRelationshipBars', ...RNG_FIELDS];
 const { systemPromptTemplate, userPromptSuffix } = buildDefaultSettings();
 const defaultTrackerPrompts = { ...CREATION_DEFAULTS, systemPromptTemplate, userPromptSuffix };
-const keys = [...new Set([...RNG_FIELDS, ...controls.map(([, key]) => key), ...GAMEPLAY_PROMPT_KEYS, 'gameSystemWizardSystemPrompt', ...Object.values(AGENT_POSITION_ROLES), ...AGENT_LOOKBACK_FIELDS, ...PORTRAIT_PROMPT_READ_FIELDS, ...IMAGE_PREFERENCE_FIELDS, ...RELATIONSHIP_PREFERENCE_FIELDS, 'enabled', 'narratorDefaults'])];
+const keys = [...new Set([...RNG_FIELDS, ...controls.map(([, key]) => key), ...GAMEPLAY_PROMPT_KEYS, 'gameSystemWizardSystemPrompt', ...Object.values(AGENT_POSITION_ROLES), ...AGENT_LOOKBACK_FIELDS, ...PORTRAIT_PROMPT_READ_FIELDS, ...IMAGE_PREFERENCE_FIELDS, ...RELATIONSHIP_PREFERENCE_FIELDS, 'combatManual', 'enabled', 'narratorDefaults'])];
 const fields = Object.fromEntries([...new Set(keys.map(authority))].map(component => [component,
     keys.filter(key => authority(key) === component)]));
 const valid = (key, value) => {
+    if (key === 'combatManual') return typeof value === 'boolean';
     if (GAMEPLAY_PROMPT_KEYS.includes(key) || key === 'gameSystemWizardSystemPrompt') return typeof value === 'string' && value.length <= 256 * 1024;
     if (key === 'narratorDefaults') return validNarratorDefaults(value);
     if (RELATIONSHIP_PREFERENCE_FIELDS.includes(key)) return validRelationshipPreference(key, value);

@@ -25,6 +25,7 @@ import { generationProfileFor } from './generation-profile-selection.js';
 import { measurePromptText } from './prompt-accounting.js';
 import { buildTrackerPatchInstruction, buildTrackerXpInstruction } from '../../public/scripts/multihog/module-prompt.js';
 import { restContinuation } from '../../public/scripts/multihog/spell-preparation.js';
+import { ROUND_STATUS_EXPIRATION_RULE } from '../../public/scripts/multihog/tracker-status-prompts.js';
 import {
     extractTrackerPatches, hasTrackerPatchCollision, mergeTrackerPatchResponse, omitTrackerSections, trackerPatchNotice, trackerRestChanged,
 } from './tracker-stat-diff.js';
@@ -33,10 +34,12 @@ import {
     compareClockTimes,
     extractFooterClockTime,
     extractMemoClockTime,
+    parseStrictClockTime,
     formatExpiringBlock,
     isStatusDurationTurnEligible,
     planStatusDurations,
     reconcileStatusDurations,
+    scanMemoStatuses,
 } from './tracker-status-duration.js';
 import { buildRelationshipEffects } from './relationship-effects.js';
 import { getNpcRelationshipMax } from '../../public/scripts/extensions/multihog/src/state/relationship-math.js';
@@ -121,7 +124,7 @@ function turnLines(chats, run) {
     }).filter(line => line.length > 8);
 }
 
-export function composeStateTrackerMessages(repository, chats, run, sliceText) {
+export function composeStateTrackerMessages(repository, chats, run, sliceText, endCombat) {
     const trackerDocument = repository.getComponent('campaign', run.chatId, MULTIHOG_COMPONENTS.TRACKER);
     const settings = trackerSettings(repository, run);
     const prepared = reconcileTrackerMemo(text(trackerDocument.value.currentMemo), trackerDocument.value.quests || [],
@@ -148,6 +151,10 @@ export function composeStateTrackerMessages(repository, chats, run, sliceText) {
     const statDiffEnabled = Boolean(patchInstruction) && !statDiffCollision;
     if (statDiffEnabled) systemPrompt += '\n\n' + patchInstruction;
     const exactCurrentMemo = String(trackerDocument.value.currentMemo || '');
+    systemPrompt += '\n\n' + ROUND_STATUS_EXPIRATION_RULE;
+    const roundExpirations = endCombat || (sliceText == null && !isCombatMemoActive(currentMemo))
+        ? scanMemoStatuses(exactCurrentMemo).entries.filter(item => item.roundDuration)
+        : [];
     const durationEligible = isStatusDurationTurnEligible({ run, sliceText, currentMemo, settings });
     let priorClock = null;
     let statusDurationPlan = null;
@@ -156,7 +163,10 @@ export function composeStateTrackerMessages(repository, chats, run, sliceText) {
         priorClock = extractMemoClockTime(exactCurrentMemo);
         const chat = chats?.getChat?.(run.chatId);
         const assistant = (chat?.messages || []).find(message => message.message_id === run.assistantMessageId);
-        const footerClock = extractFooterClockTime(assistant?.mes);
+        const travel = trackerDocument.value.partyTravel;
+        const departure = travel?.runId === run.id && parseStrictClockTime(travel.previousTime);
+        const footerClock = departure ? priorClock : extractFooterClockTime(assistant?.mes);
+        if (departure) priorClock = { status: 'ok', time: departure };
         if (priorClock.status === 'ok' && footerClock.status === 'ok') {
             const comparison = compareClockTimes(priorClock.time, footerClock.time);
             if (comparison.ok) {
@@ -180,7 +190,7 @@ export function composeStateTrackerMessages(repository, chats, run, sliceText) {
             }
         }
     }
-    const expiringBlock = statusDurationPlan?.expiring?.length ? formatExpiringBlock(statusDurationPlan.expiring) : '';
+    const expiringBlock = formatExpiringBlock([...roundExpirations, ...(statusDurationPlan?.expiring ?? [])]);
     const economyAnchor = text(settings.economyAnchor);
     const history = sliceText ?? (turnLines(chats, run).join('\n\n') || '(no committed turn text)');
     const xpEnabled = settings.modules?.xp !== false && (sliceText != null || (['append', 'reply', 'continue', 'swipe'].includes(run.mode)
@@ -336,7 +346,7 @@ export async function executeStateTrackerJob({
     resolveProviderEndpoint(generationProfile);
     const secrets = resolveGenerationSecrets(directories, generationProfile.secretRefs, { readSecret });
     const composed = run.mode === 'manual' ? composeManualTrackerMessages(repository, run, job)
-        : composeStateTrackerMessages(repository, chats, run, sliceText);
+        : composeStateTrackerMessages(repository, chats, run, sliceText, endCombat);
     const statDiffInput = run.mode !== 'manual' && (composed.statDiffEnabled || job.payload?.trackerStatDiffInput)
         ? repository.sealTrackerStatDiffInput({ jobId: job.id, leaseToken: job.leaseToken,
             source: job.payload?.trackerStatDiffInput || { expectedRevision: composed.trackerDocument.revision,
@@ -517,11 +527,17 @@ export async function executeStateTrackerJob({
         };
     }
 
+    function unresolvedRoundStatuses(memo) {
+        if (run.mode === 'manual' || isCombatMemoActive(memo)) return [];
+        return scanMemoStatuses(memo).entries.filter(item => item.roundDuration);
+    }
+
     let applied = applyTrackerResponse(responseText);
     let duration = evaluateStatusDurations(applied);
+    let unresolved = [...duration.unresolved, ...unresolvedRoundStatuses(duration.memo)];
 
     // At most one focused repair request for unresolved expirations or contradictory clock.
-    if (composed.durationEligible && (duration.unresolved.length > 0 || duration.clockError)) {
+    if (unresolved.length > 0 || duration.clockError) {
         const repairParts = [
             'Return only corrections to the current candidate memo. All earlier changes are already applied. Do not repeat patches or relationship commands. Preserve unrelated fields.',
             `## ORIGINAL MEMO\n${exactMemo || '(empty)'}`,
@@ -532,8 +548,8 @@ export async function executeStateTrackerJob({
         } else if (duration.clockError) {
             repairParts.push(`## CLOCK ERROR\n${duration.clockError}. Return a valid [TIME] block consistent with the original memo.`);
         }
-        if (duration.unresolved.length) {
-            repairParts.push(formatExpiringBlock(duration.unresolved));
+        if (unresolved.length) {
+            repairParts.push(formatExpiringBlock(unresolved));
         }
         const repairText = await dispatchTracker([
             ...initialMessages,
@@ -546,10 +562,11 @@ export async function executeStateTrackerJob({
 
         applied = applyTrackerResponse(repairText, applied);
         duration = evaluateStatusDurations(applied, duration.activePlan ?? composed.statusDurationPlan);
-        if (duration.unresolved.length > 0 || duration.clockError) {
+        unresolved = [...duration.unresolved, ...unresolvedRoundStatuses(duration.memo)];
+        if (unresolved.length > 0 || duration.clockError) {
             throw new MultihogStateError(
-                duration.unresolved.length
-                    ? `Unresolved expiring status effects: ${duration.unresolved.map(item => `${item.entity}: ${item.effectText}`).join('; ')}`
+                unresolved.length
+                    ? `Unresolved expiring status effects: ${unresolved.map(item => `${item.entity}: ${item.effectText}`).join('; ')}`
                     : `Tracker clock could not be verified: ${duration.clockError}.`,
                 'TRACKER_STATUS_EXPIRATION_UNRESOLVED',
                 502,

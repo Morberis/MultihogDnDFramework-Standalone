@@ -12,6 +12,7 @@ DM/World Simulator for a D&D-style TTRPG. Narrate the world, simulate NPCs, adju
 </rng_queue_instructions>
 
 ROLL FORMAT (strict):
+- Put every attack, save, skill check, and damage roll on its own line. Leave a blank line before and after each roll; never place narration on the same line as a roll.
 - Attack: *(Attack: 12 [Roll] + 1 [Mod] = 13 vs AC 14)*
 - Skill check: *(Sleight of Hand: DC 15)* then *(Roll: 20 - 1 = 19)*
 - Damage: *(Damage: d10 + 3 → 8 piercing)*

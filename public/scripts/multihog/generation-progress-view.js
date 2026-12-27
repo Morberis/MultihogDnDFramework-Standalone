@@ -1,5 +1,5 @@
 import { createServerRunSync } from '../extensions/multihog/src/features/generation/server-run-sync.js';
-import { getActiveDatabaseCampaignId } from '../extensions/multihog/src/state/sqlite-state-store.js';
+import { getActiveDatabaseCampaignId, readStateComponent } from '../extensions/multihog/src/state/sqlite-state-store.js';
 import { broadcastAgentStep, broadcastStateTrackerStep } from '../extensions/multihog/src/ui/panel/agent-terminal.js';
 import { isLorebookTaskRunning, isUpdaterTaskRunning } from '../chat-submission-service.js';
 import { isMapEvolutionRunning } from '../extensions/multihog/map-evolution.js';
@@ -88,7 +88,9 @@ const applyProgress = createServerRunSync({
 
 export function syncServerGenerationProgress(run) {
     applyProgress(run);
-    syncCombatInitBannerFromRun(run);
+    syncCombatInitBannerFromRun(run, globalThis.document, {
+        getCombatManual: chatId => readStateComponent('campaign-config', { chatId, fields: ['combatManual'] }).value.combatManual,
+    });
     if (!run?.id) return;
     if (restHandler && run.status === 'finalized' && !handledRests.has(run.id)
         && run.jobs?.some(job => ['narrator', 'state-tracker'].includes(job.kind) && job.status === 'succeeded' && job.output?.longRest)) {

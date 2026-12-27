@@ -161,6 +161,35 @@ test('smooth streaming ignores stale shorter checkpoints and drains before the f
     expect(committed).toHaveBeenCalledTimes(1);
 });
 
+test.each(['', 'The gate'])('smooth streams a committed reply after a missing or partial preview (%j)', preview => {
+    const display = createGenerationDraftDisplay({ getSmoothStreaming: () => ({ enabled: true, speed: 50 }) });
+    const render = jest.fn();
+    const committed = jest.fn();
+    const text = 'The gate creaks open.';
+    if (preview) {
+        display.show('run', preview, '', render);
+        jest.runAllTimers();
+    }
+
+    display.finish('run', () => display.show('run', text, '', render), committed);
+    expect(render).toHaveBeenLastCalledWith(preview ? preview + ' ' : 'T');
+    expect(committed).not.toHaveBeenCalled();
+    jest.runAllTimers();
+    expect(render).toHaveBeenLastCalledWith(text);
+    expect(committed).toHaveBeenCalledTimes(1);
+});
+
+test('a skipped reveal or forced commit bypasses pacing for the final reply', () => {
+    const display = createGenerationDraftDisplay({ getSmoothStreaming: () => ({ enabled: true, speed: 50 }) });
+    const reveal = jest.fn(), committed = jest.fn();
+    display.show('run', 'The gate', '', jest.fn());
+    display.skip();
+    display.finish('run', reveal, committed);
+    display.finish('next', reveal, committed, { forceCommit: true });
+    expect(reveal).not.toHaveBeenCalled();
+    expect(committed).toHaveBeenCalledTimes(2);
+});
+
 test('smooth streaming reveals CYOA buttons immediately once the reveal reaches them', () => {
     const display = createGenerationDraftDisplay({
         getSmoothStreaming: () => ({ enabled: true, speed: 0, noThink: false }),

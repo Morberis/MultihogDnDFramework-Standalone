@@ -196,7 +196,14 @@ function syncControls(doc, banner, run, job, waiting, serverWaiting, localWaitin
         }
     };
     const next = banner.querySelector('.rt-batch-next');
-    const manual = view?.active ? Boolean(view.manual) : Boolean(job?.payload?.combatManual);
+    const savedManual = actions.getCombatManual?.(run.chatId);
+    const hasLocalOverride = view?.manualOverride != null;
+    const manual = hasLocalOverride ? Boolean(view.manual) : typeof savedManual === 'boolean'
+        ? savedManual
+        : view?.active ? Boolean(view.manual) : Boolean(job?.payload?.combatManual);
+    if (view?.active && !hasLocalOverride && typeof savedManual === 'boolean' && view.manual !== savedManual) {
+        actions.sliceGate?.setManual?.(savedManual, { visibleLength: actions.getVisibleLength?.() ?? 0 });
+    }
     mode.textContent = manual ? 'Manual' : 'Auto';
     mode.setAttribute('aria-label', 'Automatically continue combat batches');
     mode.setAttribute('aria-pressed', String(!manual));
@@ -381,6 +388,7 @@ export function syncCombatInitBannerFromRun(run, root = globalThis.document, {
     sliceGate = getSharedCombatSliceGate(),
     getVisibleLength = registeredVisibleLengthReader,
     persistManual = defaultPersistManual,
+    getCombatManual,
 } = {}) {
     if (!root || !run?.id || !run?.chatId) return null;
 
@@ -415,7 +423,7 @@ export function syncCombatInitBannerFromRun(run, root = globalThis.document, {
     }
 
     const options = {
-        getActiveChatId, control, retryCombat, confirmRetry, reviewRewind, reloadChat, readChatIdentity,
+        getActiveChatId, control, retryCombat, confirmRetry, reviewRewind, reloadChat, readChatIdentity, getCombatManual,
         sliceGate, getVisibleLength, persistManual,
     };
     attachStreamListener(doc, run, options);

@@ -218,7 +218,7 @@ describe('Map Evolution', () => {
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('CreateAreaMap owns peer-map attachment');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('SET_ASSET notEntered:false');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('MOVE_ASSET uses to (required)');
-        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('Every operation MUST use evidence "EVOLVED" and include cause');
+        expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('Every operation MUST use evidence "EVOLVED" and include a short cause');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('DEAD or DESTROYED also requires actor');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('set duration to ""');
         expect(DEFAULT_MAP_EVOLUTION_SYSTEM_PROMPT).toContain('SET_ASSET state LEFT');
@@ -780,17 +780,17 @@ describe('Map Evolution', () => {
         expect(memory.threadText).not.toContain('DIGEST DIGEST');
     });
 
-    it('defaults the history-compression threshold to 10000 tokens', () => {
-        expect(DEFAULT_MAP_EVOLUTION_COMPRESS_THRESHOLD).toBe(10000);
-        expect(normalizeMapEvolutionCompressThreshold(undefined)).toBe(10000);
-        expect(normalizeMapEvolutionCompressThreshold('10000')).toBe(10000);
+    it('defaults the history-compression threshold to 3500 tokens', () => {
+        expect(DEFAULT_MAP_EVOLUTION_COMPRESS_THRESHOLD).toBe(3500);
+        expect(normalizeMapEvolutionCompressThreshold(undefined)).toBe(3500);
+        expect(normalizeMapEvolutionCompressThreshold('3500')).toBe(3500);
         expect(DEFAULT_MAP_EVOLUTION_NARRATOR_COMMIT_TOKENS).toBe(2000);
         expect(normalizeMapEvolutionNarratorCommitTokens(undefined)).toBe(2000);
         expect(normalizeMapEvolutionNarratorCommitTokens('2000')).toBe(2000);
         expect(normalizeMapEvolutionNarratorCommitTokens(50)).toBe(200);
         expect(normalizeMapEvolutionNarratorCommitTokens(99999)).toBe(20000);
         expect(estimateMapHistoryTokens('abcd')).toBe(1);
-        expect(evolutionHistoryNeedsCompression({}, 'LOC:6', 10000)).toBe(false);
+        expect(evolutionHistoryNeedsCompression({}, 'LOC:6', 3500)).toBe(false);
         const bulky = {};
         bulky['LOC:6'] = Array.from({ length: 400 }, (_, i) => ({
             id: `closed:${i}`,
@@ -1305,7 +1305,7 @@ describe('Map Evolution', () => {
         expect(browserEvolution).toContain('submitEvolutionTask');
         expect(evolution).toContain('OPEN CAUSAL THREADS (THIS SITE)');
         expect(evolution).toContain('settings.mapEvolutionThreadsBySite');
-        expect(evolution).toContain('Field reminder: Every operation needs cause');
+        expect(evolution).toContain('Field reminder: Every operation MUST include "evidence": "EVOLVED" and a short cause');
         expect(evolution).not.toContain('groundMapsAfterWorldProgression');
         expect(browserEvolution).not.toContain('maybeRunMapEvolution');
         expect(browserEvolution).not.toContain('persistMapEvolutionState');
@@ -1375,12 +1375,12 @@ describe('Map Evolution', () => {
         expect(settingsMarkup).toMatch(/id="rpg_map_evolution_lookback"[^>]*max="100"/);
         expect(settingsMarkup).toMatch(/id="rpg_map_evolution_max_tokens"[^>]*max="32000"/);
         expect(settingsMarkup).toContain('id="rpg_map_evolution_compress_enabled"');
-        expect(settingsMarkup).toMatch(/id="rpg_map_evolution_compress_threshold"[^>]*value="10000"/);
+        expect(settingsMarkup).toMatch(/id="rpg_map_evolution_compress_threshold"[^>]*value="3500"/);
         expect(settingsMarkup).toMatch(/id="rpg_map_evolution_narrator_commit_tokens"[^>]*value="2000"/);
         expect(settingsMarkup).toContain('Map Evolution memory');
         expect(settingsMarkup).toContain('transferred to the <b>narrator</b>');
         expect(defaultsSource).toContain('mapEvolutionLookback: 20');
-        expect(defaultsSource).toContain('mapEvolutionCompressThreshold: 10000');
+        expect(defaultsSource).toContain('mapEvolutionCompressThreshold: 3500');
         expect(defaultsSource).toContain('mapEvolutionNarratorCommitTokens: 2000');
         const configurationSource = readFileSync(new URL('../../../multihog/native-agent-configuration.js', import.meta.url), 'utf8');
         expect(configurationSource).toContain('rpg_map_evolution_lookback');

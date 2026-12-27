@@ -87,6 +87,7 @@ export function createCombatSliceGate({ onChange } = {}) {
             runId: state.runId,
             chatId: state.chatId,
             manual: state.manual,
+            manualOverride: state.manualOverride,
             batchSize: state.batchSize,
             revealedIndex: state.revealedIndex,
             settledSliceIndex: state.settledSliceIndex,

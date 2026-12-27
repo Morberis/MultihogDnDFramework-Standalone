@@ -7,7 +7,11 @@ import { readNativeGenerationProfile } from './native-profile-capture.js';
 import { resolveGenerationSecrets, resolveProviderEndpoint } from './provider-dispatch.js';
 import { MultihogStateError } from './errors.js';
 import { commitGenerationMutation } from './generation-transaction.js';
-import { geographyReferences, occupiedLocationChain } from './spatial-context.js';
+import { geographyReferences, occupiedLocationChain, relativeCatalog } from './spatial-context.js';
+import { normalizeJourneysList } from '../../public/scripts/extensions/multihog/map-transit-lib.js';
+import { journeyPositionAt } from '../../public/scripts/extensions/multihog/map-enroute-lib.js';
+import { extractCurrentTimeStr, parseInWorldTime } from '../../public/scripts/extensions/multihog/memo-processor.js';
+import { findLatestDungeonLocation, isOpenCountryLocation } from '../../public/scripts/extensions/multihog/dungeon-reality.js';
 
 function demand(condition, message) {
     if (!condition) throw new MultihogStateError(message, 'INVALID_GEOGRAPHY', 400);
@@ -98,9 +102,9 @@ async function propose(context, current, target, pending) {
     const history = db.prepare('SELECT payload_json FROM chat_messages WHERE chat_id=? ORDER BY ordinal DESC LIMIT 24')
         .all(source.chatId).reverse().map(row => String(JSON.parse(row.payload_json).mes || '').slice(-1200));
     const draft = { locations: [], territories: [], sites: [], routes: [], evidence: [], inferences: [], conflicts: [] };
-    const circles = world && territoryGeometry(world, rows);
+    const positions = relativeCatalog(world, rows);
     const catalog = rows.map(row => ({ id: row.id, label: row.label, parentId: row.parentId, tier: row.tier,
-        hostId: row.hostId, position: world?.sites[row.id] || circles?.[row.id] }));
+        hostId: row.hostId, position: positions[row.id] }));
     const batches = pending || target ? 1 : Math.max(1, Math.ceil(rows.length / 24));
     demand(batches <= 84, 'Too many locations for one review.');
     for (let n = 0; n < batches; n++) {
@@ -277,6 +281,52 @@ export async function adventureGeography(context, input) {
             ...(row.overview ? { fields: { Overview: row.overview } } : {}) })) };
 }
 
+export function projectPartyMarker(view, chain, scopeId, travel) {
+    const site = chain.find(row => row.tier === 'T2');
+    const areas = chain.filter(row => row.tier === 'T1');
+    const visible = new Set(view.territories.map(row => row.id));
+    for (const row of view.sites) for (const area of row.territories || []) visible.add(area.id);
+    const territoryIds = areas.map(row => row.id).filter(id => visible.has(id));
+    // An occupied site supersedes the last travel fix, including after geography corrections.
+    if (site) {
+        const point = view.sites.find(row => row.id === site.id);
+        return Number.isFinite(point?.x) && Number.isFinite(point.y) ? { x: point.x, y: point.y, territoryIds } : null;
+    }
+    if (!areas.length || travel?.scopeId !== scopeId || travel.territoryId !== areas[0].id) return null;
+    const { x, y } = travel.position || {};
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    const marker = { x, y, territoryIds };
+    const leg = travel.leg;
+    if (leg?.routeId && Number.isFinite(leg.progress) && leg.progress >= 0 && leg.progress <= 1
+        && view.routes.some(route => route.id === leg.routeId)) {
+        marker.routeId = leg.routeId;
+        marker.progress = leg.forward ? leg.progress : 1 - leg.progress;
+    }
+    return marker;
+}
+
+export function projectRoadTraffic(routes, journeys, memo, contact) {
+    const time = extractCurrentTimeStr(String(memo || '').match(/\[TIME\]([\s\S]*?)\[\/TIME\]/i)?.[1]);
+    const now = parseInWorldTime(time);
+    if (!Number.isFinite(now)) return { time: null, travelers: [] };
+    const byId = new Map(routes.map(route => [route.id, route]));
+    const travelers = [];
+    for (const journey of normalizeJourneysList(journeys)) {
+        const carrier = journey.payload?.carrier;
+        const route = byId.get(journey.routeId);
+        if (!carrier || !route || journey.connectionKind !== 'route' || journey.status !== 'in_transit') continue;
+        // A parley can outlast the original ETA. Evolution rebases the departure as time advances.
+        const held = journey.id === contact?.journeyId && Number.isFinite(contact.at);
+        const at = held ? Math.min(now, Math.max(contact.at, journey.departedAtMinutes)) : now;
+        if (at < journey.departedAtMinutes || at >= journey.arrivesAtMinutes) continue;
+        const progress = journeyPositionAt(journey, route, at);
+        if (!Number.isFinite(progress)) continue;
+        travelers.push({ routeId: route.id, progress, forward: journey.fromSiteId === route.from,
+            name: carrier.name || 'Traveler', count: Number.isInteger(carrier.count) ? carrier.count : 1, held });
+    }
+    return { time, travelers };
+}
+
 export async function worldRequest(context, request) {
     const { repository, lore } = context;
     const { chatId, action, draft, source, mutationId } = request;
@@ -392,8 +442,18 @@ export async function worldRequest(context, request) {
     ).all(chatId).reverse().map(row => {
         try { return JSON.parse(row.payload_json); } catch { return null; }
     }).filter(Boolean);
-    const occupiedIds = occupiedLocationChain(current.rows, recentMessages).map(row => row.id);
-    return { active: true, ...projectWorld(current.world, current.rows, gm, occupiedIds),
+    const chain = occupiedLocationChain(current.rows, recentMessages);
+    const view = projectWorld(current.world, current.rows, gm, chain.map(row => row.id));
+    const tracker = repository.getStoredComponent('campaign', chatId, 'tracker').value;
+    const travel = tracker.partyTravel;
+    const party = projectPartyMarker(view, chain, current.source.scopeId, travel);
+    if (gm) {
+        const map = repository.getStoredComponent('campaign', chatId, 'map').value;
+        const contact = travel?.scopeId === current.source.scopeId && isOpenCountryLocation(findLatestDungeonLocation(recentMessages))
+            ? travel.contact : null;
+        view.traffic = projectRoadTraffic(view.routes, map.mapEvolutionJourneys, tracker.currentMemo, contact);
+    }
+    return { active: true, ...view, ...(party && { party }),
         ...(gm ? { source: current.source, locations: current.rows } : {}) };
 }
 

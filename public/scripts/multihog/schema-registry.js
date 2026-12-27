@@ -34,7 +34,7 @@ export const NORMALIZED_HISTORY_STATE_KEYS = Object.freeze(['memoHistory', 'dung
 
 const COMPONENT_KEYS = Object.freeze({
     [MULTIHOG_COMPONENTS.TRACKER]: Object.freeze([
-        'currentMemo', 'combatDefeatedUi', 'combatSchedule', 'combatAftermath', 'lastDelta', 'quests',
+        'partyTravel', 'currentMemo', 'combatDefeatedUi', 'combatSchedule', 'combatAftermath', 'lastDelta', 'quests',
         'lastProcessedLevel', 'pendingLevelUp', 'progressionQueue', 'earnedLevels',
         'playerCharacter', 'npcRelationshipMax', 'npcRelationshipValues', 'npcRelationshipLog',
         'memoActorBindings', 'benchEtaByActorId', 'debugBenchEtaByActorId',
@@ -52,7 +52,7 @@ const COMPONENT_KEYS = Object.freeze({
     [MULTIHOG_COMPONENTS.MAP]: Object.freeze([
         'dungeonReality', 'dungeonMapRevealAll', 'mapUpdaterLastSiteRoot',
         'mapUpdaterPendingExitRoot', 'mapCreationFailuresBySite',
-        'mapEvolutionBacklogBySite', 'mapEvolutionThreadsBySite',
+        'mapEvolutionBacklogBySite', 'mapEvolutionThreadsBySite', 'mapEvolutionJourneys',
         'mapEvolutionSelectedSiteIds',
         'mapEvolutionWorldReportLookback', 'mapEvolutionWorldReportApplications',
         'worldProgressionSkeletonFactions', 'worldProgressionSkeletonLocations',
@@ -87,6 +87,7 @@ const COMPONENT_KEYS = Object.freeze({
         'worldProgressionInjectionDepth', 'worldProgressionInjectionRole',
         'worldProgressionLocationsPerReport', 'worldProgressionLocationRandomize', 'worldProgressionDrift',
         'setup', 'lorebookScopeId', 'economyAnchor', 'economySchema', 'campaignLevelUpReferenceDocs', 'progressionSettings',
+        'verboseLogging',
     ]),
 });
 

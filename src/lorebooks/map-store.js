@@ -246,9 +246,19 @@ function resolveHostingFromDb(database, entryId, document, hosting) {
         };
     }
     if (!document.hostSite) return { hostEntryId: null, hostAreaId: null };
+    const existing = database.prepare('SELECT host_entry_id, host_area_id FROM map_sites WHERE entry_id = ?').get(entryId);
+    let hostEntryId = null;
+    let hostAreaId = hosting?.hostAreaId ? String(hosting.hostAreaId) : null;
+    if (existing?.host_entry_id != null && hasStoredMap(database, Number(existing.host_entry_id))) {
+        hostEntryId = Number(existing.host_entry_id);
+        if (!hostAreaId && existing.host_area_id) hostAreaId = String(existing.host_area_id);
+        if (hostAreaId) return { hostEntryId, hostAreaId };
+    }
     const entry = database.prepare('SELECT id, lorebook_id, parent_id FROM entries WHERE id = ?').get(entryId);
-    let hostEntryId = entry?.parent_id == null ? null : Number(entry.parent_id);
-    if (hostEntryId != null && !hasStoredMap(database, hostEntryId)) hostEntryId = null;
+    if (hostEntryId == null) {
+        hostEntryId = entry?.parent_id == null ? null : Number(entry.parent_id);
+        if (hostEntryId != null && !hasStoredMap(database, hostEntryId)) hostEntryId = null;
+    }
     if (hostEntryId == null && entry) {
         const wanted = normalizeEntryText(document.hostSite);
         const candidates = database.prepare(`SELECT DISTINCT e.id, e.category, e.label, e.parent_id FROM map_sites m
@@ -261,8 +271,7 @@ function resolveHostingFromDb(database, entryId, document, hosting) {
             || normalizeEntryText(candidate.label) === wanted);
         if (matched.length === 1) hostEntryId = Number(matched[0].id);
     }
-    if (hostEntryId == null) return { hostEntryId: null, hostAreaId: hosting?.hostAreaId ? String(hosting.hostAreaId) : null };
-    let hostAreaId = hosting?.hostAreaId ? String(hosting.hostAreaId) : null;
+    if (hostEntryId == null) return { hostEntryId: null, hostAreaId };
     if (!hostAreaId) {
         const leaf = leafLocationName(document.site);
         const asset = database.prepare(`SELECT location FROM map_assets WHERE entry_id = ?

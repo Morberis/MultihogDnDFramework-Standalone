@@ -12,7 +12,7 @@ export const operations = {
 export const samples = { who: 'Mira', for: 'Stealth', formula: '2d6+3', target: 14, compare: 'lte',
     min: 0, max: 1, labels: ['Heads', 'Tails'], options: ['Rain', 'Sun'], weights: [1, 2],
     faces: ['Blank', 'Blank', 'Star'], count: 4, sides: 6, trigger: 6, cap: 5 };
-const reserved = ['RollTheDice', 'RollTheDiceD100', 'BenchPartyMember', 'CreateAreaMap', 'start_combat', 'join_combat', 'join_party', 'long_rest'];
+const reserved = ['RollTheDice', 'RollTheDiceD100', 'BenchPartyMember', 'CreateAreaMap', 'start_combat', 'join_combat', 'join_party', 'long_rest', 'travel', 'survey'];
 export class DiceArgumentError extends TypeError {}
 
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -208,7 +208,7 @@ export function renderCustomRoll(tool, args, rollDie = secureRollDie) {
     return prefix + parts.join(' ');
 }
 
-export const customRollFormat = 'For visible rolls use *(Label: dice or method → result with any target | Outcome)*. Example: *(Hacking: 3d6 → 11 vs 14 | Success)*. Use the actual rules and outcome labels, including degrees of success. Keep each roll on one line, plain text inside, one arrow and one pipe. For raw results omit the pipe and outcome. Never reveal hidden information.';
+export const customRollFormat = 'For visible rolls use *(Label: dice or method → result with any target | Outcome)*. Example: *(Hacking: 3d6 → 11 vs 14 | Success)*. Use the actual rules and outcome labels, including degrees of success. Keep each roll on one line, plain text inside, one arrow and one pipe. Put each roll on its own line with a blank line before and after; never put narration on a roll line. For raw results omit the pipe and outcome. Never reveal hidden information.';
 
 export function customGuidance(profile) {
     const { policies, queues } = compileCustomRng(profile);

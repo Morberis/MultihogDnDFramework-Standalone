@@ -1,5 +1,6 @@
 import { validLocationTier } from './location-tree.js';
 import { randomUUID } from 'node:crypto';
+import { roadGeometry } from '../../public/scripts/multihog/road-geometry.js';
 
 export function emptyWorld() {
     return { worldId: randomUUID(), initialized: false, territories: {}, sites: {}, routes: [] };
@@ -48,7 +49,44 @@ export function previewPosition(world, placement) {
     const anchor = Object.hasOwn(world.sites, id) ? world.sites[id]
         : Object.hasOwn(world.territories || {}, id) && world.territories[id];
     check(anchor, 'Choose a placed anchor site or territory in this world.');
+    check(!Object.hasOwn(placement, 'x') && !Object.hasOwn(placement, 'y'), 'Supply a relative placement.');
+    if (placement.routeId !== undefined || placement.fraction !== undefined) {
+        const route = world.routes?.find(r => r.id === placement.routeId);
+        check(route && (route.from === id || route.to === id) && placement.legs === undefined && placement.bearing === undefined,
+            'Use an existing routeId and one of its endpoints as relativeTo, without legs or bearing.');
+        const other = world.sites[route.from === id ? route.to : route.from];
+        check(other && (placement.fraction === undefined || (placement.distance === undefined && placement.unit === undefined)),
+            'Use either fraction or a distance along the route.');
+        const fraction = placement.fraction === undefined ? kilometers(placement) / route.distance : placement.fraction;
+        check(Number.isFinite(fraction) && fraction >= 0 && fraction <= 1, 'Position must lie along the route.');
+        const forward = route.from === id;
+        return roadGeometry(forward ? anchor : other, forward ? other : anchor,
+            routeWaypoints(world, route)).pointAt(forward ? fraction : 1 - fraction);
+    }
+    if (placement.legs !== undefined) {
+        check(Array.isArray(placement.legs) && placement.legs.length > 0 && placement.legs.length <= 16
+            && placement.distance === undefined && placement.bearing === undefined && placement.unit === undefined,
+        'Use 1–16 relative legs without an additional bearing or distance.');
+        return placement.legs.reduce((point, leg) => offsetPoint(point, leg), anchor);
+    }
     if (placement.distance === undefined && placement.bearing === undefined) return { x: anchor.x, y: anchor.y };
+    return offsetPoint(anchor, placement);
+}
+
+export function routeWaypoints(world, route) {
+    let point = world.sites[route.from];
+    return (route.bends || []).map(bend => {
+        point = offsetPoint(point, bend);
+        return point;
+    });
+}
+
+export function interpolatePosition(a, b, fraction) {
+    return { x: a.x + (b.x - a.x) * fraction, y: a.y + (b.y - a.y) * fraction };
+}
+
+function offsetPoint(anchor, placement) {
+    check(placement && typeof placement === 'object', 'Each leg needs a bearing and distance.');
     const { bearing } = placement;
     const degrees = typeof bearing === 'string' ? compass.indexOf(bearing.toUpperCase()) * 22.5 : bearing;
     check(Number.isFinite(degrees) && degrees >= 0 && degrees < 360, 'Use a compass point or degrees from 0 to below 360.');
@@ -159,7 +197,18 @@ export function validateWorld(world, locations, before = [], transfers = []) {
     for (const route of world.routes) {
         const a = world.sites[route.from], b = world.sites[route.to];
         check(a && b && route.from !== route.to, 'Route needs two different placed sites.');
-        check(route.distance + 0.005 >= relativePosition(a, b).distance, 'Route shorter than direct distance: ' + route.name);
+        const bends = routeWaypoints(world, route);
+        const path = roadGeometry(a, b, bends);
+        check(route.distance + 0.005 >= path.length, 'Route shorter than mapped distance: ' + route.name);
+        if (bends.length) {
+            const endAreas = new Set(ancestry(rows, route.to).map(row => row.id));
+            for (const area of ancestry(rows, route.from).slice(1)) {
+                if (!endAreas.has(area.id)) continue;
+                const circle = territories[area.id];
+                check(bends.every(point => relativePosition(circle, point).distance <= circle.radius + 1e-9),
+                    'Road bend outside ' + area.label);
+            }
+        }
     }
 }
 
@@ -255,6 +304,13 @@ export function applyGeography(previous, changes, locations, before = [], manual
             continue;
         }
         const { from = old?.from, to = old?.to, name = old?.name, known = old?.known ?? false, learned = old?.learned } = change;
+        const fromAreaId = Object.hasOwn(change, 'fromAreaId')
+            ? (change.fromAreaId == null ? '' : String(change.fromAreaId).trim())
+            : String(old?.fromAreaId || '').trim();
+        const toAreaId = Object.hasOwn(change, 'toAreaId')
+            ? (change.toAreaId == null ? '' : String(change.toAreaId).trim())
+            : String(old?.toAreaId || '').trim();
+        check(fromAreaId.length <= 128 && toAreaId.length <= 128, `routes[${routeIndex}] entrance area ID must be at most 128 characters.`);
         const checkRouteEndpoint = (value, field) => {
             if (ids.has(value)) return;
             if (typeof value !== 'string' || !value.trim()) {
@@ -272,8 +328,32 @@ export function applyGeography(previous, changes, locations, before = [], manual
         check(typeof name === 'string' && Boolean(detail(name)), `routes[${routeIndex}].name must be a nonempty route name string (max 1000 characters).`);
         check(typeof known === 'boolean', `routes[${routeIndex}].known must be a boolean.`);
         const distance = change.distance === undefined && old ? old.distance : kilometers(change);
-        check(!old || manual || (from === old.from && to === old.to && name === old.name && distance === old.distance && (!old.known || known)), 'Preserve established routes.');
-        const route = { id: old?.id || randomUUID(), from, to, name: name.trim(), distance, known, learned: detail(learned) };
+        const oldFromArea = String(old?.fromAreaId || '').trim();
+        const oldToArea = String(old?.toAreaId || '').trim();
+        check(!old || manual || (
+            from === old.from && to === old.to && name === old.name && distance === old.distance && (!old.known || known)
+            && (!oldFromArea || fromAreaId === oldFromArea)
+            && (!oldToArea || toAreaId === oldToArea)
+        ), 'Preserve established routes.');
+        const bends = change.bends === undefined ? old?.bends : change.bends;
+        if (bends !== undefined) {
+            check(Array.isArray(bends) && bends.length <= 16, 'Use up to 16 road bends.');
+            check(bends.every(bend => bend && typeof bend === 'object' && Object.keys(bend).every(key => ['bearing', 'distance', 'unit'].includes(key))),
+                'Each bend needs a bearing and distance with optional unit.');
+            check(!old || manual || JSON.stringify(bends) === JSON.stringify(old.bends || []), 'Preserve established road bends.');
+        }
+        const route = {
+            id: old?.id || randomUUID(),
+            ...(bends?.length ? { bends: structuredClone(bends) } : {}),
+            from,
+            to,
+            name: name.trim(),
+            distance,
+            known,
+            learned: detail(learned),
+            ...(fromAreaId ? { fromAreaId } : {}),
+            ...(toAreaId ? { toAreaId } : {}),
+        };
         check(!world.routes.some(item => item !== old && item.name === route.name
             && ((item.from === from && item.to === to) || (item.to === from && item.from === to))), 'Route already recorded: ' + route.name);
         if (old) world.routes[index] = route;
@@ -605,7 +685,15 @@ export function projectWorld(world, locations, gm = false, occupiedIds = []) {
     const hiddenSites = new Set(Object.entries(world.sites || {}).filter(([, site]) => site?.state === 'hidden').map(([id]) => id));
     const routes = world.routes
         .filter(route => gm || (route.known && !hiddenSites.has(route.from) && !hiddenSites.has(route.to)))
-        .map(route => markers.has(route.from) && markers.has(route.to) ? { ...route } : { learned: route.learned });
+        .map(route => {
+            if (!(markers.has(route.from) && markers.has(route.to))) return { learned: route.learned };
+            const publicRoute = { ...route, ...(route.bends?.length ? { waypoints: routeWaypoints(world, route) } : {}) };
+            if (gm) return publicRoute;
+            delete publicRoute.bends;
+            delete publicRoute.fromAreaId;
+            delete publicRoute.toAreaId;
+            return publicRoute;
+        });
     const visible = new Set(sites.flatMap(site => site.territories?.map(row => row.id) || []));
     for (const id of occupiedIds || []) {
         if (!rows.has(id)) continue;

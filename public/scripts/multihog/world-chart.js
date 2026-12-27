@@ -1,3 +1,4 @@
+import { roadGeometry } from './road-geometry.js';
 import { formatDistance } from './distance-units.js';
 
 const svgNS = 'http://www.w3.org/2000/svg';
@@ -10,10 +11,23 @@ function draw(parent, tag, attrs, content) {
     return node;
 }
 
-export function markerLayout(sites, territory, territories = []) {
+export function markerLayout(sites, territory, territories = [], party, routes = []) {
     const marked = sites.filter(site => Number.isFinite(site.x) && (!territory || site.territories.some(row => row.id === territory)));
     const visible = territories.filter(row => !territory || row.id === territory || row.ancestors?.includes(territory));
     const xs = marked.map(site => site.x), ys = marked.map(site => site.y);
+    const ids = new Set(marked.map(site => site.id));
+    for (const route of routes) {
+        if (!ids.has(route.from) || !ids.has(route.to)) continue;
+        for (const bend of route.waypoints || []) {
+            xs.push(bend.x);
+            ys.push(bend.y);
+        }
+    }
+    const showParty = party && (!territory || party.territoryIds.includes(territory));
+    if (showParty) {
+        xs.push(party.x);
+        ys.push(party.y);
+    }
     for (const { x, y, radius } of visible) {
         xs.push(x - radius, x + radius);
         ys.push(y - radius, y + radius);
@@ -22,12 +36,13 @@ export function markerLayout(sites, territory, territories = []) {
     // ~15% breathing margin around all T1 circles and outer labels inside the 840x460 viewBox.
     const scale = xs.length ? Math.min(580 / (right - left || 1), 305 / (top - bottom || 1)) : 1;
     const project = point => ({ x: 420 + (point.x - (left + right) / 2) * scale, y: 230 - (point.y - (top + bottom) / 2) * scale });
-    return { scale, points: new Map(marked.map(site => [site.id, { site, ...project(site) }])),
+    return { scale, project, partyPoint: showParty ? project(party) : null,
+        points: new Map(marked.map(site => [site.id, { site, ...project(site) }])),
         circles: visible.map(row => ({ ...row, ...project(row), r: row.radius * scale })) };
 }
 
-function labelBox(x, y, text, size, charWidth) {
-    const half = Math.max(16, text.length * charWidth / 2) + 4;
+function labelBox(x, y, width, size) {
+    const half = Math.max(16, width / 2) + 4;
     return { left: x - half, right: x + half, top: y - size * 0.85 - 2, bottom: y + size * 0.25 + 2 };
 }
 
@@ -35,10 +50,10 @@ function overlaps(a, b) {
     return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 }
 
-function placeLabel(placed, candidates, text, size, charWidth) {
+function placeLabel(placed, candidates, width, size) {
     let best = null, bestScore = Infinity;
     for (const [cx, cy] of candidates) {
-        const box = labelBox(cx, cy, text, size, charWidth);
+        const box = labelBox(cx, cy, width, size);
         let area = 0;
         for (const other of placed) {
             if (overlaps(box, other)) {
@@ -59,52 +74,66 @@ function placeLabel(placed, candidates, text, size, charWidth) {
     return { x: best.x, y: best.y };
 }
 
-export function routeCurvePoints(a, b, { from, to, index = 0, total = 1, id = '', name = '', pairKey = '' } = {}) {
-    // Orient tangent and normal canonically by endpoint ID so A->B and B->A share the same perpendicular axis.
-    const canonical = String(from) <= String(to);
-    const p0 = canonical ? a : b;
-    const p1 = canonical ? b : a;
-    const length = Math.hypot(p1.x - p0.x, p1.y - p0.y) || 1;
-    const nx = (p0.y - p1.y) / length;
-    const ny = (p1.x - p0.x) / length;
-    const tx = (p1.x - p0.x) / length;
-    const ty = (p1.y - p0.y) / length;
-    const seedStr = `${id || name || pairKey}:${index}`;
-    let h = 2166136261;
-    for (let i = 0; i < seedStr.length; i++) h = Math.imul(h ^ seedStr.charCodeAt(i), 16777619);
-    const rand1 = ((h >>> 0) % 1000) / 1000;
-    const rand2 = (((h >>> 10) ^ h) >>> 0) % 1000 / 1000;
-    const spanScale = Math.min(1, length / 140);
-    let fanOffset;
-    let skew;
-    let c1Scale;
-    let c2Scale;
-    if (total <= 1) {
-        fanOffset = (rand1 - 0.5) * 2 * (14 + 18 * spanScale);
-        skew = (rand2 - 0.5) * 0.22 * length;
-        c1Scale = 0.85 + rand1 * 0.45;
-        c2Scale = 0.85 + rand2 * 0.45;
-    } else {
-        // Spread parallel routes symmetrically around the chord so 2 routes bend to opposite sides
-        // and 3+ routes fan out evenly with minimal overlap.
-        const step = (total === 2 ? 68 : total === 3 ? 46 : 40) * Math.max(0.6, spanScale);
-        const slot = index - (total - 1) / 2;
-        fanOffset = slot * step;
-        skew = (rand2 - 0.5) * 0.06 * length;
-        c1Scale = 0.96 + rand1 * 0.08;
-        c2Scale = 0.96 + rand2 * 0.08;
+export function chartRoad(a, b, waypoints = []) {
+    const path = roadGeometry(a, b, waypoints);
+    const mid = path.pointAt(0.5);
+    const next = path.pointAt(0.501);
+    const span = Math.hypot(next.x - mid.x, next.y - mid.y) || 1;
+    return { ...path, mx: mid.x, my: mid.y, nx: (mid.y - next.y) / span, ny: (next.x - mid.x) / span };
+}
+
+function drawParty(layer, placed, { x, y }) {
+    const label = 'You are here';
+    placed.push({ left: x - 16, right: x + 16, top: y - 25, bottom: y + 16 });
+    const pos = placeLabel(placed, [[x, y - 34], [x, y + 36], [x + 76, y + 5], [x - 76, y + 5]], label.length * 8.5, 15);
+    const group = draw(layer, 'g', { class: 'mh-party', role: 'img', 'aria-label': label });
+    draw(group, 'circle', { cx: x, cy: y, r: 13, fill: 'none', stroke: 'currentColor', 'stroke-width': 3 });
+    draw(group, 'path', { d: `M${x} ${y - 14} l-8 -11 h16 Z`, fill: 'currentColor' });
+    draw(group, 'text', { ...pos, 'text-anchor': 'middle' }, label);
+}
+
+function drawTraffic(layer, placed, roads, traffic, curves) {
+    const heading = document.createElement('p');
+    heading.textContent = traffic.time ? 'Road traffic · ' + traffic.time : 'Road traffic unavailable · Check campaign time';
+    roads.prepend(heading);
+    let tail = heading;
+    const lines = draw(layer, 'g', { class: 'mh-traveler-lines' });
+    layer.insertBefore(lines, layer.querySelector('.mh-party, g[role=button]'));
+    for (const traveler of traffic.travelers) {
+        const road = curves.get(traveler.routeId);
+        if (!road) continue;
+        const { curve, a, b, route } = road;
+        const { forward, progress, name, count, held } = traveler;
+        const { x, y } = curve.pointAt(progress);
+        const next = curve.pointAt(progress + (forward ? 0.001 : -0.001));
+        const angle = Math.atan2(next.y - y, next.x - x) * 180 / Math.PI;
+        const span = Math.hypot(next.x - x, next.y - y) || 1;
+        const nx = (y - next.y) / span, ny = (next.x - x) / span;
+        const label = count > 1 ? name + ' ×' + count : name;
+        const detail = document.createElement('p');
+        detail.textContent = label + ' · ' + route.name + ' → ' + (forward ? b : a).site.label
+            + ' · ' + Math.round(100 * (forward ? progress : 1 - progress)) + '%' + (held ? ' · Stopped with party' : '');
+        tail.after(detail);
+        tail = detail;
+        const group = draw(layer, 'g', { class: 'mh-traveler', role: 'img', 'aria-label': detail.textContent });
+        const candidates = [];
+        const text = draw(group, 'text', { 'text-anchor': 'middle' }, label);
+        const width = Math.max(50, text.getComputedTextLength() + 22);
+        for (const sign of [-1, 1]) {
+            for (const d of [32, 56, 80, 104]) {
+                const cx = x + sign * nx * (d + width / 2);
+                candidates.push([Math.min(834 - width / 2, Math.max(6 + width / 2, cx)), y + sign * ny * d + 5]);
+            }
+        }
+        const pos = placeLabel(placed, candidates, width, 14);
+        draw(lines, 'line', { x1: x, y1: y, x2: pos.x, y2: pos.y - 5, stroke: 'currentColor', opacity: 0.7 });
+        draw(group, 'circle', { cx: x, cy: y, r: 5, fill: 'currentColor', stroke: '#17282e', 'stroke-width': 2 });
+        draw(group, 'path', { transform: `translate(${pos.x - width / 2 + 9} ${pos.y - 5}) rotate(${angle})`, d: 'M10 0 L-7 -7 L-4 0 L-7 7 Z',
+            fill: 'currentColor', stroke: '#17282e', 'stroke-width': 2 });
+        text.setAttribute('x', pos.x + 11);
+        text.setAttribute('y', pos.y);
     }
-    const c1 = {
-        x: p0.x + (p1.x - p0.x) * 0.30 + tx * skew * 0.5 + nx * fanOffset * c1Scale,
-        y: p0.y + (p1.y - p0.y) * 0.30 + ty * skew * 0.5 + ny * fanOffset * c1Scale,
-    };
-    const c2 = {
-        x: p0.x + (p1.x - p0.x) * 0.70 - tx * skew * 0.5 + nx * fanOffset * c2Scale,
-        y: p0.y + (p1.y - p0.y) * 0.70 - ty * skew * 0.5 + ny * fanOffset * c2Scale,
-    };
-    const mx = 0.125 * p0.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * p1.x;
-    const my = 0.125 * p0.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * p1.y;
-    return { start: p0, end: p1, c1, c2, mx, my, nx, ny, length, fanOffset };
+    if (traffic.time && tail === heading) heading.textContent += ' · No travelers in view';
 }
 
 export function mountWorldChart(root, data, open) {
@@ -114,6 +143,7 @@ export function mountWorldChart(root, data, open) {
             <label><input type="checkbox" class="mh-measure"> Measure</label>
             <label><input type="checkbox" class="mh-road-labels"> Route labels</label>
             <label><input type="checkbox" class="mh-color-routes"> Color routes</label>
+            ${data.traffic ? '<label><input type="checkbox" class="mh-traffic"> Road traffic (debug)</label>' : ''}
         </span>
         <output aria-live="polite"></output></div>
         <div class="mh-atlas"><svg tabindex="0" role="group" aria-label="World map. Pan with arrow keys. Zoom with plus and minus." viewBox="0 0 840 460">
@@ -123,6 +153,7 @@ export function mountWorldChart(root, data, open) {
     const measure = root.querySelector('.mh-measure') || root.querySelector('input');
     const roadLabelsToggle = root.querySelector('.mh-road-labels');
     const colorRoutesToggle = root.querySelector('.mh-color-routes');
+    const trafficToggle = root.querySelector('.mh-traffic');
     const COLOR_ROUTES_KEY = 'multihog.worldColorRoutes';
     try { if (colorRoutesToggle) colorRoutesToggle.checked = globalThis.localStorage?.getItem(COLOR_ROUTES_KEY) === 'true'; } catch { /* ignore */ }
     const output = root.querySelector('output');
@@ -163,9 +194,13 @@ export function mountWorldChart(root, data, open) {
     }
     function reset() {
         zoom = 1;
-        start = null;
         x = y = 0;
-        ({ points, scale, circles } = markerLayout(data.sites, select.value, data.territories));
+        render();
+    }
+    function render() {
+        start = null;
+        let partyPoint, project;
+        ({ points, scale, circles, partyPoint, project } = markerLayout(data.sites, select.value, data.territories, data.party, data.routes));
         layer.replaceChildren();
         roads.replaceChildren();
         places.replaceChildren();
@@ -182,14 +217,8 @@ export function mountWorldChart(root, data, open) {
                 'fill-opacity': 0.1, 'stroke-opacity': 0.8, 'stroke-width': 1.5, 'stroke-dasharray': estimated ? '6 4' : 'none' });
             draw(ring, 'title', {}, label + ' · ' + (estimated ? 'estimated ' : '') + 'radius ' + formatDistance(radius));
         }
-        const pairTotals = new Map();
-        for (const route of data.routes) {
-            const a = points.get(route.from), b = points.get(route.to);
-            if (!a || !b) continue;
-            const key = [route.from, route.to].sort().join('/');
-            pairTotals.set(key, (pairTotals.get(key) || 0) + 1);
-        }
         const pairs = new Map();
+        const trafficCurves = new Map();
         const roadLabels = [];
         const useColors = colorRoutesToggle?.checked === true;
         let routeColorIndex = 0;
@@ -211,23 +240,17 @@ export function mountWorldChart(root, data, open) {
             if (!a || !b) continue;
             const key = [route.from, route.to].sort().join('/');
             const count = pairs.get(key) || 0;
-            const total = pairTotals.get(key) || 1;
             pairs.set(key, count + 1);
-            const curve = routeCurvePoints(a, b, {
-                from: route.from,
-                to: route.to,
-                index: count,
-                total,
-                id: route.id,
-                name: route.name,
-                pairKey: key,
-            });
-            const d = `M ${curve.start.x} ${curve.start.y} C ${curve.c1.x} ${curve.c1.y} ${curve.c2.x} ${curve.c2.y} ${curve.end.x} ${curve.end.y}`;
+            const curve = chartRoad(a, b, (route.waypoints || []).map(project));
+            if (trafficToggle?.checked) trafficCurves.set(route.id, { curve, a, b, route });
+            const d = 'M ' + curve.points.map(p => p.x + ' ' + p.y).join(' L ');
             const pathEl = draw(layer, 'path', { d, stroke: routeColor, fill: 'none', 'stroke-width': count === 0 ? 2.2 : 1.7,
+                ...(count && !route.waypoints?.length ? { 'stroke-dasharray': '6 6' } : {}),
                 'stroke-linecap': 'round', 'stroke-opacity': count === 0 ? 0.95 : 0.85, class: 'mh-route-path' });
             draw(pathEl, 'title', {}, [route.name, formatDistance(route.distance), a.site.label + ' → ' + b.site.label].filter(Boolean).join(' · '));
-            roadLabels.push({ text: route.name + ' · ' + formatDistance(route.distance), mx: curve.mx, my: curve.my, nx: curve.nx, ny: curve.ny, a, b, length: curve.length });
+            roadLabels.push({ text: route.name + ' · ' + formatDistance(route.distance), mx: curve.mx, my: curve.my, nx: curve.nx, ny: curve.ny, length: curve.length });
         }
+        if (partyPoint) drawParty(layer, placed, partyPoint);
         for (const site of data.sites) {
             const point = points.get(site.id);
             if (select.value && !point) continue;
@@ -251,11 +274,12 @@ export function mountWorldChart(root, data, open) {
             const candidates = [];
             for (const dy of [-20, 30, -34, 44, -52, 62]) candidates.push([x, y + dy]);
             for (const dx of [26, -26, 44, -44]) candidates.push([x + dx, y - 10], [x + dx, y + 18]);
-            const pos = placeLabel(placed, candidates, site.label, 14, 8.2);
+            const pos = placeLabel(placed, candidates, site.label.length * 8.2, 14);
             draw(group, 'text', { x: pos.x, y: pos.y, 'text-anchor': 'middle', class: 'mh-site-label' }, site.label);
         }
-        for (const { text, mx, my, nx, ny, a, b, length } of roadLabels) {
-            const tx = (b.x - a.x) / length, ty = (b.y - a.y) / length;
+        if (trafficToggle?.checked) drawTraffic(layer, placed, roads, data.traffic, trafficCurves);
+        for (const { text, mx, my, nx, ny, length } of roadLabels) {
+            const tx = ny, ty = -nx;
             // Nudge away from the midpoint along the normal vector instead of stamping dead-center.
             const candidates = [[mx + nx * 14, my + ny * 14], [mx - nx * 14, my - ny * 14]];
             for (const d of [26, -26, 42, -42, 60, -60]) candidates.push([mx + nx * d, my + ny * d + 4]);
@@ -263,7 +287,7 @@ export function mountWorldChart(root, data, open) {
                 const shift = frac * length;
                 candidates.push([mx + tx * shift + nx * 14, my + ty * shift + ny * 14]);
             }
-            const pos = placeLabel(placed, candidates, text, 10, 5.6);
+            const pos = placeLabel(placed, candidates, text.length * 5.6, 10);
             draw(layer, 'text', { x: pos.x, y: pos.y, 'text-anchor': 'middle', class: 'road' }, text);
         }
         syncRoadLabelVisibility();
@@ -273,11 +297,12 @@ export function mountWorldChart(root, data, open) {
                 [x, y + r + 19], [x, y + r + 39], [x, y + r - 10],
                 [x, y - r - 49], [x, y + r + 59],
             ];
-            const pos = placeLabel(placed, candidates, label, 16, 9.6);
+            const pos = placeLabel(placed, candidates, label.length * 9.6, 16);
             draw(layer, 'text', { x: pos.x, y: pos.y, class: 'territory', 'text-anchor': 'middle' }, label);
         }
     }
     select.onchange = reset;
+    if (trafficToggle) trafficToggle.onchange = render;
     measure.onchange = () => { start = null; output.textContent = ''; };
     if (roadLabelsToggle) roadLabelsToggle.onchange = syncRoadLabelVisibility;
     if (colorRoutesToggle) {

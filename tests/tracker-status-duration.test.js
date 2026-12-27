@@ -165,7 +165,8 @@ describe('status duration planner and reconciliation', () => {
     });
 
     test('replaces conflicting out-of-combat countdown directive in stock and override prompts', () => {
-        const override = `${DEFAULT_STOCK_PROMPTS.time.replace('Do not decrement out-of-combat status durations; the framework counts them down from the clock.', "Use this to track out-of-combat buff durations by comparing to the PRIOR MEMO's time.")}`;
+        const override = DEFAULT_STOCK_PROMPTS.time.replace('Do not decrement out-of-combat status durations; the framework counts them down from the clock.',
+            'Use this to track out-of-combat buff durations by comparing to the PRIOR MEMO\'s time.');
         const built = buildModulesInstructionText({
             modules: { time: true },
             syspromptModules: {},
@@ -377,7 +378,7 @@ describe('State Tracker executor status countdown integration', () => {
             name: 'Tracker', provider: 'openrouter', config: { model: 'test/model' },
             secretRefs: { apiKey: 'api_key_openrouter' }, expectedRevision: 0, mutationId: 'create-profile',
         });
-        const queued = chats.queueGeneration({
+        chats.queueGeneration({
             chatId: chat.chatId, expectedRevision: chat.revision, loadToken: chat.loadToken,
             mutationId: 'queue-turn',
             userMessage: { name: 'Player', is_user: true, mes: 'Wait quietly.' },
@@ -467,6 +468,24 @@ describe('State Tracker executor status countdown integration', () => {
         expect(saved).toContain('Current Time: 12:20 AM, Day 2');
         expect(saved).toContain('Status: Healthy');
         expect(saved).toContain('Total AC: 12');
+    });
+
+    test('cleans up a round status outside combat without a clock advance', async () => {
+        const memo = baseMemo.replace('Total AC: 15', 'Total AC: 16').replace('8h 0m)', '8h 0m), Rahkaa (+1 AC, 1 round)');
+        multihog.commitComponent({
+            scope: 'campaign', scopeId: chat.chatId, component: MULTIHOG_COMPONENTS.TRACKER,
+            expectedRevision: 1, mutationId: 'legacy-round-status',
+            operations: [{ type: 'set', path: 'currentMemo', value: memo }],
+        });
+        const job = await seedTurn(null);
+        const provider = { async *dispatch(request) {
+            expect(request.messages.at(-1).content).toContain('EXPIRING THIS TURN\nPLAYER | Ignis | Rahkaa (+1 AC, 1 round)');
+            yield { type: 'delta', text: baseMemo.slice(baseMemo.indexOf('[CHARACTER]')) };
+        } };
+        await executeStateTrackerJob({ repository: multihog, chats, lore, job, provider, directories, readSecret: () => SECRET });
+        const saved = multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER).value.currentMemo;
+        expect(extractMemoClockTime(saved)).toEqual(extractMemoClockTime(baseMemo));
+        expect(saved.slice(saved.indexOf('[CHARACTER]'))).toBe(baseMemo.slice(baseMemo.indexOf('[CHARACTER]')));
     });
 
     test('keeps the first response clock and HP through a focused expiry repair', async () => {
