@@ -416,6 +416,15 @@ describe('owning Tracker and Lore prompt inputs', () => {
 });
 
 describe('native agent configuration ownership', () => {
+    it('saves Auto/Manual combat mode through the campaign configuration owner after a batch finishes', async () => {
+        const f = fixture();
+        const editor = f.createEditor('campaign-config');
+        await editor.save({ combatManual: false });
+        expect(f.write).toHaveBeenCalledExactlyOnceWith('campaign-config', { combatManual: false }, {
+            expectedRevision: 5, mutationId: 'configuration-edit', chatId: 'a', component: 'campaign-config',
+        });
+        expect(f.values['campaign-config'].combatManual).toBe(false);
+    });
     it('leaves PATCH off for legacy campaigns and saves opt-in per chat', async () => {
         const f = fixture();
         const toggle = f.nodes.get('#rpg_tracker_patch_enabled');
