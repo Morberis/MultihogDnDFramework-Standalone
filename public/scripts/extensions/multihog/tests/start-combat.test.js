@@ -1086,6 +1086,39 @@ describe('combat-init banner and generation-activity', () => {
         expect(classes.has('rt-combat-waiting')).toBe(true);
     });
 
+    it('restores saved Auto mode over a stale Manual run snapshot after reload', () => {
+        const { doc } = createBannerDomHarness();
+        const setManual = vi.fn();
+        const view = {
+            active: true,
+            manual: true,
+            batchSize: 1,
+            revealedIndex: 0,
+            waitingForNext: true,
+            holdFinalCommit: true,
+            isFinalSlice: false,
+            finalReleased: false,
+        };
+        const run = {
+            id: 'run-stale-manual',
+            chatId: 'chat-1',
+            status: 'finalized',
+            selectedVariantId: 'var-1',
+            draft: null,
+            jobs: [{ id: 'job', kind: 'narrator', status: 'succeeded', payload: { combatManual: true } }],
+            activity: [{ jobId: 'job', attempt: 1, source: 'combat-initializer', stage: 'combat-batch', detail: 'Round 2' }],
+        };
+
+        const banner = syncCombatInitBannerFromRun(run, doc, {
+            getActiveChatId: () => 'chat-1',
+            getCombatManual: () => false,
+            sliceGate: { getView: () => view, setManual },
+        });
+
+        expect(banner.querySelector('.rt-batch-mode').textContent).toBe('Auto');
+        expect(setManual).toHaveBeenCalledWith(false, { visibleLength: 0 });
+    });
+
     it('keeps banner visible after server finalization for prefetched slices and advances locally without control()', async () => {
         const { doc } = createBannerDomHarness();
         const control = vi.fn();
