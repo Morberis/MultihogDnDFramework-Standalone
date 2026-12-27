@@ -9,8 +9,8 @@ export class MultihogStateError extends Error {
 }
 
 export class MultihogRevisionConflictError extends MultihogStateError {
-    constructor(expectedRevision, actualRevision) {
-        super('Multihog component revision conflict.', 'REVISION_CONFLICT', 409, {
+    constructor(expectedRevision, actualRevision, message = 'Multihog component revision conflict.') {
+        super(message, 'REVISION_CONFLICT', 409, {
             expectedRevision,
             actualRevision,
         });

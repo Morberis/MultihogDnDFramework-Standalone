@@ -334,7 +334,7 @@ describe('server-owned Map Updater execution', () => {
         expect(multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.SCHEDULER).revision).toBe(0);
     });
 
-    test('a party roster edit during generation rejects a result based on the old tracker', async () => {
+    test('a tracker update during generation does not discard the map updater result', async () => {
         seedLocationsBook();
         const job = claimUpdater();
         let tracker;
@@ -348,17 +348,33 @@ describe('server-owned Map Updater execution', () => {
             tracker = multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER);
             yield { type: 'delta', text: JSON.stringify(OCCUPANCY) };
         } };
+        const run = await executeMapUpdaterJob({ repository: multihog, chats, lore, job, directories, readSecret, provider });
+        expect(run.jobs.find(item => item.id === job.id).status).toBe('succeeded');
+        expect(multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER)).toEqual(tracker);
+    });
+
+    test('a scheduler change during generation rejects and reports the conflicting component', async () => {
+        seedLocationsBook();
+        const job = claimUpdater();
+        const provider = { async *dispatch(request) {
+            if (request.purpose === 'map-updater:classify') {
+                yield { type: 'delta', text: JSON.stringify({ action: 'UPDATE_EXISTING', site: SITE, reason: 'Update.' }) };
+                yield { type: 'done', finishReason: 'stop' };
+                return;
+            }
+            commit(MULTIHOG_COMPONENTS.SCHEDULER, [{ type: 'set', path: 'mapUpdaterLastRunChatLength', value: 99 }], 'scheduler-edit');
+            yield { type: 'delta', text: JSON.stringify(OCCUPANCY) };
+        } };
         const error = await executeMapUpdaterJob({ repository: multihog, chats, lore, job, directories, readSecret, provider })
             .then(() => null, failure => failure);
-        expect(error).toMatchObject({ code: 'REVISION_CONFLICT' });
+        expect(error).toMatchObject({ code: 'REVISION_CONFLICT', message: 'Component "scheduler" changed (0 → 1).' });
         const run = multihog.completeJob({ jobId: job.id, leaseToken: job.leaseToken,
             error: { code: error.code, message: error.message } });
         expect(run.jobs.find(item => item.id === job.id).status).toBe('waiting_retry');
         expect(run.activity.map(item => item.stage)).toEqual(['updater-classify', 'updater-review', 'updater-save', 'revision-retry']);
-        expect(multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.TRACKER)).toEqual(tracker);
+        expect(run.activity.at(-1).detail).toBe('Component "scheduler" changed (0 → 1).');
         expect(mapDocument().areas[0].knowledge).toBe('UNREVEALED');
         expect(lore.listHistory(chat.chatId)).toEqual([]);
-        expect(multihog.getComponent('campaign', chat.chatId, MULTIHOG_COMPONENTS.SCHEDULER).revision).toBe(0);
     });
 
     test('oversized UTF-8 output is isolated without committing any map or watermark or blocking future turns', async () => {
