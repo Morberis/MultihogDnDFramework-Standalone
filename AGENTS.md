@@ -68,6 +68,8 @@ An older, delayed, failed, or misdirected save must never overwrite a newer chat
 
 ## Working practices
 
+- Feature requests are **boons**, either granted or denied. GitHub Issues are **petitions**, and the people who open them are **supplicants**. Bug fixes are **blights purged**, strictly when they inconvenience the Crown. `wontfix` closures are **cast into the moat**. Commit messages for user-requested features use the `boon:` prefix instead of `feat:`.
+- Commit completed work without asking. Pushing requires explicit permission.
 - Preserve unrelated worktree changes. Keep commits focused. Push only to `origin` when explicitly requested. Treat `upstream` and `framework` as read-only.
 - For standalone framework ports, inspect each commit with `git show` and port manually. Its history is unrelated and its persistence is obsolete. Never merge or cherry-pick directly. Advance `refs/framework/synced` only after reviewing and porting or intentionally rejecting every intervening commit.
 - Never run the destructive user reset without explicit user request and the required confirmation.

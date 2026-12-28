@@ -762,6 +762,10 @@ Caps default around Â±150 (per-chat override possible in Campaign Records unde
 
 ### Portraits & Visualization
 
+- For a custom provider, open **Image Generation** from **Portraits** and select **Custom (OpenAI-compatible)**. Enter the API base URL and exact model ID. Multihog appends `/images/generations`. For example, [Inferway](https://inferway.ai/docs/image) documents `https://api.inferway.ai/v1` and `inferway/image-2.1-uncensored`.
+  - For authenticated providers, use **Manage key** and enable **Send key to this base URL**. Editing the URL turns this off. Use HTTPS for remote providers. Leave it off for a local server without authentication.
+  - Leave **Fixed size** blank to use normal dimensions, or enter a supported size such as `1024x1024` for every request. **Test generation** requests one image and may cost credits.
+  - The provider must return an image synchronously in `data[0].b64_json` or `data[0].url`. Use direct download links. Redirects and asynchronous polling are unsupported.
 - Portraits via built-in Image Generation (**Portraits** in Multihog Settings) **or** Pollinations.ai.
 - Auto-gen toggles for linked PC, party, combat enemies, lorebook NPCs, locations.
 - **Visuals/Map** (Lorebook Agent tab): location hero image when scene art is on, present NPC/PC tiles, and â€” while inside a mapped site â€” a knowledge-filtered site graph. Real-Time Visualization Mode is the *scene-art* generator; it is **not** required just to see the map tab. The Campaign Records / Visuals/Map switch appears when location images are on **or** the party is inside a mapped site. See **Persistent Maps** below.
