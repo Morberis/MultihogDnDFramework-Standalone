@@ -80,6 +80,9 @@ Record each distinct NPC, location, faction, or substantial lore topic in its co
 Preserve concrete details and distinctive search keywords. Use parentId for source-supported location hierarchies. Check the campaign catalog for the same entity and append only new, compatible general facts to it. Keep conflicting campaign facts intact.
 This is a background import. Do not activate records, change the player, or advance the story. Commit only record and update operations. Return an empty commit if there are no new general facts.`;
 
+export const LORE_SUMMARY_REPAIR_PROMPT = 'Repair only the rejected WI operation. Read the supplied current summary and return a complete, undated replacement that preserves valid established facts and incorporates only the supplied proposed fact. Never append a dated activity line.';
+export const LORE_OPERATION_REPAIR_PROMPT = 'Repair only the one rejected Lorebook operation using the supplied diagnostic and current target. Preserve its target ID. Do not add facts or touch siblings. Return the single repair_lore_operation tool call.';
+
 export const DEFAULT_LOREBOOK_COMBAT_AFTERMATH_PROMPT = 'Archive consequential casualties, loot, relationship changes and revelations once. Prefer the final mechanical state over earlier events.';
 
 export const DEFAULT_SCENE_ARCHIVE_SYSTEM_PROMPT = 'Summarize the committed recent narrative as one scene archive entry. Return ONLY a JSON object with id (short descriptive title), desc (short description), content (complete factual summary), keys (1–6 concise keywords). No explanation, fences, CORE or MAP blocks. Never invent events.';
@@ -316,3 +319,24 @@ export const GAMEPLAY_PROMPT_DEFAULTS = Object.freeze({
     ...GAMEPLAY_GLOBAL_PROMPT_DEFAULTS,
 });
 export const GAMEPLAY_PROMPT_KEYS = Object.freeze(Object.keys(GAMEPLAY_PROMPT_DEFAULTS));
+
+export const SCENE_TOOL_NAME = 'FinalizeSceneWithNpcResponses';
+const SCENE_SHAPE_EXAMPLE = '{"segments":[{"kind":"narration","id":"<beat-id>","text":"<public cue>"},'
+    + '{"kind":"npc","npcKey":"<speaker-key-1>","visibleNarrationRefs":["<beat-id>"],"dependsOnNpcKeys":[]},'
+    + '{"kind":"npc","npcKey":"<speaker-key-2>","visibleNarrationRefs":["<beat-id>"],"dependsOnNpcKeys":[]}]}';
+
+export const DEFERRED_CHOICE_RULE = 'When there is a speaker, defer choices and footer until the concluding response.';
+
+const NPC_SPEECH_HANDOFF_NOTE = 'Separate NPC writers supply speech for NPC segments. The finalizer inserts each reply at its segment; keep NPC dialogue out of narration.';
+export const SCENE_TOOL_DESCRIPTION = `Terminal Narrator handoff for separate on-scene NPC responses. Call this tool alone when one or more NPCs should speak. Its ordered narration and NPC segments define the structure of the complete public reply. ${NPC_SPEECH_HANDOFF_NOTE} Narration rows contain only kind, id, and public text. NPC segments contain only kind, npcKey, visibleNarrationRefs, and dependsOnNpcKeys. Add one NPC segment for each speaker who should respond, not for every listed candidate, and never include id or text fields on an NPC segment. Put every public cue, including an observable player action, in a narration segment before the NPC that should perceive it. Each NPC writer receives only its own native identity, the exact preceding public narration beats named by visibleNarrationRefs, and exact earlier speaker words named by dependsOnNpcKeys. Do not add lore facts, hidden plans, prompts, private state, or speaker text. Keep narrator narration, footer, and choice text in their intended positions.`;
+
+export function scenePlannerInstruction(candidates, afterRoll = false) {
+    return [
+        'If no NPC speaks, use ordinary narration. For a speaking scene call ' + SCENE_TOOL_NAME + ' alone.',
+        'Only select actual speakers from these candidates: ' + candidates.map(row => row.id + ' = ' + row.label).join(', '),
+        'Put all public narration, including any required choices and footer, in the ordered narration rows.',
+        'Reference only earlier beats and speakers the selected NPC perceived. Each NPC writer supplies their own reply.',
+        afterRoll ? 'Use the recorded result without rerolling.' : '',
+        SCENE_SHAPE_EXAMPLE,
+    ].filter(Boolean).join('\n');
+}

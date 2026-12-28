@@ -14,16 +14,16 @@ const repositories = new Map();
 const coordinators = new Map();
 const failures = new Map();
 
-export async function initializeMultihog() {
+export async function initializeMultihog({ deferStart = false } = {}) {
     const { readSecret } = await import('../endpoints/secrets.js');
-    const { getNarratorRecallProvider } = await import('../plugin-loader.js');
+    const { getNarratorRecallProvider, getGameplayProvider } = await import('../plugin-loader.js');
     for (const handle of await getAllUserHandles()) {
         const directories = getUserDirectories(handle);
         try {
             const app = getAppStateRepository(directories.root);
             await migrateCombatDefaults(app);
             await migrateMapEvolutionDefaults(app);
-            initializeMultihogRoot(directories.root, { directories, readSecret, getNarratorRecallProvider });
+            initializeMultihogRoot(directories.root, { directories, readSecret, getNarratorRecallProvider, getGameplayProvider, deferStart });
             console.log(`[Multihog] First-party runtime ready for ${handle}.`);
         } catch (error) {
             failures.set(directories.root, error);
@@ -66,8 +66,9 @@ export function initializeMultihogRoot(userRoot, options = {}) {
             readSecret,
             imageFetch: options.imageFetch,
             getNarratorRecallProvider: options.getNarratorRecallProvider,
+            getGameplayProvider: options.getGameplayProvider,
         });
-        coordinator.start();
+        if (!options.deferStart) coordinator.start();
         coordinators.set(userRoot, coordinator);
         failures.delete(userRoot);
         return repository;
@@ -75,6 +76,11 @@ export function initializeMultihogRoot(userRoot, options = {}) {
         failures.set(userRoot, error);
         throw error;
     }
+}
+
+/** Recovery can look up a pinned plugin on the very first synchronous poll. */
+export function startMultihogWorkers() {
+    for (const coordinator of coordinators.values()) coordinator.start();
 }
 
 export function getMultihogRepository(userRoot) {

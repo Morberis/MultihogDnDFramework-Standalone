@@ -1,3 +1,8 @@
+import { createHash } from 'node:crypto';
+import { readNpcSceneCheckpoint, storedSpeakerParts } from './npc-scene-store.js';
+import { parseInventoryEntry } from './tracker-stat-diff.js';
+import { extractMemoSection } from '../../public/scripts/extensions/multihog/map-updater-lib.js';
+import { stripCyoaChoiceBlocks } from '../../public/scripts/extensions/multihog/src/state/present-now.js';
 import { modelCorrection } from './model-correction.js';
 import { CAMPAIGN_DATE_PATTERN, normalizeCalendarDates } from '../../public/scripts/multihog/calendar-date.js';
 import { generationSettings } from './generation-settings.js';
@@ -9,6 +14,7 @@ import {
     buildMappedSitesInjection,
     dungeonSiteRootsMatch,
     extractFooterLocation,
+    applyDungeonMapTransaction,
     formatDungeonMapForUpdater,
     getDungeonMessageText,
     isOpenCountryLocation,
@@ -54,6 +60,7 @@ import { MultihogStateError } from './errors.js';
 import { redactSecrets, resolveGenerationSecrets, resolveProviderEndpoint } from './provider-dispatch.js';
 import { generationProfileFor } from './generation-profile-selection.js';
 import { appendEvolutionThreads, threadsFromMapTransaction } from '../../public/scripts/extensions/multihog/map-evolution-lib.js';
+import { gameplayGroup, publicFacts } from './gameplay-provider.js';
 
 export const MAP_UPDATER_JOB_KIND = 'map-updater';
 export const MAP_UPDATER_LEASE_MS = 3 * 60 * 1000;
@@ -381,8 +388,114 @@ function watermarkWrites(scheduler, map, chatLength, { stamp = true, mapOps = []
     return writes;
 }
 
+function committedStoryText(text) {
+    const lines = stripCyoaChoiceBlocks(text).split('\n');
+    return lines.map(line => /📍.*👤.*🎭\s*NPCs\s*[:：]/iu.test(line) ? line.replace(/\s+[🎒💰].*$/u, '') : line)
+        .filter((line, i) => {
+            const label = /^\s*n?\*{0,2}(?:Belongings|Currencies)\*{0,2}\s*[:：]/iu;
+            if (label.test(line)) return false;
+            if (!/^\s*[🎒💰]/u.test(line)) return true;
+            const prior = lines[i - 1] || '';
+            const header = /^\s*👤.*\|\s*🎭\s*NPCs\s*[:：]/iu;
+            if (label.test(prior) || header.test(prior)) return false;
+            return !(/^\s*💰/u.test(line) && /^\s*🎒/u.test(prior)
+                && (header.test(lines[i - 2]) || label.test(lines[i - 2])));
+        }).join('\n').trim();
+}
+
+function inventorySection(memo) {
+    // A missing or unfinished section does not mean that the player lost everything.
+    if (typeof memo !== 'string' || !/\[INVENTORY\][\s\S]*?\[\/INVENTORY\]/i.test(memo)
+        || memo.match(/\[INVENTORY\]/gi).length !== 1) return null;
+    return extractMemoSection(memo, 'INVENTORY');
+}
+
+function itemKey(name) {
+    // A stack of dice becomes one die. Don't guess at arbitrary label changes.
+    return name.toLowerCase().replace(/\bdice$/, 'die');
+}
+
+function indexItems(section) {
+    const items = new Map();
+    for (const line of section.split('\n')) {
+        const entry = parseInventoryEntry(line.trim());
+        if (!entry) continue;
+        const key = itemKey(entry.name);
+        items.set(key, items.has(key) ? null : entry);
+    }
+    return items;
+}
+
+/** Only compare the snapshot with this turn's single, still-current tracker write. */
+function mapInventoryChanges(run, tracker) {
+    if (run.mode !== 'append' && run.mode !== 'reply') return [];
+    const prior = run.promptSnapshot?.components?.tracker;
+    const job = run.jobs?.find(j => j.kind === 'state-tracker' && j.status === 'succeeded');
+    if (!prior || prior.revision + 1 !== tracker.revision
+        || job?.output?.componentRevisions?.tracker !== tracker.revision) return [];
+
+    const before = inventorySection(prior.value?.currentMemo);
+    const after = inventorySection(tracker.value?.currentMemo);
+    if (before === null || after === null || before === after) return [];
+    const priorLines = new Set(before.split('\n'));
+    const currentLines = new Set(after.split('\n'));
+    const removed = [...priorLines].filter(line => !currentLines.has(line));
+    const added = [...currentLines].filter(line => !priorLines.has(line));
+    const keys = new Set();
+    for (const line of [...removed, ...added]) {
+        const row = parseInventoryEntry(line);
+        // Equipment toggles, currency and custom edits are not reliable item transfers.
+        if (!row || !row.name || row.name.length > 96) return [];
+        keys.add(itemKey(row.name));
+    }
+    const previous = indexItems(before);
+    const current = indexItems(after);
+    const changes = [];
+    for (const key of keys) {
+        const oldItem = previous.get(key);
+        const newItem = current.get(key);
+        if (oldItem === null || newItem === null) return [];
+        const from = oldItem?.count ?? 0;
+        const to = newItem?.count ?? 0;
+        if (from !== to) changes.push({ item: newItem?.name ?? oldItem.name, before: from, after: to });
+    }
+    return changes;
+}
+
+// Only an explicit native response may pass the unmodified proposal through.
+// Domain rules and revision checks still run in prepareDungeonMapTransaction.
+function validateMapResponse(result) {
+    if (result?.status === 'native') return;
+    if (result?.status === 'ready' && Array.isArray(result.transaction?.operations)) return;
+    if (result?.status === 'needs-correction' && Array.isArray(result.diagnostics) && result.diagnostics.length
+        && result.diagnostics.every(issue => issue && [issue.code, issue.hint, issue.message]
+            .some(value => typeof value === 'string' && value.trim()))) return;
+    throw new MultihogStateError('The selected gameplay plugin returned an invalid map response. No map change was applied.',
+        'GAMEPLAY_PROPOSAL_INVALID', 409);
+}
+
+// A speaker label covers the entire reply, including subsequent paragraphs.
+// Only use narration still present verbatim in the committed variant.
+function mapNarration(repository, run, message) {
+    if (!message?.mes) return '';
+    const scene = readNpcSceneCheckpoint(repository, run.id);
+    if (!scene) return message.mes;
+    const parts = [];
+    for (const row of scene.plan.segments) {
+        if (row.kind === 'narration') parts.push(row.text);
+        if (row.kind !== 'npc') continue;
+        const { base, publicOutcome } = storedSpeakerParts(scene, row.npcKey);
+        if (base && publicOutcome && message.mes.includes(`${base}\n\n${publicOutcome}`)) parts.push(publicOutcome);
+    }
+    const stages = scene.gameplayStages;
+    const conclusion = stages?.['ending:outcome'] ?? stages?.['ending:decision'];
+    if (conclusion?.result?.text?.text) parts.push(conclusion.result.text.text);
+    return parts.filter(part => part && message.mes.includes(part)).join('\n\n');
+}
+
 async function runOccupancyPass({
     lore, job, run, provider, secrets, settings, messages,
+    tracker, gameplay, narration = '',
     loadedContext, reportProgress, trigger = 'normal', deferWatermark = false, manual = null,
     forcedPopulationTarget = null, hydratedContext = '', hydratedHistory = '', signal,
 }) {
@@ -434,10 +547,18 @@ async function runOccupancyPass({
             }
             break;
         }
-        const partyIssues = rejectPartyMemberAssets(parsed.value, memo);
-        const partyRemovalIssues = instruction ? [] : validatePartyMemberRemovalTransaction(parsed.value, loadedContext.document, memo);
-        const populationIssues = validateBuildingPopulationTransaction(parsed.value, populationTarget);
-        lastIssues = [...partyIssues, ...partyRemovalIssues, ...populationIssues];
+        const validateTargets = transaction => [
+            ...rejectPartyMemberAssets(transaction, memo),
+            ...(instruction ? [] : validatePartyMemberRemovalTransaction(transaction, loadedContext.document, memo)),
+            ...validateBuildingPopulationTransaction(transaction, populationTarget),
+        ];
+        const reviewMap = gameplay?.prepare && !exitPass && populationTarget?.phase !== 'intent';
+        lastIssues = validateTargets(parsed.value);
+        if (reviewMap && parsed.value.noop === true && parsed.value.operations != null
+            && (!Array.isArray(parsed.value.operations) || parsed.value.operations.length)) {
+            lastIssues.push({ code: 'CONFLICTING_NOOP', path: 'map.operations',
+                hint: 'Supply either a transaction or a no-op, never both.' });
+        }
         if (lastIssues.length) {
             if (attempt < MAX_CORRECTION_ATTEMPTS) {
                 prompt = correctionPrompt(loaded, recentStory, lastOutput, lastIssues, attempt + 1, memo, currentTime, populationTarget, promptOpts);
@@ -445,9 +566,7 @@ async function runOccupancyPass({
             }
             break;
         }
-        if (isMapUpdaterNoop(parsed.value)) {
-            return { ok: true, noop: true, siteRoot: loadedContext.siteRoot, stamp: !deferWatermark };
-        }
+        const emptyProposal = isMapUpdaterNoop(parsed.value);
         if (Array.isArray(parsed.value.operations)) {
             for (const operation of parsed.value.operations) {
                 if (operation?.notEntered === true && text(operation.op).toUpperCase() === 'ADD_ASSET'
@@ -456,6 +575,55 @@ async function runOccupancyPass({
                     delete operation.notEntered;
                 }
             }
+        }
+        if (reviewMap) {
+            // Review even an omitted operation list. Never copy any unvalidated
+            // no-op fields into an inferred transaction.
+            const proposal = emptyProposal ? {
+                operation_id: 'continuity-' + createHash('sha256').update(JSON.stringify([run.id, loadedContext.entryId])).digest('hex'),
+                operations: [],
+            } : parsed.value;
+            const assistant = messages.find(message => message.message_id === run.assistantMessageId);
+            const user = messages.find(message => message.message_id === run.userMessageId);
+            const exactTurn = Boolean(run.userMessageId && run.assistantMessageId
+                && user?.is_user && !user.is_system && assistant && !assistant.is_user && !assistant.is_system);
+            const trackerChanges = exactTurn && tracker ? mapInventoryChanges(run, tracker) : [];
+            const observationAllowed = !instruction && !inspectorPass && populationTarget?.phase !== 'intent';
+            const mapPass = gameplay.prepare({
+                native: {
+                    committedStoryText,
+                    applyDungeonMapTransaction: (document, transaction, options) => applyDungeonMapTransaction(document, transaction, options),
+                },
+                document: publicFacts(loadedContext.document),
+                exactTurn,
+                run: publicFacts({ assistantMessageId: run.assistantMessageId || '' }),
+                turn: publicFacts({ narratorMessage: narration }),
+                trackerChanges: publicFacts(trackerChanges),
+                transaction: publicFacts(proposal),
+                sourceEvents: publicFacts([]),
+                options: publicFacts({ currentTime, observationAllowed, automaticOccupancy: !manual }),
+            });
+            validateMapResponse(mapPass);
+            if (mapPass.status === 'needs-correction') {
+                lastIssues = (mapPass.diagnostics || []).map(issue => ({
+                    code: issue.code || 'GAMEPLAY_MAP_REVIEW',
+                    path: issue.path || 'map.operations',
+                    hint: issue.hint || issue.message || 'Reconcile the proposed map transaction with the exact committed story and current map.',
+                }));
+            } else if (mapPass.status === 'ready') {
+                parsed.value = mapPass.transaction;
+                lastIssues = validateTargets(parsed.value);
+            }
+            if (lastIssues.length) {
+                if (attempt < MAX_CORRECTION_ATTEMPTS) {
+                    prompt = correctionPrompt(loaded, recentStory, lastOutput, lastIssues, attempt + 1, memo, currentTime, populationTarget, promptOpts);
+                    continue;
+                }
+                break;
+            }
+        }
+        if (isMapUpdaterNoop(parsed.value)) {
+            return { ok: true, noop: true, siteRoot: loadedContext.siteRoot, stamp: !deferWatermark };
         }
         const committed = prepareDungeonMapTransaction({
             lore,
@@ -513,6 +681,7 @@ export async function executeMapUpdaterJob({
     const run = getJobGenerationRun(repository, job);
     if (run.status === 'aborted') return { status: 'aborted' };
     const manual = run.mode === 'manual' ? run.promptSnapshot?.manualUpdater : null;
+    const gameplay = manual ? null : gameplayGroup(repository, run, 'map');
     if (run.mode === 'manual' && !manual?.scopeId) {
         throw new MultihogStateError('The queued manual Map Updater target is unavailable.', 'GENERATION_CONFIGURATION_REQUIRED', 409);
     }
@@ -1087,6 +1256,10 @@ export async function executeMapUpdaterJob({
 
         const occupancy = await runOccupancyPass({
             lore, job, run: agentRun, provider, secrets, settings, messages,
+            tracker, gameplay,
+            narration: gameplay
+                && (!turnInfo.currentFooter || locationContainsSiteRoot(turnInfo.currentFooter, targetRoot))
+                ? mapNarration(repository, run, messages.find(row => row.message_id === run.assistantMessageId)) : '',
             loadedContext: targetContext, reportProgress, forcedPopulationTarget,
             hydratedContext: hydratedBuildingDossier?.formattedReferenceContext || '',
             hydratedHistory: hydratedBuildingDossier?.recentHistory || '',

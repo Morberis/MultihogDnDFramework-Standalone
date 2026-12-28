@@ -1,3 +1,4 @@
+import { attachGameplay } from './gameplay-provider.js';
 import { worldRequest } from './world-map.js';
 import { executeManualArchitectJob } from './map-architect-executor.js';
 import { chatReaderForRebuild, getJobGenerationRun } from './derived-rebuild.js';
@@ -60,6 +61,7 @@ export class GenerationCoordinator {
     constructor(repository, options = {}) {
         this.repository = repository;
         this.chats = options.chats || null;
+        attachGameplay(repository, this.chats, options.getGameplayProvider);
         this.lore = options.lore || null;
         this.provider = options.provider || null;
         this.directories = options.directories || null;

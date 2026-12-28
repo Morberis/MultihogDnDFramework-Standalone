@@ -295,6 +295,15 @@ function sheetHeader(line) {
 const INVENTORY_PREFIX = /^- [^\s[\]<>]+ \[(?:Common|Uncommon|Rare|Epic|Legendary|Artifact)\] /u;
 const ABILITY_COUNT = /; (\d+)\/(\d+) per (?:short rest|long rest|day|combat)\)$/;
 
+export function parseInventoryEntry(entry) {
+    if (!INVENTORY_PREFIX.test(entry)) return null;
+    const body = entry.replace(INVENTORY_PREFIX, '');
+    if (/[[\]<>]/.test(body)) return null;
+    const match = body.match(/^([^()]+?)(?: x([1-9]\d*))?(?: \([^()]+\))* \(~[^()]+\)$/);
+    if (!match || / x\d+\b/.test(match[1]) || (match[2] && !Number.isSafeInteger(Number(match[2])))) return null;
+    return { name: match[1].trim(), count: Number(match[2] ?? 1) };
+}
+
 function entryName(category, entry) {
     if (category === 'Status') {
         if (/[[\]<>]/.test(entry)) return null;
@@ -305,14 +314,7 @@ function entryName(category, entry) {
     }
     // Only canonical unequipped rows can be created or removed. Never accept
     // extra tags, equipment flags or a second entry inside replacement text.
-    if (category === 'Inventory') {
-        if (!INVENTORY_PREFIX.test(entry)) return null;
-        const body = entry.replace(INVENTORY_PREFIX, '');
-        if (/[[\]<>]/.test(body)) return null;
-        const match = body.match(/^([^()]+?)(?: x([1-9]\d*))?(?: \([^()]+\))* \(~[^()]+\)$/);
-        if (!match || / x\d+\b/.test(match[1]) || (match[2] && !Number.isSafeInteger(Number(match[2])))) return null;
-        return match[1].trim();
-    }
+    if (category === 'Inventory') return parseInventoryEntry(entry)?.name ?? null;
     if (/[[\]<>]/.test(entry)) return null;
     const name = entry.match(/^([^();]+) \([^()]+\)$/)?.[1]?.trim();
     const count = entry.match(ABILITY_COUNT);

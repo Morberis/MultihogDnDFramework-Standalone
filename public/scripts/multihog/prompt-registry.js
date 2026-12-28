@@ -23,7 +23,7 @@ import { DEFAULT_MAP_EVOLUTION_DIRECT_SYSTEM_PROMPT } from '../extensions/multih
 import { DEFAULT_MAP_ENROUTE_SYSTEM_PROMPT } from '../extensions/multihog/map-enroute-prompt.js';
 import { buildWizardSystemPrompt } from './game-system-contract.js';
 import { creationProfile, creationRequest, creationSystem, expandCreationTemplate } from './creation-prompts.js';
-import { GAMEPLAY_PROMPT_DEFAULTS } from './gameplay-prompts.js';
+import { GAMEPLAY_PROMPT_DEFAULTS, LORE_OPERATION_REPAIR_PROMPT, LORE_SUMMARY_REPAIR_PROMPT, SCENE_TOOL_DESCRIPTION, scenePlannerInstruction } from './gameplay-prompts.js';
 import { COMPANION_ACTION_CONTRACT } from './companion-contract.js';
 import { buildManagedMainPrompt } from './managed-main.js';
 import { extractTopLevelSections } from './prompt-sections.js';
@@ -397,6 +397,16 @@ function buildStaticEntries() {
             key: 'economyPricingRulePrompt',
             originalLocation: { tabId: 'gamesystems', label: 'Game Settings → Economy Anchor', selector: '', action: 'economy-anchor' },
         }),
+        makeReadonlyEntry({
+            id: 'narrator.scenePlanner',
+            name: 'Narrator: Optional NPC Scene',
+            category: 'narrator',
+            subcategory: 'Fixed Technical Contracts',
+            purpose: 'Base tool and planning guidance for a server plugin that requests individual speakers.',
+            whenSent: 'A selected gameplay plugin offers a scene handoff. Participants and plugin instructions vary by turn.',
+            readonlyReason: 'The host validates the scene against the tool schema and scoped participants.',
+            getText: () => SCENE_TOOL_DESCRIPTION + '\n\n' + scenePlannerInstruction([{ id: '<id>', label: '<name>' }]),
+        }),
         {
             id: 'narrator.cyoaCustomPrompt',
             name: 'CYOA Custom Prompt',
@@ -759,6 +769,26 @@ function buildStaticEntries() {
 
     // 6. Lorebook Agent
     entries.push(
+        makeReadonlyEntry({
+            id: 'lorebook.repairSummary',
+            name: 'Lorebook Agent: Repair Summary',
+            category: 'lorebook',
+            subcategory: 'Fixed Technical Contracts',
+            purpose: 'Rewrites a rejected update as a complete summary while retaining established facts.',
+            whenSent: 'When the gameplay extension requests a replacement for an invalid summary update.',
+            readonlyReason: 'The repair must return one summary for the original target.',
+            getText: () => LORE_SUMMARY_REPAIR_PROMPT,
+        }),
+        makeReadonlyEntry({
+            id: 'lorebook.repairOperation',
+            name: 'Lorebook Agent: Repair Operation',
+            category: 'lorebook',
+            subcategory: 'Fixed Technical Contracts',
+            purpose: 'Corrects a single rejected operation using its diagnostic and current target.',
+            whenSent: 'When the gameplay extension requests a repair other than summary replacement.',
+            readonlyReason: 'Only one tool call for the rejected operation can be accepted.',
+            getText: () => LORE_OPERATION_REPAIR_PROMPT,
+        }),
         makeFieldEntry({
             id: 'lorebook.systemPrompt',
             name: 'Lorebook Agent: System Prompt',

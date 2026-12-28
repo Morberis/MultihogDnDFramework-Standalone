@@ -1,3 +1,4 @@
+import { projectGameplayPrompt } from './gameplay-turn.js';
 import { isBaseSectionEnabled, isWorldMapsEnabled } from '../../public/scripts/extensions/multihog/src/state/section-enabled.js';
 import { compileCustomRng } from '../../public/scripts/multihog/custom-rng.js';
 import { keywordHits } from './lore-keywords.js';
@@ -141,7 +142,7 @@ function publicJobError(json) {
     return error;
 }
 
-const NON_RETRYABLE_GENERATION_ERRORS = new Set(['HELPER_OUTPUT_LIMIT', 'COMBAT_PAUSED', 'COMBAT_LIMIT', 'COMBAT_CONFLICT', 'PROVIDER_SECRET_MISSING', 'NARRATOR_OUTPUT_LIMIT', 'WORLD_SKELETON_SOURCE_REQUIRED', 'PLAYER_BUBBLE_FROZEN', 'TRACKER_STAT_DIFF_CONFLICT']);
+const NON_RETRYABLE_GENERATION_ERRORS = new Set(['NPC_SCENE_PRIOR_CHOICES', 'HELPER_OUTPUT_LIMIT', 'COMBAT_PAUSED', 'COMBAT_LIMIT', 'COMBAT_CONFLICT', 'PROVIDER_SECRET_MISSING', 'NARRATOR_OUTPUT_LIMIT', 'WORLD_SKELETON_SOURCE_REQUIRED', 'PLAYER_BUBBLE_FROZEN', 'TRACKER_STAT_DIFF_CONFLICT']);
 const RECOVERY_TABLES = Object.freeze([
     'multihog_image_media',
     'multihog_evolution_history',
@@ -3101,6 +3102,7 @@ export class MultihogRepository {
                 const overdue = triggerMode ? overdueBenchNames(this.database, chat.id, tracker) : [];
                 const snapshotDraft = {
                     version: 1,
+                    ...(queuedPrompt.gameplay ? { gameplay: queuedPrompt.gameplay } : {}),
                     runId: run.id,
                     mode: queuedPrompt.mode || 'append',
                     targetMessageId: queuedPrompt.targetMessageId || null,
@@ -3181,6 +3183,7 @@ export class MultihogRepository {
                     snapshotDraft.joinPartyTool = joinPartyTool;
                 }
                 if (composed.allowLongRest) snapshotDraft.longRestTool = longRestTool;
+                projectGameplayPrompt(this, snapshotDraft, resolvedSettings);
                 snapshotDraft.accounting = measurePromptSnapshot(snapshotDraft);
                 const promptSnapshot = { ...snapshotDraft, checksum: checksum(snapshotDraft) };
                 // Inherit only the mode. Grants and waiting state belong to a single turn.
