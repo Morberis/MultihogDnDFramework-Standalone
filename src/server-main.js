@@ -74,7 +74,7 @@ import { init as settingsInit } from './endpoints/settings.js';
 import { closeAllAppStateRepositories, initializeAppState } from './app-state/registry.js';
 import { closeAllLorebookRepositories, initializeLorebooks } from './lorebooks/registry.js';
 import { closeAllChatStateRepositories, initializeChats, initializeUnifiedUserState } from './chat-state/registry.js';
-import { closeAllMultihogRepositories, initializeMultihog } from './multihog/registry.js';
+import { closeAllMultihogRepositories, initializeMultihog, startMultihogWorkers } from './multihog/registry.js';
 import { createInstallUpdater } from './multihog/install-update.js';
 import { redirectDeprecatedEndpoints, ServerStartup, setupPrivateEndpoints } from './server-startup.js';
 import { diskCache } from './endpoints/characters.js';
@@ -341,12 +341,13 @@ async function preSetupTasks() {
     await initializeAppState();
     await initializeLorebooks();
     await initializeChats();
-    await initializeMultihog();
+    await initializeMultihog({ deferStart: true });
     await settingsInit();
     await statsInit();
 
     const pluginsDirectory = path.join(serverDirectory, 'plugins');
     const cleanupPlugins = await loadPlugins(app, pluginsDirectory);
+    startMultihogWorkers();
     const consoleTitle = process.title;
 
     let isExiting = false;

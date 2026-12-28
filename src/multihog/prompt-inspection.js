@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { composeNarratorMessages, redactSecrets } from './provider-dispatch.js';
 import { publicPromptAccounting } from './prompt-accounting.js';
-import { readNarratorToolResults } from './narrator-tool-store.js';
+import { readPublicNarratorTools } from './narrator-tool-store.js';
 import { MultihogStateError } from './errors.js';
 import { readProviderAccounting } from './provider-accounting-store.js';
 
@@ -50,7 +50,7 @@ export function readPromptInspection(repository, chats, input, { readSecret, dir
         providerAccounting: readProviderAccounting(repository.database, 'generation', row.source_run_id),
         messages: composeNarratorMessages(snapshot),
         contributions: snapshot.contributions.map(({ kind, content }) => ({ kind, content })),
-        toolTranscript: readNarratorToolResults(repository.database, row.source_run_id).map(({ call, result }) => {
+        toolTranscript: readPublicNarratorTools(repository.database, row.source_run_id).map(({ call, result }) => {
             if (!call || typeof call !== 'object' || !Object.hasOwn(call, 'providerContinuity')) {
                 return { call, result };
             }

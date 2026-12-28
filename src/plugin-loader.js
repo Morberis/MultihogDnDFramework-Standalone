@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import { gameplayProvider } from './multihog/gameplay-provider.js';
 import path from 'node:path';
 import url from 'node:url';
 
@@ -15,8 +17,33 @@ const enableServerPluginsAutoUpdate = !!getConfigValue('enableServerPluginsAutoU
  * @type {Map<string, any>}
  */
 const loadedPlugins = new Map();
+const gameplayProviders = new Map();
 
-/** Resolve on Send because generation workers start before server plugins finish loading. */
+/** New turns use the server selection. Resumed turns resolve their recorded entry. */
+export function getGameplayProvider(pin) {
+    const id = pin?.pluginId ?? getConfigValue('gameplayPlugin', '');
+    return gameplayProviders.get(id) || null;
+}
+
+// Hash the loaded entry plus declared local implementation files once at startup.
+// Deploy immutable packages. Single-file plugins do not need a file list.
+export function gameplayPackageDigest(entry, files = []) {
+    const root = fs.realpathSync(path.dirname(entry));
+    const hash = createHash('sha256');
+    if (!Array.isArray(files)) throw new Error('Expected a gameplay file list.');
+    for (const name of [path.basename(entry), ...new Set(files.slice().sort())]) {
+        if (typeof name !== 'string' || !/^[a-zA-Z0-9_./-]+\.(?:[cm]?js|json)$/.test(name)
+            || name.split('/').some(part => !part || part === '..' || part === '.')) throw new Error('Invalid gameplay package file.');
+        const file = fs.realpathSync(path.join(root, name));
+        const relative = path.relative(root, file);
+        if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Gameplay dependency outside package.');
+        const fileHash = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+        hash.update(JSON.stringify([name, fileHash]));
+    }
+    return hash.digest('hex');
+}
+
+/** Resolve the configured recall provider on Send. */
 export function getNarratorRecallProvider() {
     const id = getConfigValue('narratorRecallPlugin', '');
     const plugin = id && loadedPlugins.get(id);
@@ -160,7 +187,22 @@ async function loadFromFile(app, pluginFilePath, exitHooks) {
         const fileUrl = url.pathToFileURL(pluginFilePath).toString();
         const plugin = await import(fileUrl);
         console.log(`Initializing plugin from ${pluginFilePath}`);
-        return await initPlugin(app, plugin, exitHooks);
+        const loaded = await initPlugin(app, plugin, exitHooks);
+        if (loaded) {
+            const id = (plugin.info || plugin.default.info).id;
+            try {
+                const api = plugin.gameplayV1 ?? plugin.default?.gameplayV1;
+                if (api) {
+                    const digest = gameplayPackageDigest(pluginFilePath, api.files);
+                    const provider = gameplayProvider(id, api, digest);
+                    if (provider) gameplayProviders.set(id, provider);
+                    else console.warn('Ignoring incompatible gameplay API for plugin', id);
+                }
+            } catch {
+                console.warn('Gameplay API unavailable for plugin', id);
+            }
+        }
+        return loaded;
     } catch (error) {
         console.error(`Failed to load plugin from ${pluginFilePath}: ${error}`);
         return false;

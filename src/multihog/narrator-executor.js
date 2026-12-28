@@ -1,3 +1,7 @@
+import { assertGameplayAvailable } from './gameplay-provider.js';
+import { projectGameplayChoices, prepareGameplayRoll } from './gameplay-turn.js';
+import { authoredSceneChoices, NPC_SCENE_TOOL_NAME } from './npc-scene-contract.js';
+import { gameplayScene } from './npc-scene-gameplay.js';
 import { prepareBatch, commitBatch, visibleBeat, combatEndLine, combatRetryTurnLine } from './combat-chain.js';
 import { completeCombatFooter, expandPromptMacros } from '../../public/scripts/multihog/prompt-snapshot.js';
 import { applyPromptRegexScripts, REGEX_PLACEMENT } from '../../public/scripts/multihog/prompt-regex.js';
@@ -7,7 +11,7 @@ import crypto from 'node:crypto';
 import { MultihogStateError } from './errors.js';
 import { resolvePromptMedia } from './prompt-attachments.js';
 import { resolveNarratorName } from './prompt-sources.js';
-import { commitNarratorTool, readNarratorToolResults } from './narrator-tool-store.js';
+import { commitNarratorTool, readPublicNarratorTools } from './narrator-tool-store.js';
 import { CREATE_AREA_MAP_TOOL_NAME } from './map-architect-executor.js';
 import { createNarratorDiceTools, DICE_TOOL_NAMES } from './dice-tools.js';
 import { executeJoinParty } from './party-recruitment.js';
@@ -43,6 +47,11 @@ function currentDraft(chats, run) {
     return (chat.drafts || []).find(draft => draft.draftId === run.draftId) || null;
 }
 
+function splitSceneFooter(text) {
+    const match = /(?:\n+[ \t]*\((?:Location|Time):[^\r\n]*\)){1,2}\s*$/i.exec(text);
+    return match ? [text.slice(0, match.index), match[0]] : [text, ''];
+}
+
 function applyReplyFormatting(text, snapshot, { isContinue = false } = {}) {
     let out = String(text ?? '');
     const formatting = asObject(snapshot?.replyFormatting);
@@ -50,8 +59,13 @@ function applyReplyFormatting(text, snapshot, { isContinue = false } = {}) {
         out = out.replace(/\n{3,}/g, '\n\n');
     }
     if (formatting.trimSentences && !isContinue && out.trim()) {
-        const match = out.match(/^([\s\S]*[.!?…"'”’)\]])\s+[^.!?…"'”’)\]]*$/);
-        if (match && match[1].trim()) out = match[1];
+        // Sentence trimming applies to prose. The final numbered button
+        // and the optional location/time footer have their own grammar.
+        const count = snapshot?.contributions?.find(row => row.kind === 'cyoa')?.choiceCount;
+        const [story] = count ? splitSceneFooter(out) : [out];
+        const prose = (count && authoredSceneChoices(story, count)?.prose) || story;
+        const match = prose.match(/^([\s\S]*[.!?…"'”’)\]])\s+[^.!?…"'”’)\]]*$/);
+        if (match && match[1].trim()) out = match[1] + out.slice(prose.length);
     }
     const ordinaryScripts = Array.isArray(snapshot?.ordinaryRegexScripts) ? snapshot.ordinaryRegexScripts : [];
     if (ordinaryScripts.length && out) {
@@ -255,6 +269,7 @@ export async function executeNarratorJob({
     if (!run.draftId) {
         throw new MultihogStateError('Narrator jobs require a durable stream draft.', 'DRAFT_NOT_FOUND', 404);
     }
+    assertGameplayAvailable(repository, run, ['prompt', 'ruling', 'npcScene']);
     const narratorBaseProfile = run.profile.combatNarrator ?? run.profile;
     const stoppingStrings = run.promptSnapshot.replyFormatting?.stoppingStrings;
     const narratorProfile = Array.isArray(stoppingStrings) && stoppingStrings.length && !narratorBaseProfile?.config?.stop?.length
@@ -298,7 +313,10 @@ export async function executeNarratorJob({
     let restNarration;
     let travelled = false;
     let retriedTravelNarration = false;
-    for (const stored of readNarratorToolResults(repository.database, run.id)) {
+    const receipts = readPublicNarratorTools(repository.database, run.id);
+    const replay = [];
+    for (const stored of receipts) {
+        if (stored.call.ruling && !receipts.some(item => item.call.id === stored.call.ruling.lastId)) replay.push(stored.call);
         if (stored.call.name === 'internal_combat_slice') continue;
         if (stored.call.name === 'travel' && stored.result?.moved) travelled = true;
         if (stored.call.name === 'long_rest') {
@@ -543,6 +561,14 @@ export async function executeNarratorJob({
         if (useStartReplyWith && !String(payload.mes || '').startsWith(startReplyWith)) {
             payload = { ...payload, mes: `${startReplyWith}${payload.mes || ''}` };
         }
+        const scene = !batch && !travelled && !isLiveCombatActive() && !useStartReplyWith
+            && ['append', 'reply'].includes(run.mode) ? gameplayScene(repository, run) : null;
+        const sceneOptions = { job, provider, profile: narratorProfile, secrets, signal, diceTools };
+        if (scene?.saved) {
+            payload.mes = await scene.complete(sceneOptions);
+            streamed = true;
+            break;
+        }
         const request = {
             purpose: 'narrator',
             runId: run.id,
@@ -559,6 +585,11 @@ export async function executeNarratorJob({
             tools: batch?.closing || travelled ? [] : buildRegisteredTools(),
             signal,
         };
+        if (scene) {
+            request.tools.push(scene.planner.tool);
+            const user = request.messages.findLastIndex(message => message.role === 'user');
+            request.messages.splice(user < 0 ? request.messages.length : user, 0, { role: 'system', content: scene.planner.instruction });
+        }
         const pendingTools = [];
         let assistantContent = pending ? payload.mes.slice(prefix.length) : '';
         let roundReasoning = '';
@@ -613,6 +644,15 @@ export async function executeNarratorJob({
         }
         await flushPending(true);
 
+        const handoff = pendingTools.find(call => call.name === NPC_SCENE_TOOL_NAME);
+        if (handoff) {
+            if (!scene || pendingTools.length !== 1 || assistantContent.trim() || !['tool_calls', 'stop', 'tool_use', 'end_turn'].includes(finishReason)) {
+                throw new MultihogStateError('Use the scene handoff alone, with a complete plan.', 'NPC_SCENE_INVALID_PLAN', 422);
+            }
+            payload = { ...baseRoundPayload(), mes: await scene.complete({ ...sceneOptions, args: parseToolArguments(handoff.arguments) }) };
+            streamed = true;
+            break;
+        }
         if (travelled && !pendingTools.length && /<tool_call\b|<function=travel\b/i.test(assistantContent)) {
             // Some local models echo a tool call as plain text in the tools-disabled round.
             // Keep the committed result and retry only the scene, never the movement.
@@ -688,6 +728,24 @@ export async function executeNarratorJob({
                 ...(toolIndex === 0 && roundProviderContinuity ? { providerContinuity: roundProviderContinuity } : {}),
             };
             const handler = activeTools[call.name];
+            if (handler?.prepareArguments && run.promptSnapshot.gameplay?.groups.includes('ruling')) {
+                const raw = handler.prepareArguments(parseToolArguments(call.arguments));
+                const prior = replay.findIndex(item => item.name === call.name
+                    && (item.ruling.original === call.arguments || item.arguments === call.arguments));
+                if (prior >= 0) {
+                    // This roll was already restored into the prompt and the tool drawer.
+                    replay.splice(prior, 1);
+                    continue;
+                }
+                if (replay.some(item => {
+                    const before = parseToolArguments(item.arguments);
+                    return before.who === raw.who && before.for === raw.for;
+                })) throw new MultihogStateError('A recovered roll changed its ruling.', 'GAMEPLAY_RULING_CONFLICT', 409);
+                const proposed = prepareGameplayRoll(repository, run, call.name, raw);
+                const last = pendingTools.length - 1;
+                call.ruling = { original: call.arguments, lastId: pendingTools[last].id || [run.id, used, round, last].join(':') };
+                call.arguments = JSON.stringify(proposed);
+            }
             if (!handler && call.name === 'join_party') {
                 throw new MultihogStateError('Recruitment is unavailable. Use only declared tools.', 'JOIN_PARTY_UNAVAILABLE', 409);
             }
@@ -825,6 +883,13 @@ export async function executeNarratorJob({
     if (combatDone) {
         const tracker = repository.getComponent('campaign', run.chatId, MULTIHOG_COMPONENTS.TRACKER);
         finalDraftPayload.mes = completeCombatFooter(run.promptSnapshot, tracker.value.currentMemo || '', payload.mes);
+    }
+    const count = run.promptSnapshot.contributions?.find(row => row.kind === 'cyoa')?.choiceCount;
+    if (count && !combatDone && run.promptSnapshot.gameplay?.groups.includes('prompt')) {
+        const [story, footer] = splitSceneFooter(finalDraftPayload.mes);
+        const choice = authoredSceneChoices(story, count);
+        if (choice) finalDraftPayload.mes = story.slice(0, choice.prose.length) + '\n\n'
+            + projectGameplayChoices(repository, run, choice.block, count) + footer;
     }
     const rawFinalMes = String(finalDraftPayload.mes || '');
     delete finalDraftPayload.combatProgress;

@@ -22,6 +22,13 @@ export function readNarratorToolResults(database, runId) {
     });
 }
 
+// Scene checkpoints share the durable ledger but never form part of the
+// conversation returned to the narrator or the browser's prompt inspector.
+export function readPublicNarratorTools(database, runId) {
+    return readNarratorToolResults(database, runId).filter(({ call }) =>
+        call.internal !== 'gameplay-scene-v1' && call.internal !== 'gameplay-scene-roll-v1');
+}
+
 /** One synchronous recovery transaction owns lore, tracker, and the provider-visible tool answer. */
 export function commitNarratorTool(repository, { job, call, lore, loreWrite, trackerWrite, renderResult, combatCheckpoint }) {
     if (typeof call?.id !== 'string' || !call.id || call.id.length > 512

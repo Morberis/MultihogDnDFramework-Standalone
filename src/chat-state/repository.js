@@ -1,3 +1,4 @@
+import { captureGameplay } from '../multihog/gameplay-provider.js';
 import { MultihogRepository } from '../multihog/repository.js';
 import { MultihogStateError } from '../multihog/errors.js';
 import { commitAwards } from '../multihog/progression.js';
@@ -2078,6 +2079,7 @@ export class ChatStateRepository {
                 content: companion.content, progress: companion.progress, generationRunId: runId, mutationId });
             const inputRevisions = this.#captureGenerationInputRevisions(id, nextRevision, profile?.revision);
             const promptSnapshot = { status: 'pending', chatId: id, chatRevision: nextRevision,
+                ...captureGameplay(this),
                 mode, targetMessageId: mode !== 'append' ? targetMessageId : null, inputRevisions, narratorName,
                 ...(groupSpeaker ? { groupSpeaker } : {}),
                 ...(groupVariantName ? { groupVariantName } : {}),

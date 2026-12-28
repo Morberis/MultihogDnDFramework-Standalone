@@ -75,14 +75,18 @@ export function createNarratorDiceTools(snapshot, { rollDie } = {}) {
         const isLegacy = name === 'RollTheDice' && !definition.function.parameters.required.includes('dc');
         const options = { isLegacy, forceLte: name === 'RollTheDiceD100',
             defaultFormula: name === 'RollTheDiceD100' ? '1d100' : isLegacy ? '1d6' : '1d20' };
-        return [name, { definition, execute(args, { repository, job, toolCall, signal }) {
-            signal?.throwIfAborted();
+        function prepareArguments(args) {
             if (!args || typeof args !== 'object' || Array.isArray(args)
                 || ['who', 'for', 'formula', 'compare'].some(key => args[key] !== undefined
                     && (typeof args[key] !== 'string' || args[key].length > 512))
                 || (args.dc !== undefined && (typeof args.dc !== 'number' || !Number.isFinite(args.dc)))) {
                 throw new MultihogStateError('Return a dice argument object. who, for, formula, and compare must be strings of at most 512 characters when supplied. dc must be a finite JSON number.', 'INVALID_DICE_ARGUMENTS', 400);
             }
+            return args;
+        }
+        return [name, { definition, ...(!isLegacy && { prepareArguments }), execute(args, { repository, job, toolCall, signal }) {
+            signal?.throwIfAborted();
+            prepareArguments(args);
             return commitNarratorTool(repository, { job, call: toolCall,
                 renderResult: () => renderDiceToolResult(args, options, rollDie) });
         } }];

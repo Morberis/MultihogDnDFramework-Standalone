@@ -1112,6 +1112,12 @@ The frameworkâ€™s backbone is still **time + memo + optional lore/world lay
 
 ---
 
+## Optional gameplay plugins
+
+MultiHog works without a gameplay plugin. A server operator can enable one to adjust suggested choices and skill modifiers, split a scene into individual NPC replies, or help the Lorebook Agent and map updater interpret changes. A scene can take longer when it needs multiple model requests. You still receive one combined reply.
+
+If a turn reports that its gameplay plugin is unavailable after an upgrade, ask the operator to restore the matching version before retrying. See the [operator and plugin guide](../../../../../docs/gameplay-plugins.md).
+
 ## Troubleshooting (quick)
 
 | Symptom | Likely cause / fix |

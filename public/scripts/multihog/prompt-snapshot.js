@@ -1,3 +1,4 @@
+import { extractMemoSection } from './player-xp.js';
 import { SPATIAL_NARRATOR } from './spatial-prompts.js';
 import { LORE_TIME_READER } from './lore-time-prompts.js';
 import { customQueue } from './custom-rng.js';
@@ -11,7 +12,7 @@ import { normalizeCalendarDates } from './calendar-date.js';
  * are frozen into the snapshot so retries replay the same dice.
  */
 
-import { buildCyoaModeBlock, STATE_MEMO_INJECT_PREAMBLE } from '../extensions/multihog/constants.js';
+import { buildCyoaModeBlock, DEFAULT_CYOA_SLOTS, STATE_MEMO_INJECT_PREAMBLE } from '../extensions/multihog/constants.js';
 import { restContinuation } from './spell-preparation.js';
 import { isCombatMemoActive } from './combat-state.js';
 import { memoForGmContext } from '../extensions/multihog/memo-processor.js';
@@ -19,6 +20,9 @@ import { stripSupersededChoicesFromChatPrompt } from '../extensions/multihog/src
 import {
     buildDungeonRealityInjection,
     buildMappedSitesInjection,
+    assetOccupiesMap,
+    projectDungeonMapForPlayer,
+    resolveCurrentMapPlacement,
     findLatestDungeonLocation,
     resolveActiveDungeonSite,
     resolveMentionedDungeonSites,
@@ -342,6 +346,46 @@ function siteActivityKey(site, threadsBySite, backlogBySite) {
     return entryId || siteRoot;
 }
 
+// Deferred choices get the same frozen tracker and player-observed map as
+// this turn. Keep complete rows so a missing suffix cannot hide a spent use.
+export function sceneChoiceFacts(snapshot) {
+    const settings = mergeSnapshotSettings(snapshot);
+    if (settings.enabled === false) return {};
+    const memo = memoForPrompt(settings.currentMemo, settings);
+    const facts = {};
+    for (const tag of ['CHARACTER', 'ABILITIES', 'SPELLS', 'RESOURCES', 'INVENTORY']) {
+        let remaining = tag === 'CHARACTER' ? 1024 : 2048;
+        const rows = [];
+        for (const line of extractMemoSection(memo, tag).split(/\r?\n/)) {
+            if (tag === 'CHARACTER' && !/^(?:Gear|Traits|Feats|Status|Abilities|Resources|Mana|Stamina):/i.test(line)) continue;
+            const row = line.split(/\[PRIVATE\]/i, 1)[0].trim();
+            if (!row || row.length > remaining) continue;
+            rows.push(row);
+            remaining -= row.length + 1;
+        }
+        if (rows.length) facts[tag] = rows;
+    }
+    if (!isLocationMappingEnabled(settings)) return facts;
+    const sites = { ...settings.dungeonReality?.sites, ...snapshot.lore?.maps };
+    const location = findLatestDungeonLocation(chatPayloads(snapshot));
+    const site = resolveActiveDungeonSite({ sites }, location);
+    if (!site?.document) return facts;
+    const map = projectDungeonMapForPlayer(site.document);
+    const { area } = resolveCurrentMapPlacement(map, location);
+    const visible = new Map(map.areas.filter(room => ['VISITED', 'DISCOVERED'].includes(room.knowledge))
+        .map(room => [room.id, room.name]));
+    if (!area || !visible.has(area.id)) return facts;
+    facts.lastObservedMap = {
+        site: site.siteRoot, area: area.name,
+        exits: area.connections.filter(edge => visible.has(edge.to)).slice(0, 16)
+            .map(edge => ({ to: visible.get(edge.to), state: edge.state })),
+        nearby: map.assets.filter(asset => area.knowledge === 'VISITED' && asset.location === area.id
+            && asset.knowledge === 'KNOWN' && assetOccupiesMap(asset)).slice(0, 16)
+            .map(asset => ({ name: asset.name, state: asset.state })),
+    };
+    return facts;
+}
+
 function formatMaps(snapshot, settings) {
     if (!isLocationMappingEnabled(settings)) return '';
     const sites = {
@@ -640,8 +684,13 @@ export function composePromptContributions(snapshot, options = {}) {
         if (isCyoaEnabled(cyoa)) {
             const block = buildCyoaModeBlock(cyoa.cyoaConfig);
             const customChoices = settings.customRng && settings.rngEnabled && !cyoa.cyoaConfig.useCustomPrompt;
+            const { slots, useCustomPrompt, useXmlTag, useButtonTags } = cyoa.cyoaConfig;
+            const nativeButtons = source.gameplay?.groups?.some(group => ['prompt', 'npcScene'].includes(group))
+                && !useCustomPrompt && useXmlTag !== false && useButtonTags !== false;
+            const choiceCount = Array.isArray(slots) && slots.length ? slots.length : DEFAULT_CYOA_SLOTS.length;
             add('cyoa', customChoices ? block.replace('</CYOA_mode>',
-                'Adapt example checks to the cartridge mechanics. Preserve targets when the player chooses. Resolve rolls only after selection.\n</CYOA_mode>') : block);
+                'Adapt example checks to the cartridge mechanics. Preserve targets when the player chooses. Resolve rolls only after selection.\n</CYOA_mode>') : block, nativeButtons
+                ? { choiceCount } : {});
         }
     }
     const rng = {};
@@ -927,7 +976,8 @@ export function composeNarratorMessages(promptSnapshot, options = {}) {
             return content === message.content ? message : { ...message, content };
         })
         : rawHistory;
-    const history = userCore.some(item => item.kind === 'cyoa') && settings.cyoaConfig?.stripOldChoicesFromPrompt !== false
+    const history = !snapshot.gameplayHistoryProjected && userCore.some(item => item.kind === 'cyoa')
+        && settings.cyoaConfig?.stripOldChoicesFromPrompt !== false
         ? stripSupersededChoicesFromChatPrompt(regexedHistory) : regexedHistory;
     const userIndex = lastUserIndex(history);
     if (userCore.length && userIndex >= 0) {

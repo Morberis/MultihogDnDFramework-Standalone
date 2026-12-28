@@ -1,3 +1,4 @@
+import { gameplayGroup, publicFacts } from './gameplay-provider.js';
 import { pinTravelSite } from './party-travel.js';
 import { isWorldMapsEnabled } from '../../public/scripts/extensions/multihog/src/state/section-enabled.js';
 import { findLatestDungeonLocation, isOpenCountryLocation } from '../../public/scripts/extensions/multihog/dungeon-reality.js';
@@ -25,6 +26,8 @@ import { LOREBOOK_CLEANUP_INSTRUCTIONS, prepareLorebookCleanup, selectLorebookCl
 import {
     DEFAULT_LOREBOOK_COMBAT_AFTERMATH_PROMPT,
     DEFAULT_LOREBOOK_WORLD_IMPORT_INSTRUCTIONS,
+    LORE_OPERATION_REPAIR_PROMPT,
+    LORE_SUMMARY_REPAIR_PROMPT,
 } from '../../public/scripts/multihog/gameplay-prompts.js';
 import { LOREBOOK_FULL_AUDIT_INSTRUCTION } from '../../public/scripts/extensions/multihog/src/state/module-instructions.js';
 import { measurePromptText } from './prompt-accounting.js';
@@ -245,6 +248,85 @@ function invalidCommit(message, rule, path, rejectedId) {
     throw new MultihogStateError(message, 'LOREBOOK_AGENT_INVALID_ACTION', 502, {
         rule, path, ...(rejectedId ? { rejectedId } : {}),
     });
+}
+
+function sameRepairTarget(action, original, repaired) {
+    if (!original || !repaired) return false;
+    if (action === 'consolidate') {
+        return original.survivor === repaired.survivor && Array.isArray(original.targets)
+            && Array.isArray(repaired.targets) && original.targets.length === repaired.targets.length
+            && original.targets.every((id, i) => repaired.targets[i] === id);
+    }
+    if (action === 'record') return ['label', 'category', 'parentId'].every(key => original[key] === repaired[key]);
+    return original.id === repaired.id && original.parentId === repaired.parentId;
+}
+
+async function requestLoreOperationCorrection({ provider, request, profile, secrets, run, job }) {
+    const action = request.code === 'summary_required' && request.action === 'update' ? 'rewrite' : request.action;
+    if (!request.schema || typeof request.schema !== 'object' || !request.item || typeof request.item !== 'object') return null;
+    const tool = {
+        type: 'function',
+        function: {
+            name: 'repair_lore_operation',
+            description: 'Repair exactly one rejected Lorebook operation. Do not add or change any other operation.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    action: { type: 'string', enum: [action] },
+                    item: structuredClone(request.schema),
+                },
+                required: ['action', 'item'],
+                additionalProperties: false,
+            },
+        },
+    };
+    const system = request.code === 'summary_required'
+        ? LORE_SUMMARY_REPAIR_PROMPT
+        : LORE_OPERATION_REPAIR_PROMPT;
+    const details = {
+        diagnostic: { path: request.path, code: request.code, reason: request.reason },
+        rejectedOperation: { action: request.action, item: request.item },
+        ...(request.current !== undefined ? { currentEntry: request.current } : {}),
+    };
+    let call = null;
+    let outputCharacters = 0;
+    let complete = false;
+    for await (const event of provider.dispatch({
+        purpose: LOREBOOK_AGENT_JOB_KIND,
+        runId: run.id,
+        jobId: job.id,
+        profile,
+        secrets,
+        messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: JSON.stringify(details) },
+        ],
+        tools: [tool],
+        privateOutput: true,
+    })) {
+        if (complete || event.type === 'error') return null;
+        if (event.type === 'done') {
+            // The provider emits buffered tool arguments before its finish reason.
+            if (!call || !['tool_calls', 'tool_use', 'stop', 'end_turn', 'function_call'].includes(event.finishReason)) return null;
+            complete = true;
+        }
+        outputCharacters += event.type === 'delta' ? String(event.text || '').length
+            : event.type === 'tool_call' ? String(event.arguments || '').length : 0;
+        if (outputCharacters > 2 * 1024 * 1024) return null;
+        if (event.type === 'tool_call') {
+            if (call || event.name !== 'repair_lore_operation') return null;
+            call = event;
+        }
+    }
+    if (!complete || !call) return null;
+    try {
+        const result = JSON.parse(String(call.arguments || '{}'));
+        if (!sameRepairTarget(action, request.item, result?.item)) return null;
+        return result?.action === action && result.item && typeof result.item === 'object' && !Array.isArray(result.item)
+            ? { action: result.action, item: result.item } : null;
+    } catch {
+        return null;
+    }
 }
 
 function validateCommit(args, operations) {
@@ -759,7 +841,23 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
         commit.parameters.additionalProperties = false;
     }
     if (spatial && !cleanup) spatialTools(tools, worldImport);
-    const commitOperations = Object.keys(tools.find(tool => tool.function.name === 'commit').function.parameters.properties);
+    const commitSchema = tools.find(tool => tool.function.name === 'commit').function.parameters;
+    const commitOperations = Object.keys(commitSchema.properties);
+    const gameplayEntryBodies = new Map();
+    const loreGameplay = !cleanup && !worldImport ? gameplayGroup(repository, run, 'lore') : null;
+    const loreDescription = loreGameplay?.describe({
+        native: { violatesLoreSummaryPolicy },
+        catalog: publicFacts(catalog.map(row => ({ id: row.id, category: row.category }))),
+        schema: publicFacts(commitSchema),
+        manual: Boolean(manual),
+    });
+    if (loreDescription) {
+        const operationOptions = (loreDescription.editOptions || [])
+            .filter(row => typeof row.category === 'string' && Array.isArray(row.actions) && row.actions.length)
+            .map(row => `${row.category}: ${row.actions.join(', ')}`);
+        conversation[1].content += `\n\n## LORE OPERATION OPTIONS\n${loreDescription.hints || ''}${operationOptions.length
+            ? `\n${operationOptions.map(row => `- ${row}`).join('\n')}` : ''}`;
+    }
     const readIds = new Set();
     const profile = { ...generationProfile, config: { ...asObject(generationProfile.config), stream: true } };
     let rejectedCalls;
@@ -801,7 +899,7 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
             const call = calls[0];
             if (call.name === 'commit') {
                 let args = parseArguments(call);
-                validateCommit(args, commitOperations);
+                if (!loreGameplay) validateCommit(args, commitOperations);
                 if (worldImport && Object.keys(args).some(key => !commitOperations.includes(key))) {
                     invalidCommit('World Import commit accepts record for new entries and update for appending facts. Remove all other operation keys.', 'world_import_operation', 'commit');
                 }
@@ -824,8 +922,84 @@ export async function executeLorebookAgentJob({ repository, chats, lore, job, pr
                     prepared = { loreWrite: { operations, scopeState, expectedScopeRevision: scope.revision, expectedBookRevisions },
                         core: { trackerOperations: [], affectedCoreIds: [], initializedRelationshipCount: 0 } };
                 } else {
-                    prepared = prepareCommit(lore, args, settings, catalog, scope, scopeBooks, expectedBookRevisions, tracker,
-                        Boolean(manual), categories, worldImport, spatial, context.occupiedIds);
+                    if (loreGameplay) {
+                        const native = {
+                            violatesLoreSummaryPolicy,
+                            validateLorebookEventMutation,
+                            validateLorebookRecord,
+                            validateLorebookAppend,
+                            prepareLorebookRewrite,
+                            validateLorebookConsolidation,
+                        };
+                        const readEntry = id => {
+                            if (!knownIds.has(id)) return null;
+                            if (gameplayEntryBodies.has(id)) return gameplayEntryBodies.get(id);
+                            const currentIds = new Set(visibleLorebookCatalog(lore.catalog({ scopeId })).map(row => row.id));
+                            if (!currentIds.has(id)) return null;
+                            const row = lore.readEntries([id])[0];
+                            const content = row ? String(row.entry.content || '') : null;
+                            gameplayEntryBodies.set(id, content);
+                            return content;
+                        };
+                        const nativePreparationProof = Symbol('native lore preparation');
+                        let nativePrepared = null;
+                        let nativePreparedCommit = '';
+                        let prepareCalls = 0;
+                        let mayCorrect = round + 1 < maxToolRounds;
+                        const pass = await loreGameplay.prepare({
+                            native,
+                            commit: publicFacts(args),
+                            catalog: publicFacts(catalog.map(row => ({ id: row.id, category: row.category }))),
+                            schema: publicFacts(commitSchema),
+                            validateShape: candidate => {
+                                try {
+                                    validateCommit(candidate, commitOperations);
+                                    return true;
+                                } catch (error) {
+                                    return { ok: false, path: error.details?.path, code: error.details?.rule, message: error.message };
+                                }
+                            },
+                            readEntry,
+                            correct: request => {
+                                if (!mayCorrect) return null;
+                                mayCorrect = false;
+                                return requestLoreOperationCorrection({ provider, request, profile, secrets, run, job });
+                            },
+                            prepare: candidate => {
+                                if (prepareCalls++) throw new MultihogStateError('Lore preparation may run only once for a candidate.',
+                                    'LOREBOOK_AGENT_INVALID_ACTION', 502);
+                                // Keep both the new records and the relationships that refer to them in place.
+                                for (const action of ['record', 'rel', 'rename', 'consolidate']) {
+                                    if (!Array.isArray(args[action])) continue;
+                                    for (const [index, original] of args[action].entries()) {
+                                        if (!sameRepairTarget(action, original, candidate[action]?.[index])) {
+                                            invalidCommit('A repair changed the target of a lore operation.', 'record_identity', action);
+                                        }
+                                    }
+                                }
+                                validateCommit(candidate, commitOperations);
+                                nativePrepared = prepareCommit(lore, candidate, settings, catalog, scope, scopeBooks,
+                                    expectedBookRevisions, tracker, Boolean(manual), categories, worldImport, spatial, context.occupiedIds);
+                                nativePreparedCommit = JSON.stringify(candidate);
+                                return nativePreparationProof;
+                            },
+                            manual: Boolean(manual),
+                        });
+                        if (pass?.status !== 'ready' || pass.prepared !== nativePreparationProof || prepareCalls !== 1
+                            || !nativePrepared || JSON.stringify(pass.commit) !== nativePreparedCommit) {
+                            const issue = pass?.diagnostics?.[0];
+                            throw new MultihogStateError(issue?.message || 'The native lore checks rejected this commit.',
+                                'LOREBOOK_AGENT_INVALID_ACTION', 502, {
+                                    rule: issue?.code || 'gameplay_lore_rejected',
+                                    path: issue?.path || 'commit',
+                                });
+                        }
+                        prepared = nativePrepared;
+                        args = pass.commit;
+                    } else {
+                        prepared = prepareCommit(lore, args, settings, catalog, scope, scopeBooks, expectedBookRevisions, tracker,
+                            Boolean(manual), categories, worldImport, spatial, context.occupiedIds);
+                    }
                     const geography = prepared.loreWrite.geography;
                     for (const change of [...(geography?.territories || []), ...(geography?.sites || [])]) {
                         if (change.placement?.relativeTo !== '$party') continue;
