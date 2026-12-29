@@ -1,0 +1,33 @@
+* { box-sizing:border-box }
+:root { color-scheme:dark; --page:#101418; --panel:#182127; --line:#354149; --ink:#eef3f5; --soft:#abbcc4; --accent:#82dfc4; --button:#22343b }
+body { margin:0; font:16px/1.55 system-ui,sans-serif; background:var(--page); color:var(--ink); overflow-wrap:anywhere }
+main { width:min(100%,48rem); margin:auto; padding:clamp(.85rem,3vw,2rem) }
+header,.row { display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:.55rem }
+fieldset { border:0; padding:0; min-width:0;margin:0 }
+section { background:var(--panel); padding:clamp(.9rem,3vw,1.6rem); border:1px solid var(--line);border-radius:1.1rem;margin:.85rem 0 }
+h1,h2 { letter-spacing:-.025em;line-height:1.25;margin:.3rem 0 .75rem }
+h1 { font-size:2rem }
+h2 { font-size:1.25rem }
+p,small,dt { color:var(--soft) }
+small { display:block; font-size:.88rem }
+header small { color:var(--accent);font-size:.78rem;font-weight:700;letter-spacing:.13em }
+button,input,select,a { font:inherit; color:inherit; min-width:0; max-width:100%; accent-color:var(--accent) }
+input:not([type=checkbox]),select,button { padding:.64rem .78rem; border:1px solid var(--line); border-radius:.65rem; background:var(--page); min-height:2.9rem; }
+input:not([type=checkbox]),select { display:block;width:100%;margin-top:.35rem }
+label { display:block; margin-bottom:.8rem }
+.row label { flex:1 1 15rem; }
+.choice { display:flex; align-items:center; padding:.62rem 0; gap:.64rem; border-top:1px solid var(--line); margin:.35rem 0 }
+input[type=checkbox] { width:1.2rem;height:1.2rem;flex:none }
+button,a,summary { cursor:pointer;font-weight:600 }
+button { background:var(--button) }
+button.primary { color:#11251f;background:var(--accent) }
+button:disabled { cursor:default;opacity:.6 }
+button:enabled:hover { border-color:var(--accent) }
+:focus-visible { outline:3px solid var(--accent);outline-offset:3px }
+a,summary { display:block;color:var(--accent);padding:.6rem 0 }
+details { margin-top:.8rem; border-top:1px solid var(--line) }
+[role=alert] { padding:.85rem; border-left:3px solid #ffb59d; color:#ffd4bc; background:#372921 }
+[role=status]:not(:empty) { color:var(--accent);position:sticky;top:0;background:var(--page);padding:.6rem 0;z-index:2 }
+dl { display:grid;grid-template-columns:repeat(auto-fit,minmax(8.6rem,1fr));gap:1rem }
+dd { font-size:1.25rem; font-weight:600; margin:0 }
+dt { font-size:.9rem }
