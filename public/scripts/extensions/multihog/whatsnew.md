@@ -1,3 +1,22 @@
+<!-- patch-id: champions-2026-12-29 -->
+<!-- title: Small Update: Champions -->
+
+## Small Update: Champions
+
+I've added a new designation for individual map characters and creatures, **CHAMPION**. In Map Evolution battles, Champions have a 70% chance of surviving an otherwise lethal hit. They still get critically wounded, weakened, and vulnerable until they recover (which becomes its own narrative beat!). A second lethal hit before recovery kills them.
+
+Basically, I created them because I realized that otherwise characters die too easily and don't have a chance to become important. Those long-term characters are a source of interesting stories and drama.
+
+**Later, I'll add XP to map entities/NPCs** so they can organically *become* Champions over time through experience. It'll be similar to the Nemesis system from Shadow of Mordor, kind of. I have lots of other ideas too, such as separate "civilian XP" and combat XP, as well as allowing these entities to gain buffs through gear or other means.
+
+The AI generates Champions organically. In my testing, about 15% of the individual characters and creatures it generated were Champions. There's no fixed quota.
+
+Here's what happened when we simulated the same defeat twice. In one timeline, Vaskar died. In the other, his Champion save kept him alive long enough for his bandits to rally around him.
+
+![Two timelines after Vaskar Holm's defeat. His bandits rally and he resumes command on Day 4 if he survives. If he dies, three guards fall in a counterattack and the band breaks up.](whatsnew-assets/champions-vaskar-holm.png)
+
+---
+
 <!-- patch-id: true-world-simulation-entity-transit-2026-12-27 -->
 <!-- title: Devblog/Update Notes #14: The Beginnings of a True World Simulation -->
 
