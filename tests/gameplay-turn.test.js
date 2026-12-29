@@ -94,6 +94,8 @@ test.each([false, true])('normal queue, snapshot, roll and publication with game
         chats, lore, provider, directories, readSecret: () => 'local-fixture',
         getGameplayProvider: pin => pin ? gameplayProvider('example', sample, 'a'.repeat(64)) : active,
     });
+    lore.saveScopeState({ scopeId: chat.chatId, mutationId: 'scope', expectedRevision: lore.getScopeState(chat.chatId).revision,
+        state: { injectedPrompt: 'UNRELATED_SCOPE_MARKER' } });
     const queued = chats.queueGeneration({ chatId: chat.chatId, expectedRevision: chat.revision, loadToken: chat.loadToken,
         mutationId: 'queue', userMessage: { is_user: true, mes: motion }, profileId: profile.id });
     active = enabled ? null : gameplayProvider('example', sample, 'a'.repeat(64));
@@ -106,6 +108,8 @@ test.each([false, true])('normal queue, snapshot, roll and publication with game
     expect(messages[0].mes).toBe(previous);
     expect(messages.find(row => row.is_user).mes).toBe(motion);
     expect(JSON.stringify(inputs[0])).toContain(motion);
+    expect(lore.getScopeState(chat.chatId).value.injectedPrompt).toBe('UNRELATED_SCOPE_MARKER');
+    expect(JSON.stringify(inputs)).not.toContain('UNRELATED_SCOPE_MARKER');
     expect(JSON.parse(tool.call.arguments)).toMatchObject({ formula: enabled ? '1d20+4' : '1d20+2', dc: 33 });
     const published = messages.flatMap(row => row.extra?.tool_invocations || []);
     expect(published.map(item => item.id)).toEqual([tool.call.id]);
@@ -211,24 +215,14 @@ test('silent handoffs cannot bypass public narration checks', () => {
     expect(() => silent('The bell rings. <attempt>Push</attempt>')).toThrow();
 });
 
-test('an interrupted ending resumes after reopen without repeating an NPC check or exposing private receipts', async () => {
-    const intro = 'Mira and Teren are guarding the bridge.';
-    const scene = chats.createChat({ kind: 'character', ownerKey: 'test', name: 'Bridge', mutationId: 'bridge',
-        messages: [{ is_user: false, mes: intro }] });
-    lore.replaceBook('Bridge watch', { entries: {
-        0: { uid: 0, comment: 'Mira', content: 'First guard only.', extensions: { rpgCategory: 'NPC' } },
-        1: { uid: 1, comment: 'Teren', content: 'Second guard only.', extensions: { rpgCategory: 'NPC' } },
-    } }, { scopeId: scene.chatId });
-    repository.commitComponent({ scope: 'campaign', scopeId: scene.chatId, component: 'campaign-config',
-        expectedRevision: repository.getComponent('campaign', scene.chatId, 'campaign-config').revision, mutationId: 'bridge-config',
-        operations: Object.entries({ syspromptModules: { CYOA_mode: true }, rngEnabled: true,
-            diceFunctionTool: true, rngToolD20: true, cyoaConfig: { slots: [{ type: 'narrative' }, { type: 'narrative' }] } })
-            .map(([key, value]) => ({ type: 'set', path: key, value })) });
-    const writers = [];
-    let endings = 0;
-    let witnessCalls = 0;
-    let invalidWriter = 'I speak. <attempt>Push</attempt> More words.';
-    let invalidWitness = true;
+function createBridgeScene() {
+    const script = {
+        invalidWriter: 'I speak. <attempt>Push</attempt> More words.',
+        invalidWitness: true,
+        writers: [],
+        endings: 0,
+        witnessCalls: 0,
+    };
     let proposal;
     const npcScene = {
         plan({ native, candidates, ending }) {
@@ -257,16 +251,16 @@ test('an interrupted ending resumes after reopen without repeating an NPC check 
                     const args = { who: 'Mira', for: 'Strength', formula: '1d20+1', dc: 14, compare: 'gte' };
                     const outcome = rollOnce('witness:' + key + ':dice:' + key, args, key);
                     await once('witness:' + key + ':outcome', { outcome, reply: responses[key].text }, () => {
-                        if (invalidWitness) return { text: 'It moves.\n<attempt>Push</attempt>' };
-                        witnessCalls++;
+                        if (script.invalidWitness) return { text: 'It moves.\n<attempt>Push</attempt>' };
+                        script.witnessCalls++;
                         return { text: 'It moves.' };
                     });
                     return { [key]: { text: visible } };
                 },
                 async finish(responses) {
                     const conclusion = await once('ending:decision', responses, () => {
-                        endings++;
-                        return { text: { text: endings === 1 ? '<think>invalid</think>' : 'The way is clear.',
+                        script.endings++;
+                        return { text: { text: script.endings === 1 ? '<think>invalid</think>' : 'The way is clear.',
                             choices: ['Cross', 'Wait'], ...(ending.footer === false ? {} : { ending: { location: 'Bridge', time: 'unknown' } }) } };
                     });
                     return { segments: plan.segments.map(row => row.kind === 'narration' ? row : {
@@ -276,33 +270,50 @@ test('an interrupted ending resumes after reopen without repeating an NPC check 
             };
         },
     };
-    const plugin = gameplayProvider('example', { version: 1, revision: 'test', groups: { npcScene } }, 'c'.repeat(64));
-    const engine = new GenerationCoordinator(repository, { chats, getGameplayProvider: () => plugin });
-    const queued = chats.queueGeneration({ chatId: scene.chatId, expectedRevision: scene.revision, loadToken: scene.loadToken,
-        mutationId: 'watch', userMessage: { is_user: true, mes: 'I wait.' }, profileId: profile.id });
-    engine.runOnce();
-    const job = repository.claimNextJob({ kinds: ['narrator'] });
-    const provider = { async *dispatch({ messages, tools, privateOutput }) {
+    async function* dispatch({ messages, tools, privateOutput }) {
         if (!privateOutput) {
             const name = tools.find(tool => tool.function.name === 'FinalizeSceneWithNpcResponses').function.name;
             yield { type: 'tool_call', id: 'plan', name, arguments: JSON.stringify(proposal) };
             yield { type: 'done', finishReason: 'tool_calls' };
             return;
         }
-        if (invalidWriter) {
-            yield { type: 'delta', text: invalidWriter };
+        if (script.invalidWriter) {
+            yield { type: 'delta', text: script.invalidWriter };
             yield { type: 'done', finishReason: 'stop' };
             return;
         }
-        writers.push(JSON.stringify(messages));
-        yield { type: 'delta', text: writers.length === 1 ? 'I try the gate.\n<attempt>Push</attempt>' : 'Go ahead.' };
+        script.writers.push(JSON.stringify(messages));
+        yield { type: 'delta', text: script.writers.length === 1 ? 'I try the gate.\n<attempt>Push</attempt>' : 'Go ahead.' };
         yield { type: 'done', finishReason: 'stop' };
-    } };
+    }
+    return { npcScene, provider: { dispatch }, script };
+}
+
+test('an interrupted ending resumes after reopen without repeating an NPC check or exposing private receipts', async () => {
+    const intro = 'Mira and Teren are guarding the bridge.';
+    const scene = chats.createChat({ kind: 'character', ownerKey: 'test', name: 'Bridge', mutationId: 'bridge',
+        messages: [{ is_user: false, mes: intro }] });
+    lore.replaceBook('Bridge watch', { entries: {
+        0: { uid: 0, comment: 'Mira', content: 'First guard only.', extensions: { rpgCategory: 'NPC' } },
+        1: { uid: 1, comment: 'Teren', content: 'Second guard only.', extensions: { rpgCategory: 'NPC' } },
+    } }, { scopeId: scene.chatId });
+    repository.commitComponent({ scope: 'campaign', scopeId: scene.chatId, component: 'campaign-config',
+        expectedRevision: repository.getComponent('campaign', scene.chatId, 'campaign-config').revision, mutationId: 'bridge-config',
+        operations: Object.entries({ syspromptModules: { CYOA_mode: true }, rngEnabled: true,
+            diceFunctionTool: true, rngToolD20: true, cyoaConfig: { slots: [{ type: 'narrative' }, { type: 'narrative' }] } })
+            .map(([key, value]) => ({ type: 'set', path: key, value })) });
+    const { npcScene, provider, script } = createBridgeScene();
+    const plugin = gameplayProvider('example', { version: 1, revision: 'test', groups: { npcScene } }, 'c'.repeat(64));
+    const engine = new GenerationCoordinator(repository, { chats, getGameplayProvider: () => plugin });
+    const queued = chats.queueGeneration({ chatId: scene.chatId, expectedRevision: scene.revision, loadToken: scene.loadToken,
+        mutationId: 'watch', userMessage: { is_user: true, mes: 'I wait.' }, profileId: profile.id });
+    engine.runOnce();
+    const job = repository.claimNextJob({ kinds: ['narrator'] });
     const run = () => executeNarratorJob({ repository, chats, lore, job, directories, provider, readSecret: () => 'fixture' });
     await expect(run()).rejects.toMatchObject({ code: 'NPC_SCENE_WRITER_OUTPUT_INVALID' });
-    invalidWriter = '';
+    script.invalidWriter = '';
     await expect(run()).rejects.toMatchObject({ code: 'NPC_SCENE_WRITER_OUTPUT_INVALID' });
-    invalidWitness = false;
+    script.invalidWitness = false;
     await expect(run()).rejects.toMatchObject({ code: 'SCENE_CONCLUSION_INVALID' });
     expect(chats.getChat(scene.chatId).messages.at(-1).mes).toBe('I wait.');
     repository.close();
@@ -317,6 +328,7 @@ test('an interrupted ending resumes after reopen without repeating an NPC check 
     await run();
     const transcript = readNarratorToolResults(repository.database, queued.runId);
     expect(transcript.filter(row => row.call.name === 'RollTheDice')).toHaveLength(1);
+    const { writers, witnessCalls, endings } = script;
     expect(writers).toHaveLength(2);
     expect(writers[0]).toContain('The bell rings.');
     expect(writers[0]).not.toContain('Second guard only.');
