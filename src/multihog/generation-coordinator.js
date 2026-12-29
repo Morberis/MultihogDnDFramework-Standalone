@@ -118,7 +118,7 @@ export class GenerationCoordinator {
         const { rule, path, rejectedId } = error?.details || {};
         const validation = code === 'LOREBOOK_AGENT_INVALID_ACTION'
             && ['commit_shape', 'unknown_entry_id'].includes(rule)
-            && typeof path === 'string' && /^[a-zA-Z0-9_.\[\]]{1,96}$/.test(path)
+            && typeof path === 'string' && /^[a-zA-Z0-9_.[\]]{1,96}$/.test(path)
             ? { rule, path, ...(rule === 'unknown_entry_id' && typeof rejectedId === 'string'
                 && /^[A-Z][A-Z0-9_]{0,31}:[1-9]\d{0,15}$/.test(rejectedId)
                 && message.includes(`unknown lore entry ID ${rejectedId}.`) ? { rejectedId } : {}) }
@@ -300,7 +300,7 @@ export class GenerationCoordinator {
         // All nested model/tool requests inherit the owning job's cancellation.
         // Check after iteration as well: an aborted provider must not let a pass
         // commit a partial response even if it silently closes its iterator.
-        const provider = { async *dispatch(request) {
+        const provider = { async* dispatch(request) {
             signal.throwIfAborted();
             renewLease();
             const requestSignal = request.signal ? AbortSignal.any([signal, request.signal]) : signal;
@@ -380,7 +380,7 @@ export class GenerationCoordinator {
         const repository = this.repository;
         const streamToStateTracker = run.callerId === 'level-up-agent';
         const attemptId = `${run.id}:${run.attempts || 1}`;
-        const provider = { async *dispatch(request) {
+        const provider = { async* dispatch(request) {
             signal.throwIfAborted();
             renewLease();
             const requestSignal = request.signal ? AbortSignal.any([signal, request.signal]) : signal;
@@ -427,8 +427,7 @@ export class GenerationCoordinator {
     async #runImage(job, controller) {
         const heartbeat = setInterval(() => {
             if (controller.signal.aborted) return;
-            try { this.repository.images.renewLease({ jobId: job.id, leaseToken: job.leaseToken }); }
-            catch { controller.abort(); }
+            try { this.repository.images.renewLease({ jobId: job.id, leaseToken: job.leaseToken }); } catch { controller.abort(); }
         }, JOB_HEARTBEAT_MS);
         heartbeat.unref?.();
         try {

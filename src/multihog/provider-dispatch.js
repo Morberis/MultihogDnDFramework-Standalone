@@ -1008,7 +1008,8 @@ export function createProviderDispatcher({
                     }
                 }
                 throw new MultihogStateError('Provider disconnected before completing the reply.', 'PROVIDER_STREAM_INCOMPLETE', 502);
-            } catch (error) {
+            } catch (cause) {
+                let error = cause;
                 if (!request.signal?.aborted && deadline.signal.aborted) {
                     error = new MultihogStateError(deadline.signal.reason.message, 'PROVIDER_RESPONSE_TIMEOUT', 504);
                 } else if (!request.signal?.aborted && error?.name === 'AbortError') {

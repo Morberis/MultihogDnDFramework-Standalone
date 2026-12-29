@@ -150,10 +150,10 @@ export class ChatStateRepository {
             this.#migrateSchema();
             this.#backfillMessageVariants();
             this.#backfillVariantSlots();
-            let tokenSecret = this.database.prepare("SELECT value FROM app_metadata WHERE key = 'chat-load-token-secret'").get()?.value;
+            let tokenSecret = this.database.prepare('SELECT value FROM app_metadata WHERE key = \'chat-load-token-secret\'').get()?.value;
             if (!/^[0-9a-f]{64}$/i.test(String(tokenSecret || ''))) {
                 tokenSecret = crypto.randomBytes(32).toString('hex');
-                this.database.prepare("INSERT INTO app_metadata(key, value) VALUES ('chat-load-token-secret', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+                this.database.prepare('INSERT INTO app_metadata(key, value) VALUES (\'chat-load-token-secret\', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
                     .run(tokenSecret);
             }
             this.tokenSecret = Buffer.from(tokenSecret, 'hex');
@@ -327,7 +327,7 @@ export class ChatStateRepository {
     }
 
     #backfillVariantSlots() {
-        if (this.database.prepare("SELECT 1 FROM app_metadata WHERE key = 'variant-slots-backfill-v1'").get()) return;
+        if (this.database.prepare('SELECT 1 FROM app_metadata WHERE key = \'variant-slots-backfill-v1\'').get()) return;
         this.database.exec('BEGIN IMMEDIATE');
         try {
             const rows = this.database.prepare(`SELECT v.id, v.message_id, v.payload_json,
@@ -345,7 +345,7 @@ export class ChatStateRepository {
             const insert = this.database.prepare(`INSERT INTO multihog_variant_slots(message_id, swipe_id, variant_id)
                 VALUES (?, ?, ?)`);
             for (const [key, row] of slots) insert.run(row.message_id, Number(key.slice(row.message_id.length + 1)), row.id);
-            this.database.prepare("INSERT INTO app_metadata(key, value) VALUES ('variant-slots-backfill-v1', 'done')").run();
+            this.database.prepare('INSERT INTO app_metadata(key, value) VALUES (\'variant-slots-backfill-v1\', \'done\')').run();
             this.database.exec('COMMIT');
         } catch (error) {
             this.database.exec('ROLLBACK');
@@ -363,15 +363,14 @@ export class ChatStateRepository {
         const current = Number(this.database.prepare('SELECT count(*) AS count FROM chat_messages').get().count);
         let valid = indexed === current;
         if (valid) {
-            try { this.database.exec("INSERT INTO chat_message_fts(chat_message_fts, rank) VALUES ('integrity-check', 1)"); }
-            catch { valid = false; }
+            try { this.database.exec('INSERT INTO chat_message_fts(chat_message_fts, rank) VALUES (\'integrity-check\', 1)'); } catch { valid = false; }
         }
-        if (!valid) this.database.exec("INSERT INTO chat_message_fts(chat_message_fts) VALUES ('rebuild')");
+        if (!valid) this.database.exec('INSERT INTO chat_message_fts(chat_message_fts) VALUES (\'rebuild\')');
         return !valid;
     }
 
     rebuildSearchIndex() {
-        this.database.exec("INSERT INTO chat_message_fts(chat_message_fts) VALUES ('rebuild')");
+        this.database.exec('INSERT INTO chat_message_fts(chat_message_fts) VALUES (\'rebuild\')');
         this.repairSearchIndexIfNeeded();
         return { rebuilt: true };
     }
@@ -1138,7 +1137,7 @@ export class ChatStateRepository {
                 }
             }
             const nextRevision = expectedRevision + 1;
-            this.database.prepare(`UPDATE chats SET revision = ?, projection_dirty = 1, updated_at = ? WHERE id = ?`)
+            this.database.prepare('UPDATE chats SET revision = ?, projection_dirty = 1, updated_at = ? WHERE id = ?')
                 .run(nextRevision, now, id);
             if (reconcileLevelUp || operations.some(operation => ['message.delete', 'messages.clear', 'snapshot.replace'].includes(operation.type))) {
                 const trackerRevision = MultihogRepository.clearOrphanedLevelUp(this.database, { chatId: id, mutationId, now });
@@ -1170,7 +1169,7 @@ export class ChatStateRepository {
         if (ids.some(id => !UUID_PATTERN.test(id)) || new Set(ids).size !== ids.length) {
             throw new ChatStateError('Every snapshot message requires a unique stable message_id.', 'MESSAGE_ID_REQUIRED', 428);
         }
-        const existing = new Map(this.database.prepare(`SELECT message_id, payload_checksum FROM chat_messages WHERE chat_id = ?`)
+        const existing = new Map(this.database.prepare('SELECT message_id, payload_checksum FROM chat_messages WHERE chat_id = ?')
             .all(chatId).map(row => [row.message_id, row.payload_checksum]));
         if (!messages.length && existing.size && !allowClear) {
             throw new ChatStateError('An empty snapshot requires explicit clear authorization.', 'EMPTY_SNAPSHOT_REJECTED', 400);
@@ -1195,8 +1194,7 @@ export class ChatStateRepository {
             if (!existing.has(messageId)) {
                 insertMessage(this.database, chatId, messageId, ordinal, clean, now);
                 if (affected.length < 33) affected.push(messageId);
-            }
-            else {
+            } else {
                 place.run(ordinal, chatId, messageId);
                 if (existing.get(messageId) !== checksum(serialized)) {
                     replaceMessage(this.database, chatId, messageId, clean, now);
@@ -1493,7 +1491,7 @@ export class ChatStateRepository {
                 }
                 this.#assertNoUnresolvedGeneration(source.id);
                 const owner = this.database.prepare('SELECT * FROM chat_owners WHERE id = ?').get(source.owner_id);
-                const sourceMessages = this.database.prepare(`SELECT * FROM chat_messages WHERE chat_id = ? ORDER BY ordinal`).all(source.id);
+                const sourceMessages = this.database.prepare('SELECT * FROM chat_messages WHERE chat_id = ? ORDER BY ordinal').all(source.id);
                 const boundary = throughMessageId ? sourceMessages.findIndex(row => row.message_id === throughMessageId) : sourceMessages.length - 1;
                 if (boundary < 0) throw new ChatStateError('Branch message not found.', 'MESSAGE_NOT_FOUND', 404);
                 const boundaryMessage = sourceMessages[boundary];
@@ -1641,7 +1639,7 @@ export class ChatStateRepository {
                 if (Number(chat.revision) !== expectedRevision) throw new ChatRevisionConflictError(expectedRevision, Number(chat.revision));
                 const card = inspectBiographyCharacter(this.directories, externalKey);
                 const key = externalKey.replace(/\.png$/i, '');
-                const owners = this.database.prepare("SELECT id FROM chat_owners WHERE kind = 'character' AND external_key IN (?, ?)").all(key, `${key}.png`);
+                const owners = this.database.prepare('SELECT id FROM chat_owners WHERE kind = \'character\' AND external_key IN (?, ?)').all(key, `${key}.png`);
                 if (owners.length > 1) throw new ChatStateError('Character owner aliases are ambiguous.', 'CHARACTER_CARD_OWNER_AMBIGUOUS', 409);
                 const owner = owners[0] || this.#getOrCreateOwner('character', key);
                 return { id: owner.id, name: card.name, checksum: card.checksum };
@@ -1732,7 +1730,7 @@ export class ChatStateRepository {
                 if (Number(chat.revision) !== expectedRevision) throw new ChatRevisionConflictError(expectedRevision, Number(chat.revision));
                 native = listArchitectCharacterCards(this.directories);
                 for (const card of native.cards) {
-                    const owners = this.database.prepare("SELECT * FROM chat_owners WHERE kind = 'character' AND external_key IN (?, ?)")
+                    const owners = this.database.prepare('SELECT * FROM chat_owners WHERE kind = \'character\' AND external_key IN (?, ?)')
                         .all(card.externalKey, `${card.externalKey}.png`);
                     if (owners.length > 1) throw new ChatStateError('Character owner aliases are ambiguous.', 'MAP_ARCHITECT_CHARACTER_OWNER_AMBIGUOUS', 409);
                     if (!owners[0]) this.#getOrCreateOwner('character', card.externalKey);
@@ -1746,7 +1744,7 @@ export class ChatStateRepository {
             ON s.lorebook_id = b.id WHERE s.scope_id = ? ORDER BY b.name COLLATE NOCASE`).all(scopeId);
         native ||= listArchitectCharacterCards(this.directories);
         const characters = native.cards.flatMap(card => {
-            const owners = this.database.prepare("SELECT id FROM chat_owners WHERE kind = 'character' AND external_key IN (?, ?)")
+            const owners = this.database.prepare('SELECT id FROM chat_owners WHERE kind = \'character\' AND external_key IN (?, ?)')
                 .all(card.externalKey, `${card.externalKey}.png`);
             if (owners.length !== 1) throw new ChatStateError('Refresh the character reference catalog.', 'MAP_ARCHITECT_CHARACTER_CATALOG_CHANGED', 409);
             return [{ id: owners[0].id, name: card.name, checksum: card.checksum }];
@@ -1821,12 +1819,12 @@ export class ChatStateRepository {
                 const plan = kind === 'state-tracker' ? composeManualTrackerPlan(this.database, id, intent)
                     : kind === 'map-evolution' ? composeManualEvolutionPlan(this.database, id, intent)
                         : kind === 'map-updater' ? composeManualUpdaterPlan(this.database, id, intent)
-                        : kind === 'world-progression' ? composeManualWorldPlan(this.database, id, intent)
-                        : kind === 'map-architect' ? composeManualArchitectPlan(this.database, id, intent, this.directories)
-                        : composeManualLorebookPlan(this.database, id, intent);
+                            : kind === 'world-progression' ? composeManualWorldPlan(this.database, id, intent)
+                                : kind === 'map-architect' ? composeManualArchitectPlan(this.database, id, intent, this.directories)
+                                    : composeManualLorebookPlan(this.database, id, intent);
                 const planKey = kind === 'state-tracker' ? 'manualPlan'
                     : kind === 'map-evolution' ? 'manualEvolution' : kind === 'map-updater' ? 'manualUpdater'
-                    : kind === 'world-progression' ? 'manualWorld' : kind === 'map-architect' ? 'manualArchitect' : 'manualLorebook';
+                        : kind === 'world-progression' ? 'manualWorld' : kind === 'map-architect' ? 'manualArchitect' : 'manualLorebook';
                 const chunks = kind === 'state-tracker' || (kind === 'lorebook-agent' && ['audit', 'world-import'].includes(intent.mode))
                     ? plan.chunks.length : 1;
                 const components = Object.fromEntries(this.database.prepare(`SELECT component_name, revision, payload FROM multihog_components
@@ -2069,7 +2067,7 @@ export class ChatStateRepository {
                 mes: continuationPrefix ?? continuation?.mes ?? '',
                 extra: { ...continuation?.extra, streaming: true },
             };
-            this.database.prepare(`UPDATE chats SET revision = ?, projection_dirty = 1, updated_at = ? WHERE id = ?`)
+            this.database.prepare('UPDATE chats SET revision = ?, projection_dirty = 1, updated_at = ? WHERE id = ?')
                 .run(nextRevision, now, id);
             this.database.prepare(`INSERT INTO chat_stream_drafts(
                 draft_id, chat_id, message_id, mode, payload_json, draft_revision, base_chat_revision, updated_at
@@ -2204,7 +2202,7 @@ export class ChatStateRepository {
                 updated_at = ? WHERE variant_id IN (SELECT id FROM multihog_message_variants WHERE message_id = ?)`)
                 .run(variantId, now, messageId);
             const nextRevision = expectedRevision + 1;
-            this.database.prepare(`UPDATE chats SET revision = ?, projection_dirty = 1, updated_at = ? WHERE id = ?`)
+            this.database.prepare('UPDATE chats SET revision = ?, projection_dirty = 1, updated_at = ? WHERE id = ?')
                 .run(nextRevision, now, id);
             const rebuild = derived.profile ? queueDerivedRebuild(this.database, {
                 chatId: id, ordinal, revision: nextRevision, profile: derived.profile, mutationId, now,
@@ -2277,13 +2275,13 @@ export class ChatStateRepository {
                 speaker = ?, revision = revision + 1, updated_at = ? WHERE chat_id = ? AND message_id = ?`)
                 .run(serialized, checksum(serialized), messageSearchText(nextPayload),
                     String(nextPayload.name || ''), now, id, messageId);
-            this.database.prepare(`DELETE FROM multihog_variant_slots WHERE message_id = ? AND variant_id = ?`)
+            this.database.prepare('DELETE FROM multihog_variant_slots WHERE message_id = ? AND variant_id = ?')
                 .run(messageId, variantId);
             this.database.prepare(`INSERT INTO multihog_variant_tombstones(variant_id, deleted_at)
                 VALUES (?, ?)`).run(variantId, now);
             // Deleted swipe effects are no longer selectable and need not consume
             // the bounded non-selected effect budget.
-            this.database.prepare(`DELETE FROM multihog_variant_effect_sets WHERE variant_id = ?`)
+            this.database.prepare('DELETE FROM multihog_variant_effect_sets WHERE variant_id = ?')
                 .run(variantId);
             const shift = this.database.prepare(`UPDATE multihog_variant_slots SET swipe_id = ?
                 WHERE message_id = ? AND variant_id = ?`);
@@ -2300,7 +2298,7 @@ export class ChatStateRepository {
                     .run(nextVariantId, now, messageId);
             }
             const revision = expectedRevision + 1;
-            this.database.prepare(`UPDATE chats SET revision = ?, projection_dirty = 1, updated_at = ? WHERE id = ?`)
+            this.database.prepare('UPDATE chats SET revision = ?, projection_dirty = 1, updated_at = ? WHERE id = ?')
                 .run(revision, now, id);
             const rebuild = derived.profile ? queueDerivedRebuild(this.database, {
                 chatId: id, ordinal, revision, profile: derived.profile, mutationId, now,
@@ -2368,7 +2366,7 @@ export class ChatStateRepository {
                     requests: benchRequests, departures: permanentDepartures, mutationId, runId,
                     messageId: run.assistant_message_id, chatRevision: nextRevision, now }) ?? awardRevision;
                 this.database.prepare('DELETE FROM chat_stream_drafts WHERE draft_id = ?').run(draft.draft_id);
-                this.database.prepare(`UPDATE chats SET revision = ?, projection_dirty = 1, updated_at = ? WHERE id = ?`)
+                this.database.prepare('UPDATE chats SET revision = ?, projection_dirty = 1, updated_at = ? WHERE id = ?')
                     .run(nextRevision, now, chat.id);
                 this.database.prepare(`UPDATE multihog_generation_jobs SET status = 'succeeded', output_json = ?,
                     lease_token = NULL, lease_expires_at = NULL, error_json = NULL, updated_at = ?, completed_at = ?
@@ -2422,7 +2420,7 @@ export class ChatStateRepository {
     }
 
     mutationStatus(mutationId) {
-        const row = this.database.prepare(`SELECT response_json, committed_at FROM chat_mutation_receipts WHERE mutation_id = ?`)
+        const row = this.database.prepare('SELECT response_json, committed_at FROM chat_mutation_receipts WHERE mutation_id = ?')
             .get(String(mutationId || ''));
         return row ? { committed: true, committedAt: Number(row.committed_at), result: parse(row.response_json, {}) }
             : { committed: false };
