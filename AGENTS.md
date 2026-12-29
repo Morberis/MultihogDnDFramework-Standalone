@@ -22,6 +22,8 @@ Keep authoritative execution on the server. Have browser controllers submit inte
 
 ## Prompts and lore
 
+- Consult [Champions and critical wounds](docs/map-evolution-champions.md) before changing map designation, individual casualty assignments, clash retries or recovery.
+
 - Trace Narrator inputs through `src/multihog/prompt-sources.js` and server composition through the shared `public/scripts/multihog/prompt-snapshot.js`.
 - Keep the Multihog Prompt Library in 1:1 sync with Multihog prompts in the same change, including edits and removals. Preserve native SillyTavern Prompt Manager settings and ordering when composing messages.
 - Native World Info evaluates selected and linked unscoped books for the Narrator. Keep campaign-scoped Multihog lore separate so it cannot enter the prompt a second time through World Info.

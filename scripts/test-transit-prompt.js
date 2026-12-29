@@ -24,6 +24,7 @@
  *   node scripts/test-transit-prompt.js --base-url http://127.0.0.1:8080/v1 --suite siege --cot --retries 1
  */
 
+import { championCases } from './transit-champions.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -76,11 +77,11 @@ const { values: args } = parseArgs({
 });
 
 if (args.help) {
-    console.log('Usage: node scripts/test-transit-prompt.js [--suite all|baseline|mechanical|siege|long|tristram|combined|enroute|feudal|feudal_narrator] [--case <name>] [--from-save <path>] [--dry-run] [--base-url <url>] [--model <id>] [--compress-threshold <n>] [--retries <n>] [--cot] [--save <path>] [--verbose]');
+    console.log('Usage: node scripts/test-transit-prompt.js [--suite all|baseline|champions|mechanical|siege|long|tristram|combined|enroute|feudal|feudal_narrator] [--case <name>] [--from-save <path>] [--dry-run] [--base-url <url>] [--model <id>] [--compress-threshold <n>] [--retries <n>] [--cot] [--save <path>] [--verbose]');
     process.exit(0);
 }
 
-function createFixture({ barricaded = false, partyLocation = 'Cindermouth March', startMinutes = 8 * 60, includeTrainer = false } = {}) {
+function createFixture({ barricaded = false, partyLocation = 'Cindermouth March', startMinutes = 8 * 60, includeTrainer = false, seedMaps } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-transit-dyno-'));
     const directories = {
         root,
@@ -198,6 +199,7 @@ function createFixture({ barricaded = false, partyLocation = 'Cindermouth March'
         ],
     };
 
+    seedMaps?.(strongholdDoc, villageDoc);
     const created = lore.commitEntries({
         scopeId: chat.chatId,
         mutationId: 'seed-dyno-world',
@@ -268,7 +270,7 @@ function createFixture({ barricaded = false, partyLocation = 'Cindermouth March'
         chats, lore, directories,
         readSecret: () => 'dyno-secret',
         testHooks,
-        provider: { async *dispatch(req) { yield* dispatchFn(req); } },
+        provider: { async* dispatch(req) { yield* dispatchFn(req); } },
     }).waitForIdle();
     const refreshChat = () => { chat = chats.getChat(chat.chatId); };
     const cleanup = () => { close(); fs.rmSync(root, { recursive: true, force: true }); };
@@ -1073,7 +1075,7 @@ function createTristramFixture({ barricaded = false, partyLocation = 'Weald Road
         chats, lore, directories,
         readSecret: () => 'dyno-secret',
         testHooks,
-        provider: { async *dispatch(req) { yield* dispatchFn(req); } },
+        provider: { async* dispatch(req) { yield* dispatchFn(req); } },
     }).waitForIdle();
     const cleanup = () => { close(); fs.rmSync(root, { recursive: true, force: true }); };
 
@@ -1569,7 +1571,7 @@ function createCombinedFixture({ partyLocation = 'Weald March', startMinutes = 8
         chats, lore, directories,
         readSecret: () => 'dyno-secret',
         testHooks,
-        provider: { async *dispatch(req) { yield* dispatchFn(req); } },
+        provider: { async* dispatch(req) { yield* dispatchFn(req); } },
     }).waitForIdle();
     const cleanup = () => { close(); fs.rmSync(root, { recursive: true, force: true }); };
 
@@ -2250,7 +2252,7 @@ function createFeudalFixture({ partyLocation = 'Weald March', startMinutes = 8 *
         chats, lore, directories,
         readSecret: () => 'dyno-secret',
         testHooks,
-        provider: { async *dispatch(req) { yield* dispatchFn(req); } },
+        provider: { async* dispatch(req) { yield* dispatchFn(req); } },
     }).waitForIdle();
     const cleanup = () => { close(); fs.rmSync(root, { recursive: true, force: true }); };
 
@@ -2745,7 +2747,7 @@ async function runFeudalTouristNarrator(endpoint) {
     const openingMessage = {
         is_user: false,
         name: 'Narrator',
-        mes: `A bitter dusk wind sweeps down The King's Causeway as you crest the last rise and reach the low timber milestone marking Millbrook Village. Ahead, torchlight and the sharp smell of pitch-smoke drift across the cottages. You have never been here before — you are only looking for a warm hearth and a bowl of stew.\n\n*(Location: Weald March, Millbrook Village, East Causeway Edge)*\n*Level 1 | 20:00, Day 4*`,
+        mes: 'A bitter dusk wind sweeps down The King\'s Causeway as you crest the last rise and reach the low timber milestone marking Millbrook Village. Ahead, torchlight and the sharp smell of pitch-smoke drift across the cottages. You have never been here before — you are only looking for a warm hearth and a bowl of stew.\n\n*(Location: Weald March, Millbrook Village, East Causeway Edge)*\n*Level 1 | 20:00, Day 4*',
     };
     const fx = createFeudalFixture({ partyLocation: 'Weald March', openingMessage });
     try {
@@ -2923,6 +2925,7 @@ async function runFeudalTouristNarrator(endpoint) {
 }
 
 const REGISTRY = [
+    ...championCases({ args, createFixture, buildEnRouteScenarioJourneys, makeLiveProvider }),
     { name: 'baseline_legacy_left', suite: 'baseline', run: runBaseline },
     { name: 'roundtrip_short_steps', suite: 'mechanical', run: runRoundtripShortSteps },
     { name: 'long_advance_equivalence', suite: 'mechanical', run: runLongAdvanceEquivalence },
@@ -2955,11 +2958,11 @@ if (!selected.length) {
     process.exit(1);
 }
 
-const needsLive = !args['dry-run'] && selected.some(entry => entry.suite === 'siege' || entry.suite === 'long' || entry.suite === 'tristram' || entry.suite === 'combined' || entry.suite === 'enroute' || entry.suite === 'feudal' || entry.suite === 'feudal_narrator');
+const needsLive = !args['dry-run'] && selected.some(entry => entry.suite === 'champions' || entry.suite === 'siege' || entry.suite === 'long' || entry.suite === 'tristram' || entry.suite === 'combined' || entry.suite === 'enroute' || entry.suite === 'feudal' || entry.suite === 'feudal_narrator');
 const endpoint = needsLive ? await discoverEndpoint() : null;
 const results = [];
 for (const entry of selected) {
-    if (args['dry-run'] && entry.suite !== 'siege' && entry.suite !== 'long' && entry.suite !== 'tristram' && entry.suite !== 'combined' && entry.suite !== 'enroute' && entry.suite !== 'feudal' && entry.suite !== 'feudal_narrator') {
+    if (args['dry-run'] && entry.suite !== 'champions' && entry.suite !== 'siege' && entry.suite !== 'long' && entry.suite !== 'tristram' && entry.suite !== 'combined' && entry.suite !== 'enroute' && entry.suite !== 'feudal' && entry.suite !== 'feudal_narrator') {
         const fx = createFixture({ barricaded: true });
         try {
             const preview = buildDryRunPrompt(fx, fx.strongholdId);
@@ -2971,6 +2974,10 @@ for (const entry of selected) {
     }
     const result = await entry.run(endpoint);
     results.push(result);
+    if (result.suite === 'champions') {
+        console.log(JSON.stringify({ ...result, trace: undefined, requests: args.verbose ? result.requests : undefined }));
+        continue;
+    }
     if ((result.suite === 'siege' || result.suite === 'long' || result.suite === 'tristram' || result.suite === 'combined' || result.suite === 'enroute' || result.suite === 'feudal' || result.suite === 'feudal_narrator') && !result.dryRun) {
         const { trace: _trace, narratorSnapshot: _snap, villageThreads: _threads, strongholdSnapshot: _sSnap, villageSnapshot: _vSnap, townSnapshot: _tSnap, undercroftSnapshot: _uSnap, hamletSnapshot: _hSnap, cragtoothSnapshot: _cSnap, bogfangSnapshot: _bSnap, castleSnapshot: _casSnap, finalState: _fState, turn1Messages: _t1m, ...compact } = result;
         void _trace; void _snap; void _threads; void _sSnap; void _vSnap; void _tSnap; void _uSnap; void _hSnap; void _cSnap; void _bSnap; void _casSnap; void _fState; void _t1m;
@@ -2986,5 +2993,7 @@ if (args.save) {
 if (args['dry-run']) {
     console.log(`DRY RUN OK (${results.length} case(s))`);
 } else {
-    console.log(`PASSED ${results.length}/${selected.length} case(s)`);
+    const failed = results.filter(result => result.passed === false);
+    console.log(`PASSED ${results.length - failed.length}/${selected.length} case(s)`);
+    if (failed.length) process.exitCode = 1;
 }

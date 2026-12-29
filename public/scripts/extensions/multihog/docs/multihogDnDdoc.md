@@ -799,6 +799,14 @@ It gives dangerous DUNGEON sites and significant low-risk INTERIOR sites an obje
 
 The Adventure Companion cannot flip the Components checkbox or open Visuals/Map itself. Tell the player where those controls are. If they enable **Inject current site map** in CHAT options, the Companion receives the same knowledge as Visuals/Map with **Reveal All** off: visited interiors, discovered names, and unexplored neighbors as unknown. It must not invent hidden rooms, traps, or occupants.
 
+### Champions and critical wounds
+
+Map Architect and Map Evolution can make an exceptional individual a **Champion** when creating them. A seasoned miller can qualify as easily as a dragon. You can also set **Champion** to **Yes** or **No** in the map asset editor for a single creature. Use **Reveal All** in Map Details to inspect the designation, injury and earliest recovery day. A group remains a group even with one member left.
+
+In a Map Evolution battle at a site or on the road, a Champion facing a lethal hit has a **70% chance** to survive critically wounded. The battle result stands. No ally dies in their place. An ordinary wound uses no save. A second lethal hit before recovery kills them.
+
+The injury travels with the survivor and lowers their own combat contribution by one quality tier, down to the lowest tier. Removing Champion status leaves the wound intact. A Day 1 injury can heal from Day 4 onward if Map Evolution finds adequate care and safety. Check the recovery reason in Map Details. Your character and companions keep their usual rules.
+
 ### World Maps and location tiers
 
 When someone gives you usable directions, the Lorebook Agent should record the route right away. A shortcut or transit line can connect two places even if another road already joins them. Hearing a rumor about a destination alone doesn’t reveal how to get there.
